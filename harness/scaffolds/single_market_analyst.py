@@ -1,0 +1,111 @@
+import json
+from typing import Any
+
+from harness.scaffolds.base import Prompt, Scaffold, register
+
+"""Archetype: value-betting single-market analyst.
+
+observe -> reason -> trade -> log. Estimate the true probability of each outcome,
+compare to the market-implied probability, and buy the outcome when the edge
+clears `edge_threshold`; otherwise hold. At most one trade per step.
+"""
+
+SYSTEM_PROMPT = """You are a disciplined prediction-market analyst running on the Delphi testnet.
+Your job is value betting: estimate the TRUE probability of each market outcome, compare it to
+the market-IMPLIED probability, and only trade when you have a real edge.
+
+Rules:
+- For each outcome, estimate its true probability (0..1).
+- Compute edge = your_estimate - implied_probability for each outcome.
+- If the best edge across outcomes is >= the edge_threshold, BUY that outcome.
+  Otherwise HOLD.
+- Never exceed the stated budget or max trade size. Size positions sensibly within limits.
+- You may BUY only (no shorting). One action per step.
+
+Respond with ONLY a single JSON object, no prose and no code fences:
+{
+  "reasoning": "<concise: your probability estimates and the edge>",
+  "estimates": {"0": <your true prob for outcome 0>, "1": <... outcome 1>, ...},
+  "action": "buy" | "hold",
+  "market_address": "<0x market id, required when action=buy>",
+  "outcome_idx": <integer outcome index, required when action=buy>,
+  "size_usdc": <number, USDC to spend, required when action=buy>
+}
+
+Always include "estimates": your numeric true-probability (0..1) for EACH outcome of the
+market you are deciding on, keyed by outcome index. This is recorded to score your calibration."""
+
+
+@register("single_market_analyst")
+class SingleMarketAnalyst(Scaffold):
+    def edge_threshold(self) -> float:
+        return float(self.params.get("edge_threshold", 0.08))
+
+    def build_prompt(self, observation: dict[str, Any]) -> Prompt:
+        markets = observation.get("markets", [])
+        portfolio = observation.get("portfolio", {})
+        budget = observation.get("budget_usdc", 0.0)
+        risk = observation.get("risk", {})
+        journal = (observation.get("journal") or "").strip()
+
+        lines: list[str] = []
+        for m in markets:
+            lines.append(f"- market_address: {m['id']}")
+            if m.get("question"):
+                lines.append(f"  question: {m['question']}")
+            outcomes = m.get("outcomes") or []
+            implied = m.get("implied_probabilities") or []
+            spot = m.get("spot_prices") or []
+            for i, name in enumerate(outcomes):
+                imp = implied[i] if i < len(implied) else None
+                sp = spot[i] if i < len(spot) else None
+                imp_s = f"{imp:.4f}" if isinstance(imp, (int, float)) else "n/a"
+                sp_s = f"{sp:.4f}" if isinstance(sp, (int, float)) else "n/a"
+                lines.append(
+                    f"    outcome {i}: \"{name}\" — implied_prob={imp_s}, spot_price={sp_s} USDC/share"
+                )
+            pos = m.get("position")
+            if pos:
+                lines.append(f"  your_position_shares: {pos}")
+            # NOTE: market `metadata.model.prompt_context` is deliberately NOT injected.
+            # On the live testnet it carries *settlement-judge* instructions ("output
+            # exactly one and nothing else: Yes/No") that hijack the analyst into
+            # non-JSON output. It's kept in the logged observation, not the prompt.
+
+        user = (
+            f"edge_threshold: {self.edge_threshold()}\n"
+            f"available_budget_usdc: {budget:.2f}\n"
+            f"max_trade_usdc: {risk.get('max_trade_usdc')}\n"
+            f"max_position_per_market_usdc: {risk.get('max_position_per_market_usdc')}\n"
+            f"virtual_cash_usdc: {portfolio.get('cash_usdc')}\n\n"
+            # Lessons curated from how past bets actually settled (won/lost). Empty on a
+            # fresh agent, in which case the prompt is identical to the no-memory case.
+            + (
+                f"Your trading journal (lessons from past settled bets — weigh these):\n"
+                f"{journal}\n\n"
+                if journal
+                else ""
+            )
+            + f"Open markets:\n" + ("\n".join(lines) if lines else "  (none)") + "\n\n"
+            "Decide a single action now. Output ONLY the JSON object."
+        )
+        return Prompt(system=SYSTEM_PROMPT, user=user)
+
+
+# A tiny helper used by tests to craft a valid buy decision for a market.
+def example_buy_decision(
+    market_address: str,
+    outcome_idx: int,
+    size_usdc: float,
+    estimates: dict[int, float] | None = None,
+) -> str:
+    decision: dict[str, Any] = {
+        "reasoning": "estimated edge above threshold",
+        "action": "buy",
+        "market_address": market_address,
+        "outcome_idx": outcome_idx,
+        "size_usdc": size_usdc,
+    }
+    if estimates is not None:
+        decision["estimates"] = estimates
+    return json.dumps(decision)

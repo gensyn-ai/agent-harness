@@ -1,0 +1,209 @@
+import hashlib
+import json
+import os
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+"""
+Config layer: YAML -> validated Pydantic `HarnessConfig`.
+"""
+
+class ConfigError(Exception):
+    """Raised when a config file is missing, unparseable, or fails validation."""
+
+
+class _Strict(BaseModel):
+    """Base model: forbid unknown keys so typos surface immediately."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class AgentCfg(_Strict):
+    name: str
+
+
+class ModelCfg(_Strict):
+    provider: Literal["openrouter"] = "openrouter"  # interface stays provider-agnostic
+    model_identifier: str | None = None  # None -> resolve from OPENROUTER_MODEL env
+    temperature: float = 0.2
+    max_tokens: int = Field(8000, ge=1)  # reasoning models burn many tokens before the JSON answer
+    api_key_env: str = "OPENROUTER_API_KEY"
+
+    def resolve_model_identifier(self, env: dict[str, str] | None = None) -> str:
+        """Effective model = model_identifier or env[OPENROUTER_MODEL].
+
+        The RESOLVED string is what gets persisted in the run snapshot (even when
+        it came from env) for reproducibility. Raises if neither is set.
+        """
+        env = os.environ if env is None else env
+        resolved = self.model_identifier or env.get("OPENROUTER_MODEL")
+        if not resolved:
+            raise ConfigError(
+                "No model configured: set model.model_identifier in the YAML or the "
+                "OPENROUTER_MODEL environment variable."
+            )
+        return resolved
+
+
+class ScaffoldCfg(_Strict):
+    archetype: str  # validated against the live scaffold REGISTRY
+    params: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _archetype_in_registry(self) -> "ScaffoldCfg":
+        from harness.scaffolds import REGISTRY
+
+        if self.archetype not in REGISTRY:
+            raise ValueError(
+                f"unknown scaffold archetype '{self.archetype}'. "
+                f"Registered archetypes: {sorted(REGISTRY)}"
+            )
+        return self
+
+
+class MarketSelectionCfg(_Strict):
+    mode: Literal["filter", "explicit"] = "filter"
+    status: Literal["open"] = "open"
+    category: str | None = None
+    verifiable: bool = False
+    limit: int = Field(10, ge=1, le=50)
+    market_ids: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _explicit_needs_ids(self) -> "MarketSelectionCfg":
+        if self.mode == "explicit" and not self.market_ids:
+            raise ValueError(
+                "market_selection.mode='explicit' requires non-empty market_ids"
+            )
+        return self
+
+
+class RiskCfg(_Strict):
+    max_trade_usdc: float = Field(gt=0)
+    max_position_per_market_usdc: float = Field(gt=0)
+    max_trades: int = Field(3, ge=-1)  # -1 = unlimited (run never stops on trade count)
+    slippage_pct: float = Field(2.0, ge=0, le=100)
+    # The portfolio baseline every agent starts from. For paper this seeds the
+    # VirtualPortfolio; for real money it's overridden on the Run by a one-time
+    # snapshot of the wallet's actual USDC at run start, so
+    # % return is comparable across money models.
+    starting_capital_usdc: float = Field(10_000.0, gt=0)
+
+
+class PaperCfg(_Strict):
+    # The portfolio baseline is risk.starting_capital_usdc; this field is not read
+    # by the runner.
+    starting_cash_usdc: float = Field(1000.0, gt=0)
+
+
+class LoggingCfg(_Strict):
+    backend: Literal["sqlite", "postgres"] = "sqlite"
+    sqlite_path: str = "./data/harness.db"
+    export_jsonl: bool = True
+    tags: list[str] = Field(default_factory=list)
+
+
+class MemoryCfg(_Strict):
+    """Agent learning: reflect on settled trades (won/lost) and curate a journal.
+    """
+
+    enabled: bool = True                              # default ON
+    journal_path: str | None = None                  # default: <db dir>/journal/<agent_name>.journal.md
+    min_trade_usdc: float = Field(0.0, ge=0)         # "significant": only reflect on fills >= this
+    max_chars: int = Field(4000, ge=200)            # bound the journal; curate/prune to fit
+    max_trades_per_reflection: int = Field(20, ge=1)  # cap reflection input (bounds first bootstrap)
+
+
+class WatchCfg(_Strict):
+    """Continuous (daemon) mode knobs. All defaulted, so `harness run` is unaffected.
+
+    Only consulted by `harness watch`; a one-shot `harness run` ignores it entirely.
+    """
+
+    poll_interval_seconds: int = Field(60, ge=1)         # how often to re-check prices
+    price_move_points: float = Field(0.10, gt=0, le=1)   # absolute prob-point swing that wakes a run
+    timer_seconds: int = Field(43200, ge=1)              # heartbeat re-eval (default 12h)
+    evaluate_on_start: bool = True                       # run once immediately on launch
+    max_cycles: int | None = Field(None, ge=1)           # stop after N evaluations (None = forever)
+
+
+class DisplayCfg(_Strict):
+    """Cosmetic identity for the public leaderboard. All optional with
+    deterministic fallbacks, so an un-decorated config still renders correctly.
+    Never required for correctness.
+    """
+
+    label: str | None = None              # display name (falls back to agent.name)
+    color: str | None = None              # hex line color (falls back to a deterministic hash)
+    avatar: str | None = None             # logo key/url (falls back to model->provider logo)
+    show_address: bool = False            # opt-in to expose the wallet address publicly
+
+
+def is_live_mode(mode: str | None) -> bool:
+    """True if `mode` denotes a real on-chain trade rather than paper simulation.
+    """
+    return mode == "live"
+
+
+class HarnessConfig(_Strict):
+    agent: AgentCfg
+    # The chain. The TS sidecar must be on the same network (else NetworkMismatchError).
+    network: Literal["testnet", "mainnet"] = "testnet"
+    # Execution axis, orthogonal to `network`: paper = simulated fills; live = real tx.
+    # The four states are network × mode (e.g. "mainnet" + "live" = REAL MONEY).
+    mode: Literal["paper", "live"] = "paper"
+    # Real-money acknowledgement: a mainnet live run refuses to start unless this is true
+    # (set deliberately in YAML, or by the dashboard's typed-MAINNET confirmation).
+    mainnet_ack: bool = False
+    # Leaderboard only: a wallet label resolved (via the git-ignored wallet manifest)
+    # to a dedicated sidecar base_url so N agents can trade live concurrently, each on its
+    # own wallet. None = today's single-shared-sidecar behaviour (the default everywhere else).
+    wallet: str | None = None
+    model: ModelCfg
+    scaffold: ScaffoldCfg
+    market_selection: MarketSelectionCfg = Field(default_factory=MarketSelectionCfg)
+    risk: RiskCfg
+    paper: PaperCfg = Field(default_factory=PaperCfg)
+    logging: LoggingCfg = Field(default_factory=LoggingCfg)
+    watch: WatchCfg = Field(default_factory=WatchCfg)
+    memory: MemoryCfg = Field(default_factory=MemoryCfg)
+    display: DisplayCfg = Field(default_factory=DisplayCfg)
+
+    def canonical_dict(self) -> dict[str, Any]:
+        """Deterministic, JSON-serializable view of the validated config."""
+        return self.model_dump(mode="json")
+
+    def config_hash(self) -> str:
+        """sha256 of the canonical JSON — stable across runs of the same config."""
+        canonical = json.dumps(self.canonical_dict(), sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _format_validation_error(path: Path, err: ValidationError) -> str:
+    lines = [f"Invalid config: {path}"]
+    for e in err.errors():
+        loc = ".".join(str(p) for p in e["loc"]) or "<root>"
+        lines.append(f"  - {loc}: {e['msg']}")
+    return "\n".join(lines)
+
+
+def load_config(path: str | Path) -> HarnessConfig:
+    """Load + validate a YAML config. Raises ConfigError with a readable message."""
+    p = Path(path)
+    if not p.exists():
+        raise ConfigError(f"Config file not found: {p}")
+    try:
+        raw = yaml.safe_load(p.read_text())
+    except yaml.YAMLError as e:
+        raise ConfigError(f"Could not parse YAML in {p}:\n  {e}") from e
+    if raw is None:
+        raise ConfigError(f"Config file is empty: {p}")
+    if not isinstance(raw, dict):
+        raise ConfigError(f"Config root must be a mapping, got {type(raw).__name__}: {p}")
+    try:
+        return HarnessConfig.model_validate(raw)
+    except ValidationError as e:
+        raise ConfigError(_format_validation_error(p, e)) from e

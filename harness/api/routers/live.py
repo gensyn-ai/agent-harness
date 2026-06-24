@@ -1,0 +1,127 @@
+from typing import Optional
+
+from fastapi import APIRouter, Depends
+
+from harness.api.deps import Settings, get_repo, get_settings
+from harness.api.schemas import (
+    PreflightResult,
+    RunSummary,
+    WalletInfo,
+    WalletPosition,
+    position_action_flags,
+)
+from harness.delphi.client import DelphiError, HttpDelphiClient, Market
+from harness.delphi.preflight import check_credentials, resolve_active_network
+from harness.store.repository import Repository
+
+"""
+Live state.
+"""
+
+router = APIRouter(tags=["live"])
+
+
+def _outcome_label(market: Optional[Market], outcome_idx: int) -> Optional[str]:
+    """Human outcome name (e.g. "Yes"/"No") for this position, or None if the market's
+    metadata doesn't carry labels — the UI then falls back to the raw index."""
+    if market and 0 <= outcome_idx < len(market.outcomes):
+        return market.outcomes[outcome_idx]
+    return None
+
+
+def _position_value(
+    market: Optional[Market], outcome_idx: int, shares: float, won: Optional[bool]
+) -> Optional[float]:
+    """Mark-to-market USDC value of the held shares. Settled markets pay ~1 USDC per
+    winning share and 0 for losers; otherwise value at the current spot price. None when
+    no price is available (e.g. expired/unresolved with no spot)."""
+    if won is not None:  # settled and we know which side won
+        return shares if won else 0.0
+    if market and market.spot_prices and 0 <= outcome_idx < len(market.spot_prices):
+        return shares * market.spot_prices[outcome_idx]
+    return None
+
+
+@router.get("/preflight", response_model=PreflightResult)
+def preflight(settings: Settings = Depends(get_settings)) -> PreflightResult:
+    """Validate the active network's credentials with a read-only probe — the dashboard's
+    launch gate. The active network is the chain the sidecar is on (if it's up); else an
+    explicit DELPHI_NETWORK, else a fully-configured network (so a mainnet-only setup isn't
+    blocked for a testnet key), else testnet — see resolve_active_network."""
+    sidecar_network = None
+    client = HttpDelphiClient(base_url=settings.sidecar_base_url)
+    try:
+        sidecar_network = client.health().network
+    except DelphiError:
+        sidecar_network = None  # sidecar not up yet → fall back below
+    finally:
+        client.close()
+    network = resolve_active_network(sidecar_network)
+    outcome = check_credentials(network)
+    return PreflightResult(
+        ok=outcome.status == "ok", network=network, status=outcome.status, detail=outcome.detail
+    )
+
+
+@router.get("/live/wallet", response_model=WalletInfo)
+def wallet(settings: Settings = Depends(get_settings)) -> WalletInfo:
+    client = HttpDelphiClient(base_url=settings.sidecar_base_url)
+    try:
+        h = client.health()
+        positions = client.positions()
+        # Enrich each position with its market: the human question + outcome label for
+        # display, spot prices to mark its USDC value, and (for settled/expired markets)
+        # the resolved outcome so the UI can offer redeem/liquidate. Markets are read
+        # once each (cached, deduped across a market's outcomes), with prices so the
+        # value column is live.
+        market_cache: dict[str, Market | None] = {}
+
+        def _market(mid: str) -> Market | None:
+            if mid not in market_cache:
+                try:
+                    market_cache[mid] = client.get_market(mid, with_prices=True)
+                except DelphiError:
+                    market_cache[mid] = None
+            return market_cache[mid]
+
+        wallet_positions: list[WalletPosition] = []
+        for p in positions:
+            status = (p.market_status or "").lower()
+            m = _market(p.market_address)
+            winning = m.winning_outcome_idx if (m and status in ("settled", "expired")) else None
+            redeemable, liquidatable, won = position_action_flags(
+                p.market_status, p.redeemed_or_liquidated, p.outcome_idx, winning
+            )
+            wallet_positions.append(
+                WalletPosition(
+                    market_address=p.market_address,
+                    outcome_idx=p.outcome_idx,
+                    outcome_label=_outcome_label(m, p.outcome_idx),
+                    shares=p.shares,
+                    value_usdc=_position_value(m, p.outcome_idx, p.shares, won),
+                    market_status=p.market_status,
+                    market_question=m.question if m else None,
+                    market_url=m.market_url if m else None,
+                    redeemable=redeemable,
+                    liquidatable=liquidatable,
+                    won=won,
+                )
+            )
+        return WalletInfo(
+            available=True,
+            network=h.network,
+            wallet_address=h.wallet_address,
+            eth=h.eth,
+            token=h.token,
+            positions=wallet_positions,
+        )
+    except DelphiError as e:
+        return WalletInfo(available=False, error=f"[{e.code}] {e.message}")
+    finally:
+        client.close()
+
+
+@router.get("/live/runs", response_model=list[RunSummary])
+def live_runs(repo: Repository = Depends(get_repo)) -> list[RunSummary]:
+    """Currently-running agents (status == 'running')."""
+    return [RunSummary.from_run(r) for r in repo.list_runs() if r.status == "running"]

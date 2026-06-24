@@ -1,0 +1,18 @@
+# Wallet manifest (leaderboard competitions) — copy to configs/wallets.yaml (git-ignored).
+#
+# Maps a config's `wallet:` label to the dedicated sidecar that holds that wallet, so N
+# agents can trade live concurrently, each on its own wallet. One sidecar = one wallet =
+# one port (run today's sidecar verbatim, once per wallet — see deploy/leaderboard-pool.sh).
+
+agent-1:
+  base_url: http://127.0.0.1:8787
+  network: testnet
+  # address: "0x0000000000000000000000000000000000000001"
+
+agent-2:
+  base_url: http://127.0.0.1:8788
+  network: testnet
+
+agent-3:
+  base_url: http://127.0.0.1:8789
+  network: testnet

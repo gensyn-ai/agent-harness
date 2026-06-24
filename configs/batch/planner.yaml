@@ -1,0 +1,19 @@
+# Fleet member 3 — plan-then-execute allocator (diversifies across markets).
+agent:
+  name: "planner"
+mode: "paper"
+model:
+  model_identifier: null
+  max_tokens: 8000                            # match the standalone configs; reasoning models truncate at the 1500 default
+scaffold:
+  archetype: "plan_execute"
+  params:
+    max_steps: 4
+    edge_threshold: 0.05                      # acts a bit more to build a diversified book
+risk:
+  max_trade_usdc: 5.0
+  max_position_per_market_usdc: 20.0
+  max_trades: 3
+logging:
+  sqlite_path: "./data/batch.db"
+  tags: ["batch"]

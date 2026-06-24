@@ -1,0 +1,78 @@
+"""Regression: the size cap must bound the *realized* fill, not just the request.
+
+shares = size_usdc / spot` over-sizes on the convex AMM, so a deep-out-of-the-money buy booked ~3x the cap. The default mock quotes linearly, which
+is why this never surfaced; here we drive it with `price_impact > 0` (convex quote, like the real AMM) and assert both executors keep the quoted fill within the cap.
+"""
+
+from harness import executor, runner
+from harness.config import load_config
+from harness.delphi.mock import MockDelphiClient
+from harness.executor import VirtualPortfolio
+from harness.llm.mock import MockLLMClient
+from harness.scaffolds.single_market_analyst import example_buy_decision
+from harness.store.db import make_engine
+from harness.store.repository import Repository
+from tests.test_config import EXAMPLE
+
+MOCK_MARKET = "0x1111111111111111111111111111111111111111"
+CAP = 5.0
+# impact tuned so the naive `size/spot` order overshoots ~3x.
+IMPACT = 0.16
+
+
+def test_paper_fill_capped_under_price_impact():
+    client = MockDelphiClient(price_impact=IMPACT)
+    market = client.get_market(MOCK_MARKET)
+    spot = market.spot_prices[0]  # 0.40
+
+    # sanity: the unfixed sizing (size/spot shares) really does blow past the cap.
+    naive_cost = client.quote_buy(MOCK_MARKET, 0, CAP / spot).tokens_usdc
+    assert naive_cost > 2 * CAP  # convex curve is active
+
+    ex = executor.PaperExecutor(VirtualPortfolio(starting_cash=1000.0))
+    fill = ex.buy(client, market, 0, CAP, slippage_pct=1.0)
+
+    assert fill.ok
+    assert fill.fill_usdc <= CAP + 1e-9  # realized spend within the cap
+    assert fill.shares < CAP / spot  # the order was shrunk, not naive
+    # the virtual bankroll was charged exactly the realized fill
+    assert abs(ex.portfolio.cash - (1000.0 - fill.fill_usdc)) < 1e-9
+
+
+def test_testnet_fill_capped_under_price_impact():
+    client = MockDelphiClient(price_impact=IMPACT)
+    market = client.get_market(MOCK_MARKET)
+
+    ex = executor.LiveExecutor()
+    fill = ex.buy(client, market, 0, CAP, slippage_pct=1.0)
+
+    assert fill.ok
+    assert fill.simulated is False
+    assert fill.tx_hash is not None
+    # mock trade_buy books the (impact-aware) quote as the fill — within the cap.
+    assert fill.fill_usdc <= CAP + 1e-9
+    assert fill.shares < CAP / market.spot_prices[0]
+
+
+def test_paper_run_keeps_fill_within_cap_under_impact():
+    # Full loop, paper, one buy, convex AMM.
+    cfg = load_config(EXAMPLE)
+    cfg.model.model_identifier = "test/model"
+    cfg.logging.export_jsonl = False
+    cfg.scaffold.params["max_steps"] = 2
+    assert cfg.risk.max_trade_usdc == CAP
+
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient(price_impact=IMPACT)
+    llm = MockLLMClient(
+        responses=[
+            example_buy_decision(MOCK_MARKET, 0, CAP),
+            '{"action":"hold","reasoning":"done"}',
+        ]
+    )
+    result = runner.run(cfg, client=client, llm=llm, repo=repo)
+
+    assert result.status == "completed"
+    assert result.trades == 1
+    trade = repo.get_trajectory(result.run_id)["trades"][0]
+    assert trade["fill_usdc"] <= CAP + 1e-9

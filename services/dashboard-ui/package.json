@@ -1,0 +1,28 @@
+{
+  "name": "dashboard-ui",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "React (Vite) frontend for the Gensyn Delphi agent dashboard. Talks to the harness FastAPI JSON API over HTTP only.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "gen:types": "openapi-typescript ./openapi.json -o src/api-types.ts"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.26.2",
+    "recharts": "^2.12.7"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.5",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^4.3.1",
+    "openapi-typescript": "^7.4.1",
+    "typescript": "^5.5.4",
+    "vite": "^5.4.6"
+  }
+}

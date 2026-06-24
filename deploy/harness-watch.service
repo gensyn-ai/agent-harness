@@ -1,0 +1,36 @@
+# Sample systemd unit for the continuous (watch) agent.
+#
+# This supervises the watch loop directly (Type=simple, --foreground) — let
+# systemd own restart/detach instead of the built-in daemon (`harness watch`
+# without --foreground). The TS sidecar is a SEPARATE long-running process; run
+# it as its own service and start it first (the harness talks to it over HTTP on
+# SERVICE_PORT, default 8787).
+#
+# Install:
+#   1. Edit the <PLACEHOLDER> paths and the --config below.
+#   2. sudo cp deploy/harness-watch.service /etc/systemd/system/
+#   3. sudo systemctl daemon-reload && sudo systemctl enable --now harness-watch
+#   4. journalctl -u harness-watch -f      # follow wake reasons + run_ids
+
+[Unit]
+Description=Gensyn Delphi agent harness — continuous watch
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Repo root (so ./configs, ./data, and relative paths resolve):
+WorkingDirectory=/opt/gensyn-agent-harness
+# Secrets: the harness reads OPENROUTER_* from here (same .env the sidecar's own
+# service reads its DELPHI_*/WALLET_PRIVATE_KEY from):
+EnvironmentFile=/opt/gensyn-agent-harness/.env
+# `uv run` resolves the project venv. Adjust the uv path if it isn't on PATH.
+ExecStart=/usr/bin/env uv run harness watch --foreground --config configs/example.testnet.yaml
+Restart=on-failure
+RestartSec=5
+# SIGTERM triggers a clean shutdown (the harness installs a handler):
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

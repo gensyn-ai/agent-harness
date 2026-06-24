@@ -1,0 +1,21 @@
+# Fleet member 1 — greedy value analyst.
+# Run the whole fleet with:  harness run-batch --configs-dir configs/batch --db data/batch.db
+# At most ONE config in this dir may be `mode: live` (one shared wallet); the rest must be paper.
+agent:
+  name: "analyst"
+mode: "paper"                                # set to "live" on exactly ONE fleet member to go live
+model:
+  model_identifier: null                     # null -> OPENROUTER_MODEL env
+  max_tokens: 8000                            # match the standalone configs; reasoning models truncate at the 1500 default
+scaffold:
+  archetype: "single_market_analyst"
+  params:
+    max_steps: 4
+    edge_threshold: 0.08
+risk:
+  max_trade_usdc: 5.0
+  max_position_per_market_usdc: 20.0
+  max_trades: 3
+logging:
+  sqlite_path: "./data/batch.db"             # the whole fleet shares one DB (report --by-config reads it)
+  tags: ["batch"]

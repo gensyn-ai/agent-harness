@@ -1,0 +1,329 @@
+import json
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+from sqlalchemy.engine import Engine
+from sqlmodel import Session, select
+
+from harness.config import HarnessConfig
+from harness.store.db import init_db, make_engine
+from harness.store.models import EquitySnapshot, Run, Step, Trade
+
+"""
+Repository = the only persistence surface the rest of the harness imports.
+"""
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Repository:
+    def __init__(self, engine: Engine):
+        self.engine = engine
+        init_db(engine)
+
+    @classmethod
+    def from_sqlite(
+        cls, sqlite_path: str = "./data/harness.db", *, must_exist: bool = False
+    ) -> "Repository":
+        return cls(make_engine(sqlite_path, must_exist=must_exist))
+
+    # ------------------------------------------------------------------ runs #
+    def start_run(
+        self,
+        config: HarnessConfig,
+        model_identifier: str,
+        wallet_address: Optional[str] = None,
+        starting_capital_usdc: Optional[float] = None,
+    ) -> str:
+        run_id = uuid.uuid4().hex
+        run = Run(
+            run_id=run_id,
+            agent_name=config.agent.name,
+            archetype=config.scaffold.archetype,
+            model_identifier=model_identifier,
+            network=config.network,
+            mode=config.mode,
+            wallet_address=wallet_address,
+            config_json=config.canonical_dict(),
+            config_hash=config.config_hash(),
+            status="running",
+            started_at=_utcnow(),
+            starting_capital_usdc=starting_capital_usdc,
+            tags_json=list(config.logging.tags),
+        )
+        with Session(self.engine) as s:
+            s.add(run)
+            s.commit()
+        return run_id
+
+    def finalize_run(
+        self,
+        run_id: str,
+        status: str,
+        pnl: Optional[float] = None,
+        error: Optional[str] = None,
+    ) -> None:
+        with Session(self.engine) as s:
+            run = s.get(Run, run_id)
+            if run is None:
+                raise KeyError(f"run not found: {run_id}")
+            run.status = status
+            run.ended_at = _utcnow()
+            if pnl is not None:
+                run.final_pnl_usdc = pnl
+            if error is not None:
+                run.error = error
+            s.add(run)
+            s.commit()
+
+    # ----------------------------------------------------------------- steps #
+    def write_step(
+        self,
+        run_id: str,
+        *,
+        step_idx: int,
+        observation: Optional[dict[str, Any]] = None,
+        prompt: Optional[dict[str, Any]] = None,
+        llm_response_raw: Optional[str] = None,
+        llm_usage: Optional[dict[str, Any]] = None,
+        action_type: str = "hold",
+        action_params: Optional[dict[str, Any]] = None,
+        action_result: Optional[dict[str, Any]] = None,
+        tx_hash: Optional[str] = None,
+        latency_ms: Optional[int] = None,
+        trade: Optional[dict[str, Any]] = None,
+    ) -> int:
+        """Persist one step (and an optional linked trade) atomically."""
+        with Session(self.engine) as s:
+            step = Step(
+                run_id=run_id,
+                step_idx=step_idx,
+                timestamp=_utcnow(),
+                observation_json=observation,
+                prompt_json=prompt,
+                llm_response_raw=llm_response_raw,
+                llm_usage_json=llm_usage,
+                action_type=action_type,
+                action_params_json=action_params,
+                action_result_json=action_result,
+                tx_hash=tx_hash,
+                latency_ms=latency_ms,
+            )
+            s.add(step)
+            s.flush()  # assigns step.step_id
+            step_id = step.step_id
+            if trade is not None:
+                s.add(Trade(run_id=run_id, step_id=step_id, **trade))
+            s.commit()
+        assert step_id is not None
+        return step_id
+
+    # ------------------------------------------------------------ retrieval #
+    def list_runs(self) -> list[Run]:
+        """All runs, newest first — used by `report --by-config`."""
+        with Session(self.engine) as s:
+            return list(s.exec(select(Run).order_by(Run.started_at.desc())).all())
+
+    def recent_activity(
+        self,
+        *,
+        limit: int = 80,
+        since_id: Optional[int] = None,
+        within_seconds: Optional[int] = 43_200,
+    ) -> list[tuple[Step, Run]]:
+        """Most-recent steps across ALL runs (newest first), each paired with its run.
+
+        `step_id` is a global autoincrement key, so it both orders activity across the
+        whole fleet and doubles as an incremental cursor (`since_id`) for cheap polling.
+        Powers the dashboard's collective activity feed.
+        """
+        with Session(self.engine) as s:
+            stmt = select(Step, Run).join(Run, Step.run_id == Run.run_id)
+            if since_id is not None:
+                stmt = stmt.where(Step.step_id > since_id)
+            if within_seconds is not None:
+                cutoff = _utcnow() - timedelta(seconds=within_seconds)
+                stmt = stmt.where(Step.timestamp >= cutoff)
+            stmt = stmt.order_by(Step.step_id.desc()).limit(limit)
+            return [(step, run) for step, run in s.exec(stmt).all()]
+
+    def get_trades_for_run(self, run_id: str) -> list[Trade]:
+        """Trades for a run (light; no steps) — used to compute per-config stats."""
+        with Session(self.engine) as s:
+            return list(
+                s.exec(select(Trade).where(Trade.run_id == run_id).order_by(Trade.trade_id)).all()
+            )
+
+    # --------------------------------------------------- equity snapshots #
+    def write_equity_snapshot(
+        self,
+        run_id: str,
+        *,
+        portfolio_value_usdc: float,
+        cash_usdc: float,
+        positions_value_usdc: float,
+        realized_pnl_usdc: float,
+        unrealized_pnl_usdc: float,
+        ts: Optional[datetime] = None,
+    ) -> int:
+        """Persist one mark-to-market portfolio snapshot for a run."""
+        with Session(self.engine) as s:
+            snap = EquitySnapshot(
+                run_id=run_id,
+                ts=ts or _utcnow(),
+                portfolio_value_usdc=portfolio_value_usdc,
+                cash_usdc=cash_usdc,
+                positions_value_usdc=positions_value_usdc,
+                realized_pnl_usdc=realized_pnl_usdc,
+                unrealized_pnl_usdc=unrealized_pnl_usdc,
+            )
+            s.add(snap)
+            s.flush()
+            snap_id = snap.id
+            s.commit()
+        assert snap_id is not None
+        return snap_id
+
+    def get_equity_series(self, run_id: str) -> list[dict[str, Any]]:
+        """A run's equity snapshots, oldest first (the chart's time series)."""
+        with Session(self.engine) as s:
+            rows = s.exec(
+                select(EquitySnapshot)
+                .where(EquitySnapshot.run_id == run_id)
+                .order_by(EquitySnapshot.ts, EquitySnapshot.id)
+            ).all()
+            return [r.model_dump(mode="json") for r in rows]
+
+    def get_latest_equity_snapshot(self, run_id: str) -> Optional[EquitySnapshot]:
+        """A run's most recent equity snapshot (None if it has none) — lets the daemon
+        skip writing an identical point when nothing moved (bounds snapshot growth)."""
+        with Session(self.engine) as s:
+            return s.exec(
+                select(EquitySnapshot)
+                .where(EquitySnapshot.run_id == run_id)
+                .order_by(EquitySnapshot.ts.desc(), EquitySnapshot.id.desc())
+            ).first()
+
+    def get_trajectory(self, run_id: str) -> dict[str, Any]:
+        with Session(self.engine) as s:
+            run = s.get(Run, run_id)
+            if run is None:
+                raise KeyError(f"run not found: {run_id}")
+            steps = s.exec(
+                select(Step).where(Step.run_id == run_id).order_by(Step.step_idx)
+            ).all()
+            trades = s.exec(
+                select(Trade).where(Trade.run_id == run_id).order_by(Trade.trade_id)
+            ).all()
+            return {
+                "run": run.model_dump(mode="json"),
+                "steps": [st.model_dump(mode="json") for st in steps],
+                "trades": [t.model_dump(mode="json") for t in trades],
+            }
+
+    # ---------------------------------------------------- learning / memory #
+    def get_agent_trades(
+        self,
+        agent_name: str,
+        *,
+        status: Optional[str] = "filled",
+        settled: Optional[bool] = None,
+    ) -> list[Trade]:
+        """Trades placed by an agent across all of its runs.
+
+        `status` filters Trade.status (None = any). `settled` filters on the
+        settlement backfill: None = no filter, False = not yet settled
+        (`market_settled IS NULL`), True = settled (`market_settled IS NOT NULL`).
+        """
+        with Session(self.engine) as s:
+            stmt = (
+                select(Trade)
+                .join(Run, Trade.run_id == Run.run_id)
+                .where(Run.agent_name == agent_name)
+            )
+            if status is not None:
+                stmt = stmt.where(Trade.status == status)
+            if settled is True:
+                stmt = stmt.where(Trade.market_settled.is_not(None))
+            elif settled is False:
+                stmt = stmt.where(Trade.market_settled.is_(None))
+            return list(s.exec(stmt.order_by(Trade.created_at)).all())
+
+    def update_trade_settlement(
+        self,
+        trade_id: int,
+        *,
+        market_settled: bool,
+        winning_outcome_idx: Optional[int],
+        won: Optional[bool],
+        payout_usdc: Optional[float],
+    ) -> None:
+        """Backfill the settlement columns on a trade."""
+        with Session(self.engine) as s:
+            trade = s.get(Trade, trade_id)
+            if trade is None:
+                raise KeyError(f"trade not found: {trade_id}")
+            trade.market_settled = market_settled
+            trade.winning_outcome_idx = winning_outcome_idx
+            trade.won = won
+            trade.payout_usdc = payout_usdc
+            s.add(trade)
+            s.commit()
+
+    def get_steps_by_ids(self, step_ids: list[int]) -> dict[int, Step]:
+        """Steps keyed by step_id (to recover a trade's original reasoning)."""
+        ids = [i for i in step_ids if i is not None]
+        if not ids:
+            return {}
+        with Session(self.engine) as s:
+            steps = s.exec(select(Step).where(Step.step_id.in_(ids))).all()
+            return {st.step_id: st for st in steps}
+
+    # -------------------------------------------------------------- export #
+    def export_jsonl(self, run_id: str, out_path: str | Path) -> Path:
+        """One JSONL record per step in the shape downstream SFT/RL wants."""
+        traj = self.get_trajectory(run_id)
+        run = traj["run"]
+        out = Path(out_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with out.open("w") as f:
+            for step in traj["steps"]:
+                prompt = step.get("prompt_json") or {}
+                messages = []
+                if prompt.get("system"):
+                    messages.append({"role": "system", "content": prompt["system"]})
+                if prompt.get("user"):
+                    messages.append({"role": "user", "content": prompt["user"]})
+                if step.get("llm_response_raw"):
+                    messages.append({"role": "assistant", "content": step["llm_response_raw"]})
+                record = {
+                    "messages": messages,
+                    "tool_calls": [
+                        {
+                            "name": step.get("action_type"),
+                            "arguments": step.get("action_params_json") or {},
+                        }
+                    ],
+                    "action": {
+                        "type": step.get("action_type"),
+                        "params": step.get("action_params_json") or {},
+                    },
+                    "result": step.get("action_result_json") or {},
+                    "metadata": {
+                        "run_id": run_id,
+                        "step_idx": step.get("step_idx"),
+                        "model_identifier": run.get("model_identifier"),
+                        "mode": run.get("mode"),
+                        "network": run.get("network"),
+                        "config_hash": run.get("config_hash"),
+                        "tags": run.get("tags_json") or [],
+                        "tx_hash": step.get("tx_hash"),
+                        "latency_ms": step.get("latency_ms"),
+                        "usage": step.get("llm_usage_json"),
+                    },
+                }
+                f.write(json.dumps(record) + "\n")
+        return out

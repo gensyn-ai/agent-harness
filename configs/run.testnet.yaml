@@ -1,0 +1,41 @@
+# Testnet live trade — conservative settings.
+# Places at most ONE on-chain buy of at most 2 USDC on the testnet (real tx, virtual
+# money). Requires the sidecar started with ALLOW_TRADES=1.
+agent:
+  name: "analyst-testnet-001"
+network: "testnet"            # the chain (testnet | mainnet)
+mode: "live"                  # real on-chain trade (vs "paper" simulation)
+
+model:
+  provider: "openrouter"
+  model_identifier: null      # uses OPENROUTER_MODEL env
+  temperature: 0.2
+  max_tokens: 8000
+  api_key_env: "OPENROUTER_API_KEY"
+
+scaffold:
+  archetype: "single_market_analyst"
+  params:
+    max_steps: 3
+    edge_threshold: 0.05       # lower => more likely to find a trade
+
+market_selection:
+  mode: "filter"
+  status: "open"
+  verifiable: false
+  limit: 5
+
+risk:
+  max_trade_usdc: 2.0          # small first real trade
+  max_position_per_market_usdc: 5.0
+  max_trades: 1                # exactly one real trade
+  slippage_pct: 2.0
+
+paper:
+  starting_cash_usdc: 1000.0   # ignored in live mode (uses real wallet funds)
+
+logging:
+  backend: "sqlite"
+  sqlite_path: "./data/harness.db"
+  export_jsonl: true
+  tags: ["testnet"]

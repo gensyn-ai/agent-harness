@@ -1,0 +1,595 @@
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from harness.api.app import create_app
+from harness.config import load_config
+from harness.runner import RunResult
+from harness.store.repository import Repository
+
+EXAMPLE = "configs/example.testnet.yaml"
+DOWN_SIDECAR = "http://127.0.0.1:59999"  # nothing listening -> graceful degrade
+
+
+def _seed_db(path: str) -> str:
+    cfg = load_config(EXAMPLE)
+    cfg.model.model_identifier = "m"
+    cfg.logging.sqlite_path = path
+    repo = Repository.from_sqlite(path)
+    rid = repo.start_run(cfg, "m", wallet_address="0xW")
+    repo.write_step(
+        rid,
+        step_idx=0,
+        observation={"markets": [{"id": "0xM", "implied_probabilities": [0.5, 0.5]}]},
+        action_type="buy",
+        action_params={"market_address": "0xM", "outcome_idx": 0, "estimates": {"0": 0.7, "1": 0.3}},
+        action_result={"status": "filled"},
+        trade={
+            "market_address": "0xM",
+            "outcome_idx": 0,
+            "side": "buy",
+            "shares": 10.0,
+            "fill_usdc": 5.0,
+            "mode": "paper",
+            "simulated": True,
+            "status": "filled",
+        },
+    )
+    t = repo.get_trades_for_run(rid)[0]
+    repo.update_trade_settlement(
+        t.trade_id, market_settled=True, winning_outcome_idx=0, won=True, payout_usdc=10.0
+    )
+    repo.finalize_run(rid, "completed", pnl=1.0)
+    repo.engine.dispose()
+    return rid
+
+
+@pytest.fixture
+def app_ctx(tmp_path):
+    db = str(tmp_path / "batch.db")
+    rid = _seed_db(db)
+    app = create_app(
+        db_path=db,
+        configs_dir=str(tmp_path / "ui"),
+        sidecar_base_url=DOWN_SIDECAR,
+        dist_dir=None,  # no SPA in tests
+    )
+    return TestClient(app), rid, db, str(tmp_path)
+
+
+@pytest.fixture
+def sidecar_up(monkeypatch):
+    """Pretend the sidecar is reachable. The launch endpoints now gate on it (a real run
+    probes the chain at start), so tests that mock the runner still need that gate open —
+    the fixture's `app_ctx` points at a DOWN sidecar by default."""
+    monkeypatch.setattr("harness.api.sidecar.is_healthy", lambda _base_url: True)
+
+
+def test_read_endpoints(app_ctx):
+    client, rid, _db, _tmp = app_ctx
+
+    assert client.get("/api/health").json()["ok"] is True
+
+    configs = client.get("/api/configs").json()
+    assert len(configs) == 1
+    assert configs[0]["win_rate"] == 1.0
+
+    runs = client.get("/api/runs").json()
+    assert len(runs) == 1 and runs[0]["run_id"] == rid
+
+    m = client.get(f"/api/runs/{rid}/metrics").json()
+    assert m["brier"] == round((0.7 - 1) ** 2, 6)  # single winning bet, est 0.7
+    assert m["realized_pnl_usdc"] == 5.0
+    assert m["n_agent_estimates"] == 1
+
+    traj = client.get(f"/api/runs/{rid}").json()
+    assert len(traj["steps"]) == 1 and len(traj["trades"]) == 1
+
+    assert client.get("/api/runs/nope/metrics").status_code == 404
+
+
+def test_activity_feed_returns_recent_steps(app_ctx):
+    client, rid, _db, _tmp = app_ctx
+    events = client.get("/api/activity").json()
+    assert events, "seeded run should surface at least one activity event"
+    ev = events[0]  # newest first
+    assert ev["run_id"] == rid
+    assert ev["action_type"] == "buy" and ev["status"] == "filled"
+    assert ev["summary"].startswith("BUY") and "outcome 0" in ev["summary"]
+    # step_id doubles as an incremental cursor: nothing is newer than the latest step.
+    assert client.get(f"/api/activity?since_id={ev['step_id']}").json() == []
+
+
+def test_position_action_flags_classifies_states():
+    from harness.api.schemas import position_action_flags
+
+    # settled + held the winning outcome -> redeemable
+    assert position_action_flags("settled", False, 1, 1) == (True, False, True)
+    # settled + held a losing outcome -> not redeemable, won=False
+    assert position_action_flags("settled", False, 0, 1) == (False, False, False)
+    # settled but winner unknown (market read failed) -> allow the attempt
+    assert position_action_flags("settled", False, 0, None) == (True, False, None)
+    # expired -> liquidatable
+    assert position_action_flags("expired", False, 0, None) == (False, True, None)
+    # already redeemed/liquidated, or still open -> no action
+    assert position_action_flags("settled", True, 1, 1) == (False, False, None)
+    assert position_action_flags("open", False, 0, None) == (False, False, None)
+
+
+def test_activity_summary_formats_each_branch():
+    from harness.api.schemas import _activity_summary
+
+    assert (
+        _activity_summary("buy", {"outcome_idx": 1}, {"status": "filled", "shares": 2.0, "fill_usdc": 1.24})
+        == "BUY 2.0000 sh · 1.24 USDC · outcome 1"
+    )
+    assert _activity_summary("hold", {}, {"status": "hold"}) == "hold"
+    assert (
+        _activity_summary("buy", {}, {"status": "rejected", "reason": "edge below bar"})
+        == "buy rejected — edge below bar"
+    )
+
+
+def test_archetypes_and_validate(app_ctx):
+    client, _rid, _db, _tmp = app_ctx
+    arch = client.get("/api/archetypes").json()["archetypes"]
+    assert "single_market_analyst" in arch
+
+    cfg = load_config(EXAMPLE).canonical_dict()
+    good = client.post("/api/configs/validate", json={"config": cfg}).json()
+    assert good["valid"] is True and good["config_hash"]
+
+    bad = client.post("/api/configs/validate", json={"config": {"agent": {"name": "x"}}}).json()
+    assert bad["valid"] is False and bad["errors"]
+
+
+def test_live_wallet_degrades_when_sidecar_down(app_ctx):
+    client, _rid, _db, _tmp = app_ctx
+    w = client.get("/api/live/wallet").json()
+    assert w["available"] is False
+    assert w["error"]
+
+
+def test_launch_invalid_config_422(app_ctx):
+    client, _rid, _db, _tmp = app_ctx
+    assert client.post("/api/runs/launch", json={"config": {"bad": 1}}).status_code == 422
+
+
+def test_launch_rejected_when_sidecar_down(app_ctx):
+    # app_ctx points at a DOWN sidecar. Launching must fail fast with an actionable 409
+    # (pointing at the Live page) instead of spawning a job that errors asynchronously.
+    client, _rid, _db, _tmp = app_ctx
+    cfg = load_config(EXAMPLE).canonical_dict()  # paper — still needs the sidecar to read markets
+    r = client.post("/api/runs/launch", json={"config": cfg})
+    assert r.status_code == 409
+    detail = r.json()["detail"].lower()
+    assert "sidecar" in detail and "live page" in detail
+    # No job/run was created — only the seeded run remains.
+    assert len(client.get("/api/runs").json()) == 1
+
+
+def test_save_config_writes_yaml(app_ctx):
+    client, _rid, _db, tmp = app_ctx
+    cfg = load_config(EXAMPLE).canonical_dict()
+    r = client.post("/api/configs", json={"name": "my agent!", "config": cfg})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["path"].endswith("my_agent_.yaml")
+    from pathlib import Path
+
+    assert Path(body["path"]).is_file()
+
+
+def test_one_live_trader_invariant(app_ctx, sidecar_up):
+    client, _rid, db, _tmp = app_ctx
+    # Seed a currently-running testnet run directly in the shared DB.
+    cfg = load_config(EXAMPLE)
+    cfg.mode = "live"
+    cfg.model.model_identifier = "m"
+    cfg.logging.sqlite_path = db
+    repo = Repository.from_sqlite(db)
+    repo.start_run(cfg, "m", wallet_address="0xW")  # status defaults to "running"
+    repo.engine.dispose()
+
+    # A second live launch must be rejected.
+    live_cfg = load_config(EXAMPLE).canonical_dict()
+    live_cfg["mode"] = "live"
+    r = client.post("/api/runs/launch", json={"config": live_cfg})
+    assert r.status_code == 409
+
+
+def test_launch_paper_run_executes_via_fake_runner(app_ctx, sidecar_up, monkeypatch):
+    client, _rid, db, _tmp = app_ctx
+
+    def fake_run(config, **_kw):
+        repo = Repository.from_sqlite(config.logging.sqlite_path)
+        rid = repo.start_run(config, "m")
+        repo.finalize_run(rid, "completed", pnl=0.0)
+        repo.engine.dispose()
+        return RunResult(rid, "completed", config.mode, 0, 0.0)
+
+    monkeypatch.setattr("harness.runner.run", fake_run)
+
+    cfg = load_config(EXAMPLE).canonical_dict()  # mode paper
+    job = client.post("/api/runs/launch", json={"config": cfg}).json()
+    assert job["status"] == "running"
+
+    # Poll the job to completion (the fake finishes fast).
+    deadline = time.monotonic() + 5.0
+    status = job["status"]
+    while time.monotonic() < deadline:
+        status = client.get(f"/api/jobs/{job['job_id']}").json()["status"]
+        if status in ("completed", "failed", "error"):
+            break
+        time.sleep(0.05)
+    assert status == "completed"
+    # The launched run is now retrievable (seed + new = 2).
+    assert len(client.get("/api/runs").json()) == 2
+
+
+def test_unknown_api_path_returns_404_not_spa(tmp_path):
+    # With a built SPA mounted, an unknown /api/* path must 404 (JSON), not serve
+    # the HTML shell (which would make the frontend's res.json() choke).
+    db = str(tmp_path / "batch.db")
+    _seed_db(db)
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<html><div id='root'></div></html>")
+    app = create_app(
+        db_path=db, configs_dir=str(tmp_path / "ui"), sidecar_base_url=DOWN_SIDECAR, dist_dir=str(dist)
+    )
+    client = TestClient(app)
+    assert client.get("/").status_code == 200            # SPA shell
+    assert client.get("/some/spa/route").status_code == 200  # client-side deep link
+    assert client.get("/api/does-not-exist").status_code == 404  # NOT the shell
+    assert client.get("/api/runs").status_code == 200    # real API still works
+
+
+def test_live_watch_marker_blocks_live_launch(app_ctx, sidecar_up):
+    # A running LIVE watch daemon (separate process) must block a live single launch.
+    import os
+    from pathlib import Path
+
+    client, _rid, _db, tmp = app_ctx
+    Path(tmp, "batch.pid").write_text(str(os.getpid()))  # a live pid (this process)
+    Path(tmp, "batch.live").write_text("1")              # ...started with a live agent
+
+    cfg = load_config(EXAMPLE).canonical_dict()
+    cfg["mode"] = "live"
+    assert client.post("/api/runs/launch", json={"config": cfg}).status_code == 409
+
+
+def test_watch_start_rejects_live_fleet_when_run_active(app_ctx, sidecar_up):
+    import yaml
+    from pathlib import Path
+
+    client, _rid, db, tmp = app_ctx
+    # Seed a running testnet run in the shared DB.
+    cfg = load_config(EXAMPLE)
+    cfg.mode = "live"
+    cfg.model.model_identifier = "m"
+    cfg.logging.sqlite_path = db
+    repo = Repository.from_sqlite(db)
+    repo.start_run(cfg, "m", wallet_address="0xW")
+    repo.engine.dispose()
+
+    # A fleet with an explicitly-chosen live trader must be refused (no daemon is
+    # spawned — the <=1-live-trader 409 fires first).
+    fleet = Path(tmp) / "fleet"
+    fleet.mkdir()
+    cfg2 = load_config(EXAMPLE)
+    (fleet / "live.yaml").write_text(yaml.safe_dump(cfg2.canonical_dict()))
+    r = client.post("/api/watch/start", json={"configs_dir": str(fleet), "live": "live"})
+    assert r.status_code == 409
+
+
+def test_watch_start_background_scoped_to_selected(app_ctx, sidecar_up, monkeypatch):
+    """The background launch daemon runs only the selected configs (explicit --config
+    paths) and picks --background (one-shot) vs --watch (continuous) from the flag."""
+    import yaml
+    from pathlib import Path
+
+    client, _rid, _db, tmp = app_ctx
+    fleet = Path(tmp) / "fleet_bg"
+    fleet.mkdir()
+    cfg = load_config(EXAMPLE)  # paper
+    for name in ("alpha", "beta", "gamma"):
+        (fleet / f"{name}.yaml").write_text(yaml.safe_dump(cfg.canonical_dict()))
+
+    captured: dict = {}
+
+    def fake_start(argv, *, pid_file, log_file):
+        captured["argv"] = list(argv)
+        return 4321
+
+    monkeypatch.setattr("harness.daemon.start", fake_start)
+
+    # One-shot background over a subset -> --background, no --watch, only chosen paths.
+    r = client.post(
+        "/api/watch/start",
+        json={"configs_dir": str(fleet), "names": ["alpha", "beta"], "continuous": False},
+    )
+    assert r.status_code == 200
+    assert r.json()["running"] is True and r.json()["pid"] == 4321
+    argv = captured["argv"]
+    assert "--background" in argv and "--watch" not in argv
+    assert "--configs-dir" not in argv
+    chosen = [argv[i + 1] for i, a in enumerate(argv) if a == "--config"]
+    assert sorted(Path(p).stem for p in chosen) == ["alpha", "beta"]  # gamma excluded
+    assert "--all-paper" in argv  # no live trader chosen
+
+    # Continuous over a subset -> --watch instead of --background.
+    r2 = client.post(
+        "/api/watch/start",
+        json={"configs_dir": str(fleet), "names": ["gamma"], "continuous": True},
+    )
+    assert r2.status_code == 200
+    argv2 = captured["argv"]
+    assert "--watch" in argv2 and "--background" not in argv2
+    assert [argv2[i + 1] for i, a in enumerate(argv2) if a == "--config"][0].endswith("gamma.yaml")
+
+
+def test_launch_continuous_then_stop(app_ctx, sidecar_up, monkeypatch):
+    import threading
+
+    client, _rid, _db, _tmp = app_ctx
+    started = threading.Event()
+
+    def fake_watch(config, *, stop_event=None, max_cycles=None, **_kw):
+        started.set()
+        stop_event.wait(10)  # block until asked to stop (10s safety cap)
+        return []
+
+    monkeypatch.setattr("harness.watcher.watch", fake_watch)
+
+    cfg = load_config(EXAMPLE).canonical_dict()  # paper
+    job = client.post("/api/runs/launch", json={"config": cfg, "continuous": True}).json()
+    assert job["kind"] == "watch" and job["status"] == "running"
+    assert started.wait(5)
+
+    # While alive but between wakes (the fake never opens a run), it reads as idle.
+    assert client.get(f"/api/jobs/{job['job_id']}").json()["status"] == "idle"
+
+    assert client.post(f"/api/jobs/{job['job_id']}/stop").status_code == 200
+
+    deadline = time.monotonic() + 5.0
+    status = "idle"
+    while time.monotonic() < deadline:
+        status = client.get(f"/api/jobs/{job['job_id']}").json()["status"]
+        if status in ("completed", "failed", "error"):
+            break
+        time.sleep(0.05)
+    assert status == "completed"
+
+
+def test_continuous_job_accumulates_run_history(app_ctx, sidecar_up, monkeypatch):
+    """A continuous (watch) job records every wake's run, so an idle agent's full
+    decision history (and its latest run) stays retrievable from the job."""
+    import threading
+
+    from harness.runner import RunResult
+
+    client, _rid, _db, _tmp = app_ctx
+    did_wakes = threading.Event()
+    calls = {"n": 0}
+
+    def fake_run(config, **_kw):
+        calls["n"] += 1
+        return RunResult(
+            run_id=f"run-{calls['n']}", status="completed", mode="paper",
+            trades=0, final_pnl_usdc=0.0,
+        )
+
+    def fake_watch(config, *, stop_event=None, max_cycles=None, run_fn=None, **_kw):
+        run_fn(config, client=None, llm=None, repo=None)  # wake 1
+        run_fn(config, client=None, llm=None, repo=None)  # wake 2
+        did_wakes.set()
+        stop_event.wait(10)  # block until asked to stop (10s safety cap)
+        return []
+
+    monkeypatch.setattr("harness.runner.run", fake_run)
+    monkeypatch.setattr("harness.watcher.watch", fake_watch)
+
+    cfg = load_config(EXAMPLE).canonical_dict()  # paper
+    job = client.post("/api/runs/launch", json={"config": cfg, "continuous": True}).json()
+    assert did_wakes.wait(5)
+
+    info = client.get(f"/api/jobs/{job['job_id']}").json()
+    assert info["run_ids"] == ["run-1", "run-2"]  # full history across wakes
+    assert info["run_id"] == "run-2"  # latest drives the existing "open" link
+
+    client.post(f"/api/jobs/{job['job_id']}/stop")
+
+
+def test_memory_toggle_round_trips_through_validation(app_ctx):
+    client, _rid, _db, _tmp = app_ctx
+    cfg = load_config(EXAMPLE).canonical_dict()
+    cfg["memory"] = {"enabled": False}
+    r = client.post("/api/configs/validate", json={"config": cfg})
+    assert r.json()["valid"] is True
+
+
+def test_library_crud_and_traversal_guard(app_ctx):
+    client, _rid, _db, _tmp = app_ctx
+    cfg = load_config(EXAMPLE).canonical_dict()
+    assert client.post("/api/configs", json={"name": "alpha", "config": cfg}).status_code == 200
+    assert client.post("/api/configs", json={"name": "beta", "config": cfg}).status_code == 200
+
+    lst = client.get("/api/configs/library").json()
+    names = {c["name"] for c in lst["configs"]}
+    assert {"alpha", "beta"} <= names
+    assert all(c["valid"] for c in lst["configs"])
+
+    item = client.get("/api/configs/library/item", params={"name": "alpha"}).json()
+    assert item["name"] == "alpha"
+    assert item["config"]["agent"]["name"]
+
+    # path-traversal and missing-file guards
+    assert client.get("/api/configs/library/item", params={"name": "../x"}).status_code == 400
+    assert client.get("/api/configs/library/item", params={"name": "ghost"}).status_code == 404
+
+    assert client.delete("/api/configs/library/item", params={"name": "alpha"}).status_code == 200
+    remaining = {c["name"] for c in client.get("/api/configs/library").json()["configs"]}
+    assert "alpha" not in remaining and "beta" in remaining
+
+
+def test_launch_selected_subset(app_ctx, sidecar_up, monkeypatch):
+    from harness.batch import AgentResult
+
+    client, _rid, _db, _tmp = app_ctx
+    cfg = load_config(EXAMPLE).canonical_dict()
+    client.post("/api/configs", json={"name": "alpha", "config": cfg})
+    client.post("/api/configs", json={"name": "beta", "config": cfg})
+
+    captured: dict = {}
+
+    def fake_run_batch(items, *, db_path=None, **_kw):
+        captured["labels"] = sorted(label for label, _ in items)
+        return [
+            AgentResult(
+                label=label, agent_name="a", archetype="x", mode="paper",
+                run_id="r", status="completed", trades=0,
+            )
+            for label, _ in items
+        ]
+
+    monkeypatch.setattr("harness.batch.run_batch", fake_run_batch)
+
+    job = client.post("/api/batch/launch", json={"names": ["alpha"], "all_paper": True}).json()
+    assert job["kind"] == "batch"
+
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        if client.get(f"/api/jobs/{job['job_id']}").json()["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert captured.get("labels") == ["alpha"]  # only the selected config was launched
+
+    # a non-existent selected name is a hard 404 (not a silent whole-dir launch)
+    assert (
+        client.post("/api/batch/launch", json={"names": ["ghost"], "all_paper": True}).status_code
+        == 404
+    )
+
+
+def test_launch_with_live_selection(app_ctx, sidecar_up, monkeypatch):
+    from harness.batch import AgentResult
+
+    client, _rid, _db, _tmp = app_ctx
+    cfg = load_config(EXAMPLE).canonical_dict()
+    client.post("/api/configs", json={"name": "alpha", "config": cfg})
+    client.post("/api/configs", json={"name": "beta", "config": cfg})
+
+    captured: dict = {}
+
+    def fake_run_batch(items, *, db_path=None, **_kw):
+        captured["modes"] = {label: c.mode for label, c in items}
+        return [
+            AgentResult(
+                label=label, agent_name="a", archetype="x", mode=c.mode,
+                run_id="r", status="completed", trades=0,
+            )
+            for label, c in items
+        ]
+
+    monkeypatch.setattr("harness.batch.run_batch", fake_run_batch)
+
+    job = client.post(
+        "/api/batch/launch", json={"names": ["alpha", "beta"], "live": "beta"}
+    ).json()
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        if client.get(f"/api/jobs/{job['job_id']}").json()["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert captured["modes"] == {"alpha": "paper", "beta": "live"}  # one live, rest paper
+
+    # a live trader that isn't among the selected configs is rejected
+    assert (
+        client.post("/api/batch/launch", json={"names": ["alpha"], "live": "beta"}).status_code
+        == 400
+    )
+
+
+def test_sidecar_status_reports_offline_when_down(app_ctx):
+    client, _rid, _db, _tmp = app_ctx
+    s = client.get("/api/sidecar/status").json()
+    assert s["running"] is False
+    assert s["healthy"] is False  # nothing listening on the test port
+
+
+def test_sidecar_networks_reports_configured(app_ctx, monkeypatch):
+    client, _rid, _db, _tmp = app_ctx
+    # "configured" requires BOTH the wallet key and the API key for that network.
+    monkeypatch.setenv("TESTNET_WALLET_PRIVATE_KEY", "0x" + "ab" * 32)
+    monkeypatch.setenv("MAINNET_WALLET_PRIVATE_KEY", "0x" + "cd" * 32)
+    monkeypatch.setenv("TESTNET_API_KEY", "tk")
+    monkeypatch.setenv("MAINNET_API_KEY", "mk")
+    monkeypatch.setenv("ALLOW_MAINNET", "1")
+    n = client.get("/api/sidecar/networks").json()
+    assert n["testnet_configured"] is True
+    assert n["mainnet_configured"] is True
+    assert n["mainnet_allowed"] is True
+    assert n["current_network"] is None  # sidecar is down in tests
+
+
+def test_sidecar_networks_needs_both_keys(app_ctx, monkeypatch):
+    # A wallet key without the matching API key (or vice versa) is NOT configured — the
+    # selector and the launch gate share this notion, so they can't disagree.
+    client, _rid, _db, _tmp = app_ctx
+    monkeypatch.setenv("TESTNET_WALLET_PRIVATE_KEY", "0x" + "ab" * 32)
+    monkeypatch.delenv("TESTNET_API_KEY", raising=False)
+    assert client.get("/api/sidecar/networks").json()["testnet_configured"] is False
+
+
+def test_sidecar_networks_mainnet_absent(app_ctx, monkeypatch):
+    client, _rid, _db, _tmp = app_ctx
+    monkeypatch.delenv("MAINNET_WALLET_PRIVATE_KEY", raising=False)
+    monkeypatch.delenv("MAINNET_API_KEY", raising=False)
+    monkeypatch.delenv("ALLOW_MAINNET", raising=False)
+    n = client.get("/api/sidecar/networks").json()
+    assert n["mainnet_configured"] is False
+    assert n["mainnet_allowed"] is False
+
+
+def test_sidecar_start_stop_blocked_while_live_run_active(app_ctx):
+    client, _rid, db, _tmp = app_ctx
+    # Seed a currently-running live run so the swap guard trips (and no node is spawned).
+    cfg = load_config(EXAMPLE)
+    cfg.mode = "live"
+    cfg.model.model_identifier = "m"
+    cfg.logging.sqlite_path = db
+    repo = Repository.from_sqlite(db)
+    repo.start_run(cfg, "m", wallet_address="0xW")  # status defaults to "running"
+    repo.engine.dispose()
+
+    assert client.post("/api/sidecar/start", json={"network": "mainnet"}).status_code == 409
+    assert client.post("/api/sidecar/stop", json={}).status_code == 409
+
+
+def test_auth_guards_write_endpoints(tmp_path):
+    db = str(tmp_path / "batch.db")
+    _seed_db(db)
+    app = create_app(
+        db_path=db,
+        configs_dir=str(tmp_path / "ui"),
+        sidecar_base_url=DOWN_SIDECAR,
+        auth_token="secret",
+        dist_dir=None,
+    )
+    client = TestClient(app)
+    cfg = load_config(EXAMPLE).canonical_dict()
+
+    # Reads + validate stay open.
+    assert client.get("/api/runs").status_code == 200
+    assert client.post("/api/configs/validate", json={"config": cfg}).status_code == 200
+
+    # Writes require the token.
+    assert client.post("/api/configs", json={"name": "x", "config": cfg}).status_code == 401
+    ok = client.post(
+        "/api/configs",
+        json={"name": "x", "config": cfg},
+        headers={"X-Dashboard-Token": "secret"},
+    )
+    assert ok.status_code == 200

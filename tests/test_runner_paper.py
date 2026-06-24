@@ -1,0 +1,215 @@
+"""Paper-mode end-to-end loop test.
+
+Drives the full observe->think->act->log->finalize loop offline with a mock
+sidecar + scripted mock LLM, then proves the trajectory is retrievable. This is
+the "loop + logging + retrieval" proof, minus the on-chain broadcast.
+"""
+
+import pytest
+
+from harness import runner
+from harness.config import load_config
+from harness.delphi.mock import MockDelphiClient
+from harness.llm.mock import MockLLMClient
+from harness.scaffolds.single_market_analyst import example_buy_decision
+from harness.store.db import make_engine
+from harness.store.repository import Repository
+from tests.test_config import EXAMPLE
+
+MOCK_MARKET = "0x1111111111111111111111111111111111111111"
+
+
+def _paper_config():
+    cfg = load_config(EXAMPLE)
+    cfg.model.model_identifier = "test/model"  # avoid env dependency
+    cfg.logging.export_jsonl = False
+    cfg.scaffold.params["max_steps"] = 4
+    return cfg
+
+
+def test_paper_run_end_to_end_is_retrievable():
+    cfg = _paper_config()
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+    # step 0: buy outcome 0 of the first mock market; step 1: hold -> stop.
+    llm = MockLLMClient(
+        responses=[
+            example_buy_decision(MOCK_MARKET, 0, 5.0),
+            '{"action": "hold", "reasoning": "no more edge"}',
+        ]
+    )
+
+    result = runner.run(cfg, client=client, llm=llm, repo=repo)
+
+    assert result.status == "completed"
+    assert result.mode == "paper"
+    assert result.trades == 1
+    assert result.final_pnl_usdc is not None
+
+    # retrievable trajectory
+    traj = repo.get_trajectory(result.run_id)
+    assert traj["run"]["mode"] == "paper"
+    assert traj["run"]["wallet_address"] == client.health().wallet_address
+    # a buy step + a hold step
+    actions = [s["action_type"] for s in traj["steps"]]
+    assert "buy" in actions and "hold" in actions
+    # the buy was a simulated paper fill: no tx hash, simulated flag set
+    assert len(traj["trades"]) == 1
+    trade = traj["trades"][0]
+    assert trade["side"] == "buy"
+    assert trade["mode"] == "paper"
+    assert trade["simulated"] is True
+    assert trade["tx_hash"] is None
+    assert trade["status"] == "filled"
+    assert abs(trade["fill_usdc"] - 5.0) < 1e-6  # 12.5 sh * 0.40
+
+    # the step recorded prompt + raw response + usage (training-ready)
+    buy_step = next(s for s in traj["steps"] if s["action_type"] == "buy")
+    assert buy_step["prompt_json"]["system"]
+    assert buy_step["llm_response_raw"]
+    assert buy_step["llm_usage_json"]["total_tokens"] == 15
+
+
+def test_paper_run_writes_equity_snapshots_and_baseline():
+    # Each step writes a mark-to-market EquitySnapshot, and the run records the
+    # configured starting capital so % return is comparable across agents.
+    cfg = _paper_config()
+    cfg.risk.starting_capital_usdc = 10_000.0
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+    llm = MockLLMClient(
+        responses=[
+            example_buy_decision(MOCK_MARKET, 0, 5.0),
+            '{"action": "hold", "reasoning": "done"}',
+        ]
+    )
+    result = runner.run(cfg, client=client, llm=llm, repo=repo)
+    assert result.status == "completed"
+
+    traj = repo.get_trajectory(result.run_id)
+    assert traj["run"]["starting_capital_usdc"] == 10_000.0
+
+    series = repo.get_equity_series(result.run_id)
+    assert len(series) == 2  # one per step (buy, then hold)
+    # After spending ~5 USDC on shares marked at spot, portfolio value ~= baseline.
+    last = series[-1]
+    assert abs(last["cash_usdc"] + last["positions_value_usdc"] - last["portfolio_value_usdc"]) < 1e-6
+    assert abs(last["portfolio_value_usdc"] - 10_000.0) < 50.0  # mark-to-market near baseline
+
+
+def test_paper_run_continues_portfolio_across_wakes():
+    # A continuous agent starts a fresh run per wake; the paper portfolio must CARRY
+    # OVER (cash + open positions), not reset to the baseline each run (which would saw-tooth
+    # the leaderboard line and discard accrued P&L).
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+
+    cfg1 = _paper_config()
+    cfg1.risk.starting_capital_usdc = 10_000.0
+    r1 = runner.run(
+        cfg1, client=client, repo=repo,
+        llm=MockLLMClient(responses=[
+            example_buy_decision(MOCK_MARKET, 0, 5.0),
+            '{"action": "hold", "reasoning": "done"}',
+        ]),
+    )
+    assert r1.status == "completed" and r1.trades == 1
+
+    # Second wake: same agent + DB, holds immediately. Its first snapshot must reflect the
+    # prior cash (~9995 after the ~5 USDC buy) and the carried-over position — not a reset.
+    cfg2 = _paper_config()
+    cfg2.risk.starting_capital_usdc = 10_000.0
+    r2 = runner.run(
+        cfg2, client=client, repo=repo,
+        llm=MockLLMClient(responses=['{"action": "hold", "reasoning": "holding"}']),
+    )
+    assert r2.status == "completed" and r2.trades == 0
+
+    snap = repo.get_equity_series(r2.run_id)[0]
+    assert abs(snap["cash_usdc"] - 9995.0) < 1e-6   # seeded from prior run, not reset to 10000
+    assert snap["positions_value_usdc"] > 0.0       # the run-1 position carried into run 2
+
+
+def test_paper_run_holds_when_model_holds():
+    cfg = _paper_config()
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+    llm = MockLLMClient(responses=['{"action":"hold","reasoning":"nothing"}'])
+    result = runner.run(cfg, client=client, llm=llm, repo=repo)
+    assert result.status == "completed"
+    assert result.trades == 0
+    traj = repo.get_trajectory(result.run_id)
+    assert traj["steps"][0]["action_type"] == "hold"
+    assert len(traj["trades"]) == 0
+
+
+def test_paper_run_respects_max_trades():
+    cfg = _paper_config()
+    cfg.risk.max_trades = 1
+    cfg.scaffold.params["max_steps"] = 5
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+    # try to buy twice; risk should stop after the first
+    llm = MockLLMClient(
+        responses=[
+            example_buy_decision(MOCK_MARKET, 0, 5.0),
+            example_buy_decision("0x2222222222222222222222222222222222222222", 0, 5.0),
+        ]
+    )
+    result = runner.run(cfg, client=client, llm=llm, repo=repo)
+    assert result.trades == 1
+    traj = repo.get_trajectory(result.run_id)
+    filled = [t for t in traj["trades"] if t["status"] == "filled"]
+    assert len(filled) == 1
+
+
+def test_sell_decision_does_not_execute_a_buy():
+    # Regression: a "sell" must NOT fall into the buy path. 
+    cfg = _paper_config()
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+    llm = MockLLMClient(
+        responses=[
+            '{"action":"sell","market_address":"%s","outcome_idx":0,"size_usdc":5}'
+            % MOCK_MARKET,
+            '{"action":"hold","reasoning":"done"}',
+        ]
+    )
+    result = runner.run(cfg, client=client, llm=llm, repo=repo)
+    assert result.status == "completed"
+    assert result.trades == 0
+    traj = repo.get_trajectory(result.run_id)
+    assert len(traj["trades"]) == 0  # no buy was placed
+    sell_step = traj["steps"][0]
+    assert sell_step["action_type"] == "sell"  # logged as what the model said
+    assert sell_step["action_result_json"]["status"] == "rejected"
+
+
+def test_unparseable_then_retry_falls_back_to_hold():
+    cfg = _paper_config()
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+    # first response garbage, retry also garbage -> hold
+    llm = MockLLMClient(responses=["not json", "still not json"])
+    result = runner.run(cfg, client=client, llm=llm, repo=repo)
+    assert result.status == "completed"
+    assert result.trades == 0
+    traj = repo.get_trajectory(result.run_id)
+    step = traj["steps"][0]
+    assert step["action_type"] == "hold"
+    params = step["action_params_json"]
+    assert params["retried_parse"] is True
+    # the discarded first attempt is preserved, and usage sums both calls
+    assert params["first_parse_attempt_raw"] == "not json"
+    assert step["llm_usage_json"]["total_tokens"] == 30  # 15 per call * 2
+
+
+def test_run_aborts_on_network_mismatch():
+    # The sidecar's reported network must match the config's, in any mode —
+    # otherwise trades hit the wrong chain and the run is mislabelled.
+    cfg = _paper_config()
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient(network="mainnet")  # sidecar on a different chain
+    llm = MockLLMClient(responses=['{"action":"hold","reasoning":"x"}'])
+    with pytest.raises(runner.NetworkMismatchError):
+        runner.run(cfg, client=client, llm=llm, repo=repo)

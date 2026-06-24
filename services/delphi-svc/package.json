@@ -1,0 +1,23 @@
+{
+  "name": "delphi-svc",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Thin TypeScript sidecar wrapping @gensyn-ai/gensyn-delphi-sdk for the Gensyn agent harness.",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "start:local": "node --env-file=../../.env --import tsx src/server.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --import tsx --test src/units.test.ts src/tradegate.test.ts src/server.test.ts src/env.test.ts"
+  },
+  "dependencies": {
+    "@gensyn-ai/gensyn-delphi-sdk": "^1.1.0",
+    "fastify": "^5.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0"
+  }
+}

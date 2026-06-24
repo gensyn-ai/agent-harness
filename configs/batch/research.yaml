@@ -1,0 +1,19 @@
+# Fleet member 2 — conservative base-rate researcher (trades less, needs a bigger edge).
+agent:
+  name: "researcher"
+mode: "paper"
+model:
+  model_identifier: null
+  max_tokens: 8000                            # match the standalone configs; reasoning models truncate at the 1500 default
+scaffold:
+  archetype: "research_value"
+  params:
+    max_steps: 4
+    edge_threshold: 0.15                      # higher bar than the analyst -> more selective
+risk:
+  max_trade_usdc: 5.0
+  max_position_per_market_usdc: 20.0
+  max_trades: 3
+logging:
+  sqlite_path: "./data/batch.db"
+  tags: ["batch"]

@@ -1,0 +1,27 @@
+{
+  "name": "leaderboard-ui",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Standalone, READ-ONLY public leaderboard site for the Gensyn Delphi agent competition. Talks only to the public FastAPI app (harness.leaderboard.app) over HTTP. Fully detachable from the internal dashboard.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "gen:types": "openapi-typescript ./openapi.json -o src/api-types.ts"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "recharts": "^2.12.7"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.5",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^4.3.1",
+    "openapi-typescript": "^7.4.1",
+    "typescript": "^5.5.4",
+    "vite": "^5.4.6"
+  }
+}

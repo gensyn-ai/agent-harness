@@ -1,0 +1,47 @@
+# Mainnet LIVE trade — REAL MONEY. Conservative settings (one buy of <= 1 USDC).
+#
+# This config will NOT run until ALL of the following are true (defense in depth):
+#   1. `mainnet_ack: true` below (acknowledge that this spends real money).
+#   2. The sidecar is started with ALLOW_TRADES=1 AND ALLOW_MAINNET=1
+#      (mainnet trades are fail-closed even when ALLOW_TRADES=1).
+#   3. The mainnet wallet is funded (USDC + ETH for gas).
+# `harness doctor --config configs/run.mainnet.yaml` reports what's missing.
+agent:
+  name: "analyst-mainnet-001"
+network: "mainnet"            # the chain (testnet | mainnet)
+mode: "live"                  # real on-chain trade (vs "paper" simulation)
+mainnet_ack: false            # set true to confirm REAL-MONEY trading
+
+model:
+  provider: "openrouter"
+  model_identifier: null      # uses OPENROUTER_MODEL env
+  temperature: 0.2
+  max_tokens: 8000
+  api_key_env: "OPENROUTER_API_KEY"
+
+scaffold:
+  archetype: "single_market_analyst"
+  params:
+    max_steps: 3
+    edge_threshold: 0.05
+
+market_selection:
+  mode: "filter"
+  status: "open"
+  verifiable: false
+  limit: 5
+
+risk:
+  max_trade_usdc: 1.0          # tiny first real-money trade (<= 5 avoids the advisory warning)
+  max_position_per_market_usdc: 2.0
+  max_trades: 1                # exactly one real trade
+  slippage_pct: 2.0
+
+paper:
+  starting_cash_usdc: 1000.0   # ignored in live mode (uses real wallet funds)
+
+logging:
+  backend: "sqlite"
+  sqlite_path: "./data/harness.db"
+  export_jsonl: true
+  tags: ["mainnet"]

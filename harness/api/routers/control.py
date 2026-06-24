@@ -1,0 +1,614 @@
+import re
+import sys
+import threading
+from pathlib import Path
+
+import yaml
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import ValidationError
+
+from harness import batch, daemon, runner, watcher
+from harness.api import jobs, sidecar
+from harness.api.deps import Settings, get_settings, require_auth
+from harness.api.schemas import (
+    ArchetypesResponse,
+    DeleteResponse,
+    FieldError,
+    JobInfo,
+    LaunchBatchRequest,
+    LaunchRunRequest,
+    LibraryConfig,
+    LibraryConfigDetail,
+    LibraryListResponse,
+    LiquidateActionResult,
+    LiquidateRequest,
+    NetworksInfo,
+    RedeemActionResult,
+    RedeemRequest,
+    SaveConfigRequest,
+    SaveConfigResponse,
+    SidecarStartRequest,
+    SidecarStatus,
+    ValidateRequest,
+    ValidateResponse,
+    WatchStatus,
+)
+from harness.config import HarnessConfig, is_live_mode, load_config
+from harness.delphi.client import DelphiError, HttpDelphiClient
+from harness.scaffolds import REGISTRY
+from harness.store.repository import Repository
+
+"""
+Control plane (write): build/validate/save configs and launch/stop agents.
+"""
+
+router = APIRouter(tags=["control"])
+
+
+def _field_errors(e: ValidationError) -> list[FieldError]:
+    return [
+        FieldError(loc=".".join(str(p) for p in err["loc"]) or "<root>", msg=err["msg"])
+        for err in e.errors()
+    ]
+
+
+def _safe_name(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", (name or "").strip()) or "config"
+
+
+def _resolve_in_dir(configs_dir: str, name: str) -> Path:
+    """Resolve `name` (stem or filename) to an existing .yaml inside `configs_dir`.
+
+    Guards against path traversal — the resolved file must live directly in the
+    directory and be a YAML config. Raises HTTPException(400/404) otherwise.
+    """
+    if not name or "/" in name or "\\" in name or name in (".", ".."):
+        raise HTTPException(status_code=400, detail=f"invalid config name: {name!r}")
+    base = Path(configs_dir).resolve()
+    for cand in (base / name, base / f"{name}.yaml", base / f"{name}.yml"):
+        rc = cand.resolve()
+        if rc.parent == base and rc.suffix in (".yaml", ".yml") and rc.is_file():
+            return rc
+    raise HTTPException(status_code=404, detail=f"config not found in {configs_dir}: {name}")
+
+
+def _build_fleet_items(configs_dir: str, names: list[str] | None):
+    """Fleet items for either a selected subset (`names`) or the whole directory."""
+    if names:
+        return [(p.stem, load_config(p)) for p in (_resolve_in_dir(configs_dir, n) for n in names)]
+    return batch.load_fleet(configs_dir)
+
+
+def _live_run_active_in_db(db_path: str) -> bool:
+    """True if a live run is currently `running` per the shared DB."""
+    if not Path(db_path).exists():
+        return False
+    repo = Repository.from_sqlite(db_path)
+    try:
+        return any(r.status == "running" and is_live_mode(r.mode) for r in repo.list_runs())
+    finally:
+        repo.engine.dispose()
+
+
+def _batch_pid_log(settings: Settings) -> tuple[Path, Path]:
+    data_dir = Path(settings.db_path).parent
+    return data_dir / "batch.pid", data_dir / "batch.log"
+
+
+def _live_marker(db_path: str) -> Path:
+    """Marker recording that the current watch daemon includes a LIVE agent."""
+    return Path(db_path).parent / "batch.live"
+
+
+def _live_watch_active(db_path: str) -> bool:
+    """True if a watch daemon started with a live agent is running.
+    """
+    pid_file = Path(db_path).parent / "batch.pid"
+    running, _ = daemon.status(pid_file)
+    return running and _live_marker(db_path).exists()
+
+
+def _live_active(db_path: str) -> bool:
+    return (
+        jobs.has_active_live_job()
+        or _live_run_active_in_db(db_path)
+        or _live_watch_active(db_path)
+    )
+
+
+def _reject_unacked_mainnet(cfg: HarnessConfig) -> None:
+    """Mirror the runner's MainnetAckError as an upfront 422 (so a direct API/fleet launch
+    fails fast instead of spawning a job that errors out asynchronously)."""
+    if cfg.network == "mainnet" and is_live_mode(cfg.mode) and not cfg.mainnet_ack:
+        raise HTTPException(
+            status_code=422,
+            detail="mainnet live run requires `mainnet_ack: true` (this trades REAL money)",
+        )
+
+
+def _require_sidecar_up(settings: Settings) -> None:
+    """Fail fast if the sidecar (chain connection) isn't reachable. Every run probes the
+    chain at start (runner.run -> client.health()), so without the sidecar up a launch
+    would spawn a job that immediately errors with a Connection-refused DelphiError. Catch
+    it here and return an actionable message instead of a silent background failure."""
+    if not sidecar.is_healthy(settings.sidecar_base_url):
+        raise HTTPException(
+            status_code=409,
+            detail="The sidecar (chain connection) isn't running, so the agent can't reach "
+            "the markets. Start it first on the Live page — \"Start sidecar\" under "
+            "Sidecar (chain access) — then launch.",
+        )
+
+
+def _active_agents(db_path: str) -> set[str]:
+    """Agent names that have a run executing right now (status == 'running')."""
+    if not Path(db_path).exists():
+        return set()
+    repo = Repository.from_sqlite(db_path)
+    try:
+        return {r.agent_name for r in repo.list_runs() if r.status == "running"}
+    finally:
+        repo.engine.dispose()
+
+
+def _job_view(job: dict, active_agents: set[str]) -> dict:
+    """Display status for a job: an alive watch agent reads 'idle' while sleeping
+    between wakes, and 'running' only while it's actually evaluating. The stored
+    registry status is left untouched (the <=1-live-trader guard depends on it)."""
+    j = dict(job)
+    if j.get("kind") == "watch" and j.get("status") == "running":
+        j["status"] = "running" if j.get("label") in active_agents else "idle"
+    return j
+
+
+# --------------------------------------------------------------------------- read-ish
+@router.get("/archetypes", response_model=ArchetypesResponse)
+def archetypes() -> ArchetypesResponse:
+    """Registered scaffold archetypes — the config-form dropdown source of truth."""
+    return ArchetypesResponse(archetypes=sorted(REGISTRY))
+
+
+@router.post("/configs/validate", response_model=ValidateResponse)
+def validate_config(req: ValidateRequest) -> ValidateResponse:
+    try:
+        cfg = HarnessConfig.model_validate(req.config)
+    except ValidationError as e:
+        return ValidateResponse(valid=False, errors=_field_errors(e))
+    return ValidateResponse(
+        valid=True, config_hash=cfg.config_hash(), canonical=cfg.canonical_dict()
+    )
+
+
+@router.post("/configs", response_model=SaveConfigResponse, dependencies=[Depends(require_auth)])
+def save_config(
+    req: SaveConfigRequest, settings: Settings = Depends(get_settings)
+) -> SaveConfigResponse:
+    """Validate + persist a config to the UI library (reusable by `run-batch`)."""
+    try:
+        cfg = HarnessConfig.model_validate(req.config)
+    except ValidationError as e:
+        raise HTTPException(status_code=422, detail=[fe.model_dump() for fe in _field_errors(e)])
+    out_dir = Path(settings.configs_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f"{_safe_name(req.name)}.yaml"
+    path.write_text(yaml.safe_dump(cfg.canonical_dict(), sort_keys=False))
+    return SaveConfigResponse(name=req.name, path=str(path), config_hash=cfg.config_hash())
+
+
+# --------------------------------------------------------------------------- library
+@router.get("/configs/library", response_model=LibraryListResponse)
+def list_library(
+    settings: Settings = Depends(get_settings), dir: str | None = None
+) -> LibraryListResponse:
+    """List saved configs in a directory (default: the UI library) with metadata.
+
+    Invalid files are still listed (valid=False) so they can be deleted/fixed.
+    """
+    d = Path(dir or settings.configs_dir)
+    out: list[LibraryConfig] = []
+    if d.is_dir():
+        for p in sorted(d.iterdir()):
+            if p.suffix not in (".yaml", ".yml"):
+                continue
+            item = LibraryConfig(name=p.stem, file=p.name, path=str(p))
+            try:
+                cfg = load_config(p)
+                item.agent_name = cfg.agent.name
+                item.archetype = cfg.scaffold.archetype
+                item.network = cfg.network
+                item.mode = cfg.mode
+                item.mainnet_ack = cfg.mainnet_ack
+                item.model_identifier = cfg.model.model_identifier
+                item.config_hash = cfg.config_hash()
+            except Exception as e:  # noqa: BLE001 — a broken file should still be visible
+                item.valid = False
+                item.error = f"{type(e).__name__}: {e}"
+            out.append(item)
+    return LibraryListResponse(dir=str(d), configs=out)
+
+
+@router.get("/configs/library/item", response_model=LibraryConfigDetail)
+def get_library_item(
+    name: str, settings: Settings = Depends(get_settings), dir: str | None = None
+) -> LibraryConfigDetail:
+    """The canonical config for one library entry — used to load it into the form."""
+    p = _resolve_in_dir(dir or settings.configs_dir, name)
+    try:
+        cfg = load_config(p)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"{type(e).__name__}: {e}")
+    return LibraryConfigDetail(name=p.stem, config=cfg.canonical_dict())
+
+
+@router.delete(
+    "/configs/library/item", response_model=DeleteResponse, dependencies=[Depends(require_auth)]
+)
+def delete_library_item(
+    name: str, settings: Settings = Depends(get_settings), dir: str | None = None
+) -> DeleteResponse:
+    p = _resolve_in_dir(dir or settings.configs_dir, name)
+    p.unlink()
+    return DeleteResponse(deleted=p.name)
+
+
+# --------------------------------------------------------------------------- launches
+@router.post("/runs/launch", response_model=JobInfo, dependencies=[Depends(require_auth)])
+def launch_run(req: LaunchRunRequest, settings: Settings = Depends(get_settings)) -> JobInfo:
+    try:
+        config = HarnessConfig.model_validate(req.config)
+    except ValidationError as e:
+        raise HTTPException(status_code=422, detail=[fe.model_dump() for fe in _field_errors(e)])
+    _reject_unacked_mainnet(config)
+    _require_sidecar_up(settings)
+    config.logging.sqlite_path = settings.db_path  # launched runs land in the dashboard DB
+
+    def _spawn() -> str:
+        if req.continuous:
+            # Continuous: keep a long-running watcher up (one normal run per wake).
+            # In-process thread + a stop Event; the job stays "running" (so it also
+            # counts toward the <=1-live-trader guard) until stopped or it errors.
+            job_id = jobs.create_job("watch", config.agent.name, mode=config.mode, status="running")
+            stop = threading.Event()
+            jobs.register_stop(job_id, stop)
+
+            def _work() -> None:
+                # Record each wake's run on the job so every decision the continuous
+                # agent makes is retrievable (latest -> run_id, history -> run_ids),
+                # even while it sits idle between wakes.
+                def _record(cfg, **kw):
+                    res = runner.run(cfg, **kw)
+                    jobs.record_run(job_id, res.run_id)
+                    return res
+
+                try:
+                    watcher.watch(
+                        config, stop_event=stop, max_cycles=req.max_cycles, run_fn=_record
+                    )
+                    jobs.update_job(job_id, status="completed", finished_at=jobs._now())
+                except Exception as e:  # noqa: BLE001
+                    jobs.update_job(
+                        job_id, status="error", error=f"{type(e).__name__}: {e}",
+                        finished_at=jobs._now(),
+                    )
+
+            threading.Thread(target=_work, name=f"watch-{job_id}", daemon=True).start()
+            return job_id
+
+        job_id = jobs.create_job("run", config.agent.name, mode=config.mode, status="running")
+
+        def _work() -> None:
+            try:
+                res = runner.run(config)
+                jobs.update_job(
+                    job_id, status=res.status, run_id=res.run_id, finished_at=jobs._now()
+                )
+            except Exception as e:  # noqa: BLE001 — surface as a failed job, never crash the server
+                jobs.update_job(
+                    job_id, status="error", error=f"{type(e).__name__}: {e}",
+                    finished_at=jobs._now(),
+                )
+
+        threading.Thread(target=_work, name=f"launch-{job_id}", daemon=True).start()
+        return job_id
+
+    # Enforce <=1 live trader: serialize the check + start for live launches.
+    if config.mode == "live":
+        with jobs.LIVE_LOCK:
+            if _live_active(settings.db_path):
+                raise HTTPException(
+                    status_code=409,
+                    detail="a live run is already in progress; only one live "
+                    "trader is allowed on the shared wallet",
+                )
+            job_id = _spawn()
+    else:
+        job_id = _spawn()
+    return JobInfo(**jobs.get_job(job_id))
+
+
+@router.post("/batch/launch", response_model=JobInfo, dependencies=[Depends(require_auth)])
+def launch_batch(req: LaunchBatchRequest, settings: Settings = Depends(get_settings)) -> JobInfo:
+    configs_dir = req.configs_dir or settings.configs_dir
+    try:
+        items = _build_fleet_items(configs_dir, req.names)
+        if not items:
+            raise batch.BatchError("no configs selected")
+        # The dashboard model: pick one live trader (or none = all paper).
+        batch.resolve_modes(items, all_paper=(req.live is None), live=req.live)
+        for _, cfg in items:
+            _reject_unacked_mainnet(cfg)
+        _require_sidecar_up(settings)
+    except HTTPException:
+        raise
+    except batch.BatchError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:  # noqa: BLE001 — config load/validation errors
+        raise HTTPException(status_code=400, detail=f"{type(e).__name__}: {e}")
+
+    has_live = req.live is not None
+
+    def _spawn() -> str:
+        label = Path(configs_dir).name
+        job_id = jobs.create_job(
+            "batch", label, mode="live" if has_live else "paper", status="running"
+        )
+
+        def _work() -> None:
+            try:
+                results = batch.run_batch(items, db_path=settings.db_path)
+                ok = all(r.status == "completed" for r in results)
+                jobs.update_job(
+                    job_id, status="completed" if ok else "failed", finished_at=jobs._now()
+                )
+            except Exception as e:  # noqa: BLE001
+                jobs.update_job(
+                    job_id, status="error", error=f"{type(e).__name__}: {e}",
+                    finished_at=jobs._now(),
+                )
+
+        threading.Thread(target=_work, name=f"batch-{job_id}", daemon=True).start()
+        return job_id
+
+    if has_live:
+        with jobs.LIVE_LOCK:
+            if _live_active(settings.db_path):
+                raise HTTPException(
+                    status_code=409,
+                    detail="a live run is already in progress; only one live "
+                    "trader is allowed on the shared wallet",
+                )
+            job_id = _spawn()
+    else:
+        job_id = _spawn()
+    return JobInfo(**jobs.get_job(job_id))
+
+
+@router.get("/jobs", response_model=list[JobInfo])
+def list_jobs(settings: Settings = Depends(get_settings)) -> list[JobInfo]:
+    active = _active_agents(settings.db_path)
+    return [JobInfo(**_job_view(j, active)) for j in jobs.list_jobs()]
+
+
+@router.get("/jobs/{job_id}", response_model=JobInfo)
+def get_job(job_id: str, settings: Settings = Depends(get_settings)) -> JobInfo:
+    j = jobs.get_job(job_id)
+    if j is None:
+        raise HTTPException(status_code=404, detail=f"no such job: {job_id}")
+    return JobInfo(**_job_view(j, _active_agents(settings.db_path)))
+
+
+@router.post("/jobs/{job_id}/stop", response_model=JobInfo, dependencies=[Depends(require_auth)])
+def stop_job(job_id: str) -> JobInfo:
+    """Stop a continuous (watch) job. One-shot runs aren't stoppable mid-run."""
+    j = jobs.get_job(job_id)
+    if j is None:
+        raise HTTPException(status_code=404, detail=f"no such job: {job_id}")
+    if not jobs.request_stop(job_id):
+        raise HTTPException(status_code=400, detail="job is not a stoppable (continuous) job")
+    return JobInfo(**jobs.get_job(job_id))
+
+
+# --------------------------------------------------------------------------- watch (daemon)
+@router.post("/watch/start", response_model=WatchStatus, dependencies=[Depends(require_auth)])
+def watch_start(
+    req: LaunchBatchRequest, settings: Settings = Depends(get_settings)
+) -> WatchStatus:
+    """Launch a fleet as a detached background daemon (survives a dashboard restart).
+
+    Scoped to the selected `names` (or the whole dir if none). `continuous=True` runs it
+    under `--watch` (re-evaluates on price-move/timer until stopped); `continuous=False`
+    runs the fleet once end-to-end in the background (`--background`), then exits.
+    """
+    configs_dir = req.configs_dir or settings.configs_dir
+    try:
+        items = _build_fleet_items(configs_dir, req.names)
+        if not items:
+            raise batch.BatchError("no configs selected")
+        # Validate the live selection up front (the daemon will apply it itself).
+        batch.resolve_modes(items, all_paper=(req.live is None), live=req.live)
+        for _, cfg in items:
+            _reject_unacked_mainnet(cfg)
+        _require_sidecar_up(settings)
+    except HTTPException:
+        raise
+    except batch.BatchError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"{type(e).__name__}: {e}")
+
+    pid_file, log_file = _batch_pid_log(settings)
+    marker = _live_marker(settings.db_path)
+    has_live = req.live is not None
+    argv = [
+        sys.executable, "-m", "harness.cli", "run-batch",
+        "--watch" if req.continuous else "--background", "--foreground",
+        "--db", settings.db_path, "--pid-file", str(pid_file),
+    ]
+    # Scope the daemon to the selected configs (explicit paths), else the whole dir.
+    if req.names:
+        for n in req.names:
+            argv += ["--config", str(_resolve_in_dir(configs_dir, n))]
+    else:
+        argv += ["--configs-dir", configs_dir]
+    if req.live is not None:
+        argv += ["--live", req.live]
+    else:
+        argv.append("--all-paper")
+
+    def _start() -> int:
+        try:
+            started = daemon.start(argv, pid_file=pid_file, log_file=log_file)
+        except RuntimeError as e:  # a daemon is already running
+            raise HTTPException(status_code=409, detail=str(e))
+        # Record/clear whether THIS daemon is a live trader, for _live_watch_active.
+        if has_live:
+            marker.write_text("1")
+        else:
+            marker.unlink(missing_ok=True)
+        return started
+
+    # A live fleet must obey the shared-wallet invariant: serialize the check+start.
+    if has_live:
+        with jobs.LIVE_LOCK:
+            if _live_active(settings.db_path):
+                raise HTTPException(
+                    status_code=409,
+                    detail="a live run is already in progress; only one live "
+                    "trader is allowed on the shared wallet",
+                )
+            pid = _start()
+    else:
+        pid = _start()
+    return WatchStatus(running=True, pid=pid)
+
+
+@router.post("/watch/stop", response_model=WatchStatus, dependencies=[Depends(require_auth)])
+def watch_stop(settings: Settings = Depends(get_settings)) -> WatchStatus:
+    pid_file, _ = _batch_pid_log(settings)
+    _, pid = daemon.stop(pid_file)
+    _live_marker(settings.db_path).unlink(missing_ok=True)
+    return WatchStatus(running=False, pid=pid)
+
+
+@router.get("/watch/status", response_model=WatchStatus)
+def watch_status(settings: Settings = Depends(get_settings)) -> WatchStatus:
+    pid_file, _ = _batch_pid_log(settings)
+    running, pid = daemon.status(pid_file)
+    return WatchStatus(running=running, pid=pid)
+
+
+# --------------------------------------------------------------- wallet actions
+def _reject_if_live_active(settings: Settings) -> None:
+    """Redeem/liquidate mutate the shared wallet (and bump its nonce), so they must not
+    race a live trading run. Mirrors the sidecar-swap guard."""
+    if _live_active(settings.db_path):
+        raise HTTPException(
+            status_code=409,
+            detail="a live run is in progress; stop it before redeeming/liquidating on "
+            "the shared wallet",
+        )
+
+
+def _delphi_http_error(e: DelphiError) -> HTTPException:
+    # Surface the sidecar's own status (e.g. 403 trades-disabled, 400 contract revert).
+    status = e.status if e.status and e.status >= 400 else 502
+    return HTTPException(status_code=status, detail=f"[{e.code}] {e.message}")
+
+
+@router.post("/live/redeem", response_model=RedeemActionResult, dependencies=[Depends(require_auth)])
+def live_redeem(req: RedeemRequest, settings: Settings = Depends(get_settings)) -> RedeemActionResult:
+    """Claim collateral from a resolved winning position. Real on-chain tx (REAL money on
+    mainnet) — the sidecar gates it on ALLOW_TRADES (+ ALLOW_MAINNET on mainnet)."""
+    with jobs.LIVE_LOCK:
+        _reject_if_live_active(settings)
+        client = HttpDelphiClient(base_url=settings.sidecar_base_url)
+        try:
+            r = client.redeem(req.market_address)
+        except DelphiError as e:
+            raise _delphi_http_error(e)
+        finally:
+            client.close()
+    return RedeemActionResult(
+        transaction_hash=r.transaction_hash,
+        market_address=r.market_address,
+        tokens_out_usdc=r.tokens_out_usdc,
+    )
+
+
+@router.post(
+    "/live/liquidate", response_model=LiquidateActionResult, dependencies=[Depends(require_auth)]
+)
+def live_liquidate(
+    req: LiquidateRequest, settings: Settings = Depends(get_settings)
+) -> LiquidateActionResult:
+    """Reclaim collateral from an expired market across the given outcomes. Real on-chain
+    tx, gated by the sidecar exactly like redeem."""
+    if not req.outcome_indices:
+        raise HTTPException(status_code=422, detail="outcome_indices must be non-empty")
+    with jobs.LIVE_LOCK:
+        _reject_if_live_active(settings)
+        client = HttpDelphiClient(base_url=settings.sidecar_base_url)
+        try:
+            r = client.liquidate(req.market_address, req.outcome_indices)
+        except DelphiError as e:
+            raise _delphi_http_error(e)
+        finally:
+            client.close()
+    return LiquidateActionResult(
+        transaction_hash=r.transaction_hash,
+        market_address=r.market_address,
+        total_tokens_out_usdc=r.total_tokens_out_usdc,
+    )
+
+
+# --------------------------------------------------------------------------- sidecar
+@router.get("/sidecar/status", response_model=SidecarStatus)
+def sidecar_status(settings: Settings = Depends(get_settings)) -> SidecarStatus:
+    return SidecarStatus(**sidecar.status(settings.db_path, settings.sidecar_base_url))
+
+
+@router.get("/sidecar/networks", response_model=NetworksInfo)
+def sidecar_networks(settings: Settings = Depends(get_settings)) -> NetworksInfo:
+    """Which networks have credentials configured (booleans only — never the secrets),
+    whether mainnet trading is permitted, and which chain the sidecar is on right now."""
+    return NetworksInfo(**sidecar.networks_info(settings.sidecar_base_url))
+
+
+@router.post("/sidecar/start", response_model=SidecarStatus, dependencies=[Depends(require_auth)])
+def sidecar_start(
+    req: SidecarStartRequest, settings: Settings = Depends(get_settings)
+) -> SidecarStatus:
+    """Spawn the TS sidecar process (reads its own secrets) so balances/positions load.
+
+    `req.network` picks the chain (testnet/mainnet); the sidecar reads the matching
+    wallet key + API key from the harness env. Swapping the network is blocked while a
+    live run is active, so an in-flight live trade can't be moved onto another chain.
+    """
+    # Hold LIVE_LOCK across the check + spawn so this can't interleave with a concurrent
+    # live launch (which serializes on the same lock) and swap the chain out from under it.
+    with jobs.LIVE_LOCK:
+        if _live_active(settings.db_path):
+            raise HTTPException(
+                status_code=409,
+                detail="a live run is in progress; stop it before (re)starting or switching "
+                "the sidecar network",
+            )
+        try:
+            info = sidecar.start(
+                settings.db_path, settings.sidecar_base_url,
+                allow_trades=req.allow_trades, network=req.network,
+            )
+        except (FileNotFoundError, RuntimeError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
+    return SidecarStatus(**info)
+
+
+@router.post("/sidecar/stop", response_model=SidecarStatus, dependencies=[Depends(require_auth)])
+def sidecar_stop(settings: Settings = Depends(get_settings)) -> SidecarStatus:
+    with jobs.LIVE_LOCK:
+        if _live_active(settings.db_path):
+            raise HTTPException(
+                status_code=409,
+                detail="a live run is in progress; stop it before stopping the sidecar",
+            )
+        return SidecarStatus(**sidecar.stop(settings.db_path, settings.sidecar_base_url))

@@ -1,0 +1,33 @@
+.env
+services/delphi-svc/.env
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+# node
+node_modules/
+services/delphi-svc/dist/
+services/leaderboard-ui/dist/
+
+# Wallet manifest (operator-specific; secrets stay in each sidecar's env, not here)
+configs/wallets.yaml
+deploy/wallet-keys.env
+
+# harness data / exports
+data/
+*.jsonl
+
+*.md
+!README.md
+!DEMO.md
+!FUNDING.md
+!LEADERBOARD.md
+
+# guide assistant context is a runtime asset the dashboard API loads, not scratch notes
+!harness/api/guide_context.md

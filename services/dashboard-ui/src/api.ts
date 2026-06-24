@@ -1,0 +1,152 @@
+import type {
+  ActivityEvent,
+  ArchetypesResponse,
+  ConfigSummary,
+  LiquidateActionResult,
+  RedeemActionResult,
+  GuideChatResponse,
+  GuideMessage,
+  HealthInfo,
+  JobInfo,
+  LibraryConfigDetail,
+  LibraryListResponse,
+  NetworksInfo,
+  PreflightResult,
+  RunMetrics,
+  RunSummary,
+  SaveConfigResponse,
+  SidecarStatus,
+  Trajectory,
+  ValidateResponse,
+  WalletInfo,
+  WatchStatus,
+} from "./types";
+
+function qs(params: Record<string, string | undefined>): string {
+  const parts = Object.entries(params)
+    .filter(([, v]) => v !== undefined && v !== "")
+    .map(([k, v]) => `${k}=${encodeURIComponent(v as string)}`);
+  return parts.length ? `?${parts.join("&")}` : "";
+}
+
+const BASE = "/api";
+const TOKEN_KEY = "dashboardToken";
+
+export function getToken(): string {
+  return localStorage.getItem(TOKEN_KEY) ?? "";
+}
+
+export function setToken(t: string): void {
+  if (t) localStorage.setItem(TOKEN_KEY, t);
+  else localStorage.removeItem(TOKEN_KEY);
+}
+
+export class ApiError extends Error {
+  status: number;
+  detail: unknown;
+  constructor(status: number, detail: unknown) {
+    super(typeof detail === "string" ? detail : `request failed (${status})`);
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+async function http<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const token = getToken();
+  if (token) headers["X-Dashboard-Token"] = token;
+  const res = await fetch(BASE + path, {
+    ...init,
+    headers: { ...headers, ...((init?.headers as Record<string, string>) ?? {}) },
+  });
+  if (!res.ok) {
+    let detail: unknown;
+    try {
+      const body = (await res.json()) as { detail?: unknown };
+      detail = body && typeof body === "object" && "detail" in body ? body.detail : body;
+    } catch {
+      detail = res.statusText;
+    }
+    throw new ApiError(res.status, detail);
+  }
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+export const api = {
+  health: () => http<HealthInfo>("/health"),
+  guideChat: (messages: GuideMessage[], page?: string) =>
+    http<GuideChatResponse>("/guide/chat", {
+      method: "POST",
+      body: JSON.stringify({ messages, page: page ?? null }),
+    }),
+  preflight: () => http<PreflightResult>("/preflight"),
+  configs: () => http<ConfigSummary[]>("/configs"),
+  runs: () => http<RunSummary[]>("/runs"),
+  activity: (limit = 80) => http<ActivityEvent[]>(`/activity?limit=${limit}`),
+  run: (id: string) => http<Trajectory>(`/runs/${id}`),
+  runMetrics: (id: string) => http<RunMetrics>(`/runs/${id}/metrics`),
+  wallet: () => http<WalletInfo>("/live/wallet"),
+  liveRuns: () => http<RunSummary[]>("/live/runs"),
+  redeem: (marketAddress: string) =>
+    http<RedeemActionResult>("/live/redeem", {
+      method: "POST",
+      body: JSON.stringify({ market_address: marketAddress }),
+    }),
+  liquidate: (marketAddress: string, outcomeIndices: number[]) =>
+    http<LiquidateActionResult>("/live/liquidate", {
+      method: "POST",
+      body: JSON.stringify({ market_address: marketAddress, outcome_indices: outcomeIndices }),
+    }),
+  archetypes: () => http<ArchetypesResponse>("/archetypes"),
+  validateConfig: (config: unknown) =>
+    http<ValidateResponse>("/configs/validate", {
+      method: "POST",
+      body: JSON.stringify({ config }),
+    }),
+  saveConfig: (name: string, config: unknown) =>
+    http<SaveConfigResponse>("/configs", {
+      method: "POST",
+      body: JSON.stringify({ name, config }),
+    }),
+  launchRun: (config: unknown, continuous = false) =>
+    http<JobInfo>("/runs/launch", {
+      method: "POST",
+      body: JSON.stringify({ config, continuous }),
+    }),
+  launchBatch: (configs_dir: string | null, names?: string[], live?: string | null) =>
+    http<JobInfo>("/batch/launch", {
+      method: "POST",
+      body: JSON.stringify({ configs_dir, names: names ?? null, live: live ?? null }),
+    }),
+  libraryList: (dir?: string) =>
+    http<LibraryListResponse>(`/configs/library${qs({ dir })}`),
+  libraryItem: (name: string, dir?: string) =>
+    http<LibraryConfigDetail>(`/configs/library/item${qs({ name, dir })}`),
+  libraryDelete: (name: string, dir?: string) =>
+    http<{ deleted: string }>(`/configs/library/item${qs({ name, dir })}`, { method: "DELETE" }),
+  jobs: () => http<JobInfo[]>("/jobs"),
+  jobStop: (id: string) => http<JobInfo>(`/jobs/${id}/stop`, { method: "POST" }),
+  watchStatus: () => http<WatchStatus>("/watch/status"),
+  // Launch the selected configs as a detached background daemon (survives a dashboard
+  // restart). `continuous` picks watch mode (keeps re-evaluating) vs a one-shot run.
+  launchBackground: (
+    configs_dir: string | null,
+    names: string[],
+    live: string | null,
+    continuous: boolean,
+  ) =>
+    http<WatchStatus>("/watch/start", {
+      method: "POST",
+      body: JSON.stringify({ configs_dir, names, live: live ?? null, continuous }),
+    }),
+  watchStop: () => http<WatchStatus>("/watch/stop", { method: "POST" }),
+  sidecarStatus: () => http<SidecarStatus>("/sidecar/status"),
+  sidecarNetworks: () => http<NetworksInfo>("/sidecar/networks"),
+  sidecarStart: (allow_trades = false, network?: string | null) =>
+    http<SidecarStatus>("/sidecar/start", {
+      method: "POST",
+      body: JSON.stringify({ allow_trades, network: network ?? null }),
+    }),
+  sidecarStop: () => http<SidecarStatus>("/sidecar/stop", { method: "POST" }),
+};

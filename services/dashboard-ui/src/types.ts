@@ -1,0 +1,86 @@
+import type { components } from "./api-types";
+
+// Friendly aliases backed by the schema generated from the live FastAPI OpenAPI
+type S = components["schemas"];
+
+export type HealthInfo = S["HealthInfo"];
+export type PreflightResult = S["PreflightResult"];
+export type RunSummary = S["RunSummary"];
+export type ActivityEvent = S["ActivityEvent"];
+export type ConfigSummary = S["ConfigSummary"];
+export type RunMetrics = S["RunMetrics"];
+export type EquityPoint = S["EquityPoint"];
+export type CalibrationBin = S["CalibrationBin"];
+export type WalletInfo = S["WalletInfo"];
+export type WalletPosition = S["WalletPosition"];
+export type RedeemActionResult = S["RedeemActionResult"];
+export type LiquidateActionResult = S["LiquidateActionResult"];
+export type JobInfo = S["JobInfo"];
+export type ValidateResponse = S["ValidateResponse"];
+export type ArchetypesResponse = S["ArchetypesResponse"];
+export type WatchStatus = S["WatchStatus"];
+export type SaveConfigResponse = S["SaveConfigResponse"];
+export type SidecarStatus = S["SidecarStatus"];
+export type NetworksInfo = S["NetworksInfo"];
+export type LibraryConfig = S["LibraryConfig"];
+export type LibraryListResponse = S["LibraryListResponse"];
+export type LibraryConfigDetail = S["LibraryConfigDetail"];
+export type GuideMessage = S["GuideMessage"];
+export type GuideChatRequest = S["GuideChatRequest"];
+export type GuideChatResponse = S["GuideChatResponse"];
+
+// GET /api/runs/{run_id} returns a free-form trajectory (no response_model), so it
+// is typed by hand here.
+export interface TrajTrade {
+  trade_id?: number | null;
+  step_id?: number | null;
+  market_address: string;
+  market_question?: string | null;
+  outcome_idx: number;
+  outcome_label?: string | null;
+  side: string;
+  shares: number;
+  fill_usdc?: number | null;
+  quoted_usdc?: number | null;
+  mode: string;
+  status: string;
+  tx_hash?: string | null;
+  market_settled?: boolean | null;
+  won?: boolean | null;
+  payout_usdc?: number | null;
+  created_at?: string;
+  error?: string | null;
+}
+
+export interface TrajStep {
+  step_id?: number | null;
+  step_idx: number;
+  action_type: string;
+  action_params_json?: Record<string, unknown> | null;
+  action_result_json?: Record<string, unknown> | null;
+  observation_json?: Record<string, unknown> | null;
+  llm_response_raw?: string | null;
+  latency_ms?: number | null;
+  timestamp?: string;
+}
+
+export interface TrajRun {
+  run_id: string;
+  agent_name: string;
+  archetype: string;
+  mode: string;
+  status: string;
+  model_identifier: string;
+  final_pnl_usdc?: number | null;
+  started_at?: string;
+  ended_at?: string | null;
+  config_json?: Record<string, unknown> | null;
+  config_hash: string;
+  error?: string | null;
+}
+
+export interface Trajectory {
+  run: TrajRun;
+  steps: TrajStep[];
+  trades: TrajTrade[];
+}

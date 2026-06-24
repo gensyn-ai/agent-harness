@@ -1,0 +1,103 @@
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+from sqlalchemy import JSON, Column
+from sqlmodel import Field, SQLModel
+
+"""
+SQLModel tables
+"""
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Run(SQLModel, table=True):
+    __tablename__ = "runs"
+
+    run_id: str = Field(primary_key=True)
+    agent_name: str
+    archetype: str
+    model_identifier: str
+    network: str
+    mode: str
+    wallet_address: Optional[str] = None
+    config_json: Optional[dict[str, Any]] = Field(default=None, sa_column=Column(JSON))
+    config_hash: str
+    status: str = "running"  # running | completed | failed
+    started_at: datetime = Field(default_factory=_utcnow)
+    ended_at: Optional[datetime] = None
+    # The portfolio baseline this run started from: paper = configured
+    # risk.starting_capital_usdc; real = wallet USDC snapshotted at run start.
+    starting_capital_usdc: Optional[float] = None
+    final_pnl_usdc: Optional[float] = None
+    error: Optional[str] = None
+    tags_json: Optional[list[str]] = Field(default=None, sa_column=Column(JSON))
+
+
+class Step(SQLModel, table=True):
+    __tablename__ = "steps"
+
+    step_id: Optional[int] = Field(default=None, primary_key=True)
+    run_id: str = Field(foreign_key="runs.run_id", index=True)
+    step_idx: int
+    timestamp: datetime = Field(default_factory=_utcnow)
+    observation_json: Optional[dict[str, Any]] = Field(default=None, sa_column=Column(JSON))
+    prompt_json: Optional[dict[str, Any]] = Field(default=None, sa_column=Column(JSON))
+    llm_response_raw: Optional[str] = None
+    llm_usage_json: Optional[dict[str, Any]] = Field(default=None, sa_column=Column(JSON))
+    action_type: str = "hold"  # buy | sell | hold | quote
+    action_params_json: Optional[dict[str, Any]] = Field(default=None, sa_column=Column(JSON))
+    action_result_json: Optional[dict[str, Any]] = Field(default=None, sa_column=Column(JSON))
+    tx_hash: Optional[str] = None
+    latency_ms: Optional[int] = None
+
+
+class Trade(SQLModel, table=True):
+    __tablename__ = "trades"
+
+    trade_id: Optional[int] = Field(default=None, primary_key=True)
+    run_id: str = Field(foreign_key="runs.run_id", index=True)
+    step_id: Optional[int] = Field(default=None, foreign_key="steps.step_id")
+    market_address: str
+    market_question: Optional[str] = None
+    outcome_idx: int
+    outcome_label: Optional[str] = None
+    market_url: Optional[str] = None
+    side: str  # buy | sell
+    shares: float
+    quoted_usdc: Optional[float] = None
+    fill_usdc: Optional[float] = None
+    slippage_pct: Optional[float] = None
+    mode: str  # paper | live
+    simulated: bool = True
+    tx_hash: Optional[str] = None
+    status: str = "filled"  # filled | rejected | failed
+    error: Optional[str] = None
+    created_at: datetime = Field(default_factory=_utcnow)
+
+    # --- settlement backfill (nullable) ---
+    market_settled: Optional[bool] = None
+    winning_outcome_idx: Optional[int] = None
+    won: Optional[bool] = None
+    payout_usdc: Optional[float] = None
+
+
+class EquitySnapshot(SQLModel, table=True):
+    """A mark-to-market portfolio snapshot for one run at one instant.
+
+    Written (a) at each decision step and (b) on a background timer (the leaderboard
+    daemon), so the public chart's portfolio-value-over-wall-clock-time lines move
+    continuously as prices move, not only when markets settle.
+    """
+
+    __tablename__ = "equity_snapshots"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    run_id: str = Field(foreign_key="runs.run_id", index=True)
+    ts: datetime = Field(default_factory=_utcnow, index=True)
+    portfolio_value_usdc: float       # cash + Σ(open_shares × current_spot)
+    cash_usdc: float
+    positions_value_usdc: float       # Σ(open_shares × current_spot)
+    realized_pnl_usdc: float          # from settled trades
+    unrealized_pnl_usdc: float        # positions_value − cost basis of open positions

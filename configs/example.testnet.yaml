@@ -1,0 +1,62 @@
+# Example Delphi agent config.
+agent:
+  name: "analyst-001"
+network: "testnet"            # the chain (testnet | mainnet)
+mode: "paper"                 # paper (default, no broadcast) | live (real tx)
+
+model:
+  provider: "openrouter"      # interface stays provider-agnostic
+  model_identifier: null      # null = read from OPENROUTER_MODEL env;
+                              # set explicitly to pin, e.g. "anthropic/claude-sonnet-4.5"
+  temperature: 0.2
+  max_tokens: 8000
+  api_key_env: "OPENROUTER_API_KEY"       # NAME only; value read from env
+
+scaffold:
+  archetype: "single_market_analyst"      # the built-in archetype
+  params:
+    max_steps: 6
+    edge_threshold: 0.08                   # min |model_prob - implied_prob| to trade
+
+market_selection:
+  mode: "filter"                           # filter | explicit
+  status: "open"
+  category: null                           # crypto|culture|economics|politics|sports|miscellaneous
+  verifiable: false
+  limit: 10
+  market_ids: []                           # required non-empty when mode == "explicit"
+
+risk:
+  max_trade_usdc: 5.0
+  max_position_per_market_usdc: 20.0
+  max_trades: 3
+  slippage_pct: 2.0
+
+paper:
+  starting_cash_usdc: 1000.0               # virtual bankroll; paper mode only
+
+logging:
+  backend: "sqlite"                        # sqlite | postgres (swap, no schema change)
+  sqlite_path: "./data/harness.db"
+  export_jsonl: true
+  tags: ["testnet"]
+
+# Agent memory: learn from how past bets actually settled (won/lost) and curate a
+# bounded journal of lessons that gets injected into future decision prompts.
+# Reflection runs before each run (and on `harness reflect`), but only makes an LLM
+# call when a significant past trade has newly resolved.
+memory:
+  enabled: true                            # default on; set false to disable learning
+  journal_path: null                       # null -> data/journal/<agent_name>.journal.md
+  min_trade_usdc: 0.0                       # "significant": only reflect on fills >= this
+  max_chars: 4000                          # bound the journal (curated/pruned, like a playbook)
+  max_trades_per_reflection: 20            # cap how many settled trades feed one reflection
+
+# Continuous mode (only read by `harness watch`; ignored by a one-shot `harness run`).
+# The agent stays up and re-evaluates when a watched market's price swings, or on a timer.
+watch:
+  poll_interval_seconds: 60                # how often to re-check prices
+  price_move_points: 0.10                  # abs spot-price swing that wakes a run (0.10 = 10 pts)
+  timer_seconds: 43200                     # heartbeat re-eval regardless of price (default 12h)
+  evaluate_on_start: true                  # run once immediately when the daemon starts
+  max_cycles: null                         # stop after N evaluations (null = run forever)

@@ -1,0 +1,317 @@
+from typing import Any, Literal, Optional
+
+from pydantic import BaseModel
+
+"""
+API-only request/response DTOs. (Config-level and run-level analytics types live in
+`harness.aggregation` / `harness.metrics` and are reused here directly.)
+"""
+
+
+class HealthInfo(BaseModel):
+    ok: bool
+    db_path: str
+    db_exists: bool
+    sidecar_base_url: str
+    configs_dir: str
+
+
+class PreflightResult(BaseModel):
+    """Launch-gate credential check for the active network (see harness.delphi.preflight)."""
+    ok: bool                 # True only when status == "ok" (the dashboard may proceed)
+    network: str             # the chain whose credentials were checked
+    status: str              # "ok" | "invalid" | "not_configured" | "unreachable"
+    detail: str
+
+
+class RunSummary(BaseModel):
+    run_id: str
+    agent_name: str
+    archetype: str
+    model_identifier: str
+    network: str
+    mode: str
+    status: str
+    config_hash: str
+    started_at: Optional[str]
+    ended_at: Optional[str]
+    final_pnl_usdc: Optional[float]
+    error: Optional[str]
+    tags: list[str]
+
+    @classmethod
+    def from_run(cls, run: Any) -> "RunSummary":
+        d = run.model_dump(mode="json")
+        return cls(
+            run_id=d["run_id"],
+            agent_name=d["agent_name"],
+            archetype=d["archetype"],
+            model_identifier=d["model_identifier"],
+            network=d["network"],
+            mode=d["mode"],
+            status=d["status"],
+            config_hash=d["config_hash"],
+            started_at=d.get("started_at"),
+            ended_at=d.get("ended_at"),
+            final_pnl_usdc=d.get("final_pnl_usdc"),
+            error=d.get("error"),
+            tags=d.get("tags_json") or [],
+        )
+
+
+def _activity_summary(action_type: str, p: dict[str, Any], r: dict[str, Any]) -> str:
+    """One-line, human-readable gist of a step for the collective activity feed."""
+    status = r.get("status")
+    if status == "filled":
+        bits: list[str] = []
+        if r.get("shares") is not None:
+            bits.append(f"{float(r['shares']):.4f} sh")
+        if r.get("fill_usdc") is not None:
+            bits.append(f"{float(r['fill_usdc']):.2f} USDC")
+        if p.get("outcome_idx") is not None:
+            bits.append(f"outcome {p['outcome_idx']}")
+        return "BUY " + " · ".join(bits) if bits else "BUY filled"
+    if status in ("rejected", "failed"):
+        why = r.get("reason") or r.get("error") or ""
+        head = f"{action_type} {status}"
+        return f"{head} — {why}" if why else head
+    if action_type == "hold" or status == "hold":
+        return "hold"
+    return action_type
+
+
+class ActivityEvent(BaseModel):
+    """One step across the fleet, flattened for the Live page's activity feed so you
+    can watch what every agent is doing without opening each run."""
+    step_id: int
+    run_id: str
+    agent_name: str
+    archetype: str
+    network: str
+    mode: str
+    timestamp: Optional[str]
+    action_type: str          # buy | hold | ...
+    status: str               # filled | hold | rejected | failed | ...
+    summary: str              # one-line gist
+    reasoning: Optional[str] = None  # trimmed model rationale — the "why"
+    tx_hash: Optional[str] = None
+
+    @classmethod
+    def from_step(cls, step: Any, run: Any) -> "ActivityEvent":
+        p = step.action_params_json or {}
+        r = step.action_result_json or {}
+        reasoning = p.get("reasoning")
+        if isinstance(reasoning, str) and len(reasoning) > 160:
+            reasoning = reasoning[:159] + "…"
+        return cls(
+            step_id=step.step_id,
+            run_id=step.run_id,
+            agent_name=run.agent_name,
+            archetype=run.archetype,
+            network=run.network,
+            mode=run.mode,
+            timestamp=step.timestamp.isoformat() if step.timestamp else None,
+            action_type=step.action_type,
+            status=str(r.get("status") or step.action_type),
+            summary=_activity_summary(step.action_type, p, r),
+            reasoning=reasoning if isinstance(reasoning, str) else None,
+            tx_hash=step.tx_hash,
+        )
+
+
+# live
+class WalletPosition(BaseModel):
+    market_address: str
+    outcome_idx: int
+    outcome_label: Optional[str] = None      # human outcome name (e.g. "Yes"/"No"); falls back to idx in UI
+    shares: float
+    value_usdc: Optional[float] = None        # mark-to-market value (settled: payout; else shares×spot)
+    market_status: Optional[str] = None
+    market_question: Optional[str] = None   # human label for the market (falls back to address in UI)
+    market_url: Optional[str] = None         # link to the market on Delphi, when the chain exposes one
+    redeemable: bool = False                 # settled + winning + not yet redeemed
+    liquidatable: bool = False               # expired + not yet liquidated
+    won: Optional[bool] = None               # settled markets: did this outcome win?
+
+
+def position_action_flags(
+    market_status: Optional[str],
+    redeemed: bool,
+    outcome_idx: int,
+    winning_idx: Optional[int],
+) -> tuple[bool, bool, Optional[bool]]:
+    """Pure classifier → (redeemable, liquidatable, won). `winning_idx` is the market's
+    resolved winning outcome (None if unresolved/unknown). A settled market is redeemable
+    unless we positively know this outcome lost; an expired one is liquidatable."""
+    status = (market_status or "").lower()
+    if redeemed:
+        return False, False, None
+    if status == "settled":
+        won = None if winning_idx is None else (winning_idx == outcome_idx)
+        return (won is not False), False, won
+    if status == "expired":
+        return False, True, None
+    return False, False, None
+
+
+class RedeemRequest(BaseModel):
+    market_address: str
+
+
+class LiquidateRequest(BaseModel):
+    market_address: str
+    outcome_indices: list[int]
+
+
+class RedeemActionResult(BaseModel):
+    transaction_hash: str
+    market_address: str
+    tokens_out_usdc: float
+
+
+class LiquidateActionResult(BaseModel):
+    transaction_hash: str
+    market_address: str
+    total_tokens_out_usdc: float
+
+
+class WalletInfo(BaseModel):
+    available: bool                       # False when the sidecar is unreachable
+    error: Optional[str] = None
+    network: Optional[str] = None
+    wallet_address: Optional[str] = None
+    eth: Optional[float] = None
+    token: Optional[float] = None
+    positions: list[WalletPosition] = []
+
+
+# control
+class ValidateRequest(BaseModel):
+    config: dict[str, Any]
+
+
+class FieldError(BaseModel):
+    loc: str
+    msg: str
+
+
+class ValidateResponse(BaseModel):
+    valid: bool
+    config_hash: Optional[str] = None
+    canonical: Optional[dict[str, Any]] = None
+    errors: list[FieldError] = []
+
+
+class SaveConfigRequest(BaseModel):
+    name: str
+    config: dict[str, Any]
+
+
+class SaveConfigResponse(BaseModel):
+    name: str
+    path: str
+    config_hash: str
+
+
+class LaunchRunRequest(BaseModel):
+    config: dict[str, Any]
+    continuous: bool = False          # False = one-shot run; True = continuous watch
+    max_cycles: Optional[int] = None  # continuous only: stop after N evaluations (None = until stopped)
+
+
+class LaunchBatchRequest(BaseModel):
+    configs_dir: Optional[str] = None   # defaults to the settings configs dir
+    names: Optional[list[str]] = None   # subset to launch (filename stems); None = whole dir
+    live: Optional[str] = None          # which config trades live (mode=live); None = all paper
+    all_paper: bool = False             # ignored when `live` is set
+    continuous: bool = False            # background launch only: True = watch daemon, False = one-shot
+
+
+class LibraryConfig(BaseModel):
+    name: str                            # filename stem — the id used to launch/edit/delete
+    file: str
+    path: str
+    agent_name: Optional[str] = None
+    archetype: Optional[str] = None
+    network: Optional[str] = None        # "testnet" | "mainnet" — drives the mainnet warning
+    mode: Optional[str] = None
+    mainnet_ack: Optional[bool] = None   # whether a mainnet live config is launch-ready
+    model_identifier: Optional[str] = None
+    config_hash: Optional[str] = None
+    valid: bool = True                   # False if the YAML no longer validates
+    error: Optional[str] = None
+
+
+class LibraryListResponse(BaseModel):
+    dir: str
+    configs: list[LibraryConfig]
+
+
+class LibraryConfigDetail(BaseModel):
+    name: str
+    config: dict[str, Any]               # canonical dict, for loading back into the form
+
+
+class DeleteResponse(BaseModel):
+    deleted: str
+
+
+class JobInfo(BaseModel):
+    job_id: str
+    kind: str               # "run" | "batch"
+    label: str
+    mode: Optional[str] = None
+    status: str             # queued | running | completed | failed | error
+    run_id: Optional[str] = None        # latest wake's run (continuous jobs); the run for a one-shot
+    run_ids: list[str] = []             # full ordered history of wake runs (continuous jobs only)
+    error: Optional[str] = None
+    started_at: Optional[str] = None
+    finished_at: Optional[str] = None
+
+
+class WatchStatus(BaseModel):
+    running: bool
+    pid: Optional[int] = None
+
+
+class ArchetypesResponse(BaseModel):
+    archetypes: list[str]
+
+
+class SidecarStartRequest(BaseModel):
+    allow_trades: bool = False           # true to permit real /trade; else read-only
+    network: Optional[str] = None        # "testnet" | "mainnet"; None = the env default
+
+
+class SidecarStatus(BaseModel):
+    running: bool                 # a sidecar process is tracked + alive
+    healthy: bool                 # it answers /health
+    pid: Optional[int] = None
+    base_url: Optional[str] = None
+    message: Optional[str] = None
+
+
+class NetworksInfo(BaseModel):
+    """Booleans only — never secret values. Drives the UI's network selector."""
+    testnet_configured: bool             # a testnet wallet key is present
+    mainnet_configured: bool             # a mainnet wallet key is present
+    mainnet_allowed: bool                # ALLOW_MAINNET=1 in the harness env
+    current_network: Optional[str] = None  # the running sidecar's chain (from /health)
+
+
+# guide
+class GuideMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+
+
+class GuideChatRequest(BaseModel):
+    """One turn of the in-dashboard guide chat. `messages` is the full visible history
+    including the latest user turn; `page` is the current route — light context only
+    (no run/wallet/sidecar data is sent)."""
+    messages: list[GuideMessage]
+    page: Optional[str] = None
+
+
+class GuideChatResponse(BaseModel):
+    reply: str

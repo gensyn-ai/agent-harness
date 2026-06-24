@@ -1,0 +1,579 @@
+import itertools
+import logging
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Optional
+
+from harness import pnl, risk
+from harness.config import HarnessConfig
+from harness.delphi.client import (
+    DelphiClientProtocol,
+    DelphiError,
+    HttpDelphiClient,
+    Market,
+)
+from harness.executor import Fill, LiveExecutor, PaperExecutor, VirtualPortfolio
+from harness.llm.base import Decision, LLMClient
+from harness.metrics import mark_to_market, reconstruct_portfolio_state
+from harness.scaffolds import get_scaffold
+from harness.scaffolds.base import Scaffold
+from harness.store.repository import Repository
+
+"""
+The agent loop: observe -> think -> act -> log -> finalize.
+"""
+
+logger = logging.getLogger(__name__)
+
+
+class FundingError(RuntimeError):
+    """Raised when a live run is attempted with an unfunded wallet."""
+
+
+class NetworkMismatchError(RuntimeError):
+    """Raised when the sidecar is on a different chain than the config declares."""
+
+
+class MainnetAckError(RuntimeError):
+    """Raised when a mainnet live run is attempted without `mainnet_ack: true`."""
+
+
+# Soft per-trade size above which a mainnet live run emits an advisory warning (the
+# config's own risk caps are still honored — this never blocks the run).
+MAINNET_WARN_USDC = 5.0
+
+
+@dataclass
+class RunResult:
+    run_id: str
+    status: str
+    mode: str
+    trades: int
+    final_pnl_usdc: Optional[float]
+    export_path: Optional[str] = None
+    notes: list[str] = field(default_factory=list)
+
+
+def _market_by_id(markets: list[Market], market_id: str) -> Optional[Market]:
+    for m in markets:
+        if m.id.lower() == (market_id or "").lower():
+            return m
+    return None
+
+
+def _outcome_label(market: Market, outcome_idx: Optional[int]) -> Optional[str]:
+    """The named outcome (e.g. "Yes") for an index, or None if metadata is absent."""
+    outcomes = market.outcomes or []
+    if outcome_idx is not None and 0 <= outcome_idx < len(outcomes):
+        return outcomes[outcome_idx]
+    return None
+
+
+def _merge_usage(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
+    """Sum numeric token-usage fields across LLM calls; keep other keys as-is."""
+    out = dict(a)
+    for k, v in (b or {}).items():
+        if isinstance(v, (int, float)) and isinstance(out.get(k), (int, float)):
+            out[k] = out[k] + v
+        else:
+            out.setdefault(k, v)
+    return out
+
+
+def _think(
+    scaffold: Scaffold,
+    llm: LLMClient,
+    system: str,
+    user: str,
+    *,
+    model_identifier: str,
+    temperature: float,
+    max_tokens: int,
+) -> tuple[Decision, str, dict[str, Any], bool, Optional[str]]:
+    """LLM call + parse, with one validate-and-retry, then fall back to hold.
+    """
+
+    def call(u: str):
+        return llm.complete(
+            system,
+            u,
+            model_identifier=model_identifier,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+
+    result = call(user)
+    decision = scaffold.parse_decision(result.text)
+    retried = False
+    first_attempt_raw: Optional[str] = None
+    usage = dict(result.usage)
+    if decision is None:
+        retried = True
+        first_attempt_raw = result.text
+        nudge = (
+            user
+            + "\n\nIMPORTANT: your previous response could not be parsed. "
+            "Respond with ONLY the JSON object, no prose, no code fences."
+        )
+        result = call(nudge)
+        usage = _merge_usage(usage, result.usage)
+        decision = scaffold.parse_decision(result.text)
+    if decision is None:
+        decision = Decision(action="hold", reasoning="unparseable model output")
+    return decision, result.text, usage, retried, first_attempt_raw
+
+
+def run(
+    config: HarnessConfig,
+    *,
+    client: Optional[DelphiClientProtocol] = None,
+    llm: Optional[LLMClient] = None,
+    repo: Optional[Repository] = None,
+) -> RunResult:
+    model_identifier = config.model.resolve_model_identifier()
+
+    # Lazy real dependencies (tests inject mocks).
+    owns_client = client is None
+    if client is None:
+        client = HttpDelphiClient()
+    if llm is None:
+        from harness.llm.openrouter_client import OpenRouterClient
+
+        llm = OpenRouterClient(api_key_env=config.model.api_key_env)
+    if repo is None:
+        repo = Repository.from_sqlite(config.logging.sqlite_path)
+
+    notes: list[str] = []
+    try:
+        health = client.health()
+        # The sidecar alone decides the chain (its DELPHI_NETWORK)
+        if health.network.lower() != config.network.lower():
+            raise NetworkMismatchError(
+                f"Sidecar is on network '{health.network}' but the config declares "
+                f"'{config.network}'. Point the sidecar (DELPHI_NETWORK) at the right "
+                "chain or fix the config, then retry."
+            )
+        # Real-money intent must be acknowledged in the config before any mainnet trade.
+        if config.network == "mainnet" and config.mode == "live" and not config.mainnet_ack:
+            raise MainnetAckError(
+                "Refusing a mainnet LIVE run: this trades REAL money. Set `mainnet_ack: true` "
+                "in the config to confirm (the dashboard's typed-MAINNET confirmation does this), "
+                "and start the sidecar with ALLOW_MAINNET=1."
+            )
+        if config.mode == "live" and (health.eth <= 0 or health.token <= 0):
+            raise FundingError(
+                f"Live run on '{config.network}' requires a funded wallet. "
+                f"Wallet {health.wallet_address} has eth={health.eth}, token={health.token}. "
+                "Fund USDC + ETH for gas, then retry. Run `harness doctor` to re-check balances."
+            )
+        # Advisory only — a large mainnet trade is worth flagging.
+        if (
+            config.network == "mainnet"
+            and config.mode == "live"
+            and config.risk.max_trade_usdc > MAINNET_WARN_USDC
+        ):
+            notes.append(
+                f"WARNING: mainnet live run with max_trade_usdc={config.risk.max_trade_usdc} "
+                f"(> {MAINNET_WARN_USDC} advisory) — real money at risk."
+            )
+
+        # Portfolio baseline: paper starts from the configured capital; a real
+        # run starts from the wallet's ACTUAL USDC, so % return is comparable across
+        # money models. Both seed the VirtualPortfolio so portfolio.cash tracks the
+        # store-derived cash trajectory (baseline − Σ fills) for mark-to-market.
+        starting_capital = (
+            config.risk.starting_capital_usdc if config.mode == "paper" else health.token
+        )
+        run_id = repo.start_run(
+            config,
+            model_identifier,
+            wallet_address=health.wallet_address,
+            starting_capital_usdc=starting_capital,
+        )
+        scaffold = get_scaffold(config)
+
+        # LEARN (optional)
+        # Settle past bets and curate the journal before deciding. Learning is
+        # auxiliary: a reflection failure must never crash a trading run.
+        journal_text = ""
+        if config.memory.enabled:
+            from harness import reflection
+
+            try:
+                out = reflection.reflect(config, client=client, llm=llm, repo=repo)
+                if out.reflected:
+                    notes.append(
+                        f"reflection: updated journal from {out.reflected} settled trade(s)"
+                    )
+            except Exception as e:  # noqa: BLE001 — never break a run over learning
+                notes.append(f"reflection skipped: {type(e).__name__}: {e}")
+            journal_text = reflection.load_journal(config)
+
+        # Paper CONTINUES across wakes: a continuous agent starts a fresh run per wake, so
+        # without replay each wake would reset to the baseline and the leaderboard line would
+        # saw-tooth back to the starting capital, discarding accrued P&L. Reconstruct the
+        # agent's prior cash + open positions from the store so the in-run snapshots form one
+        # continuous portfolio line. (Live re-reads the wallet each run — the chain is its
+        # source of truth — so no replay there.)
+        portfolio = VirtualPortfolio(starting_cash=starting_capital)
+        if config.mode == "paper":
+            _seed_paper_portfolio(repo, config, portfolio, current_run_id=run_id)
+        executor = (
+            PaperExecutor(portfolio)
+            if config.mode == "paper"
+            else LiveExecutor(portfolio)
+        )
+
+        # Realized P&L this agent has booked so far (from prior SETTLED trades). It is
+        # constant within a run — the daemon, not the runner, settles markets — so compute
+        # it once and stamp every snapshot with it. This matches the daemon's cumulative
+        # realized figure so runner-written and daemon-written points form ONE consistent
+        # series instead of flipping between 0 (runner) and the real value (daemon).
+        realized_to_date = reconstruct_portfolio_state(
+            [t.model_dump() for t in repo.get_agent_trades(config.agent.name, status="filled")],
+            0.0,
+        )[1]
+
+        max_steps = int(config.scaffold.params.get("max_steps", 20))
+        trades_done = 0
+        status = "completed"
+
+        # max_steps = -1 means "no step cap": iterate until another stop condition fires
+        # (max_trades reached, an error, or — in continuous mode — the process is stopped).
+        step_iter = itertools.count() if max_steps < 0 else range(max_steps)
+
+        try:
+            for step_idx in step_iter:
+                if config.risk.max_trades >= 0 and trades_done >= config.risk.max_trades:
+                    notes.append("stopped: max_trades reached")
+                    break
+
+                # OBSERVE
+                markets = scaffold.select_markets(client)
+                if config.mode == "live":
+                    # Re-probe the chain each step — and re-assert the network, so a sidecar
+                    # restarted out-of-band onto a different chain mid-run can't keep trading
+                    # (the start-of-run check alone wouldn't catch an in-flight swap).
+                    health = client.health()
+                    if health.network.lower() != config.network.lower():
+                        raise NetworkMismatchError(
+                            f"Sidecar network changed to '{health.network}' mid-run but the config "
+                            f"declares '{config.network}'. Aborting before the next trade."
+                        )
+                available_usdc = (
+                    portfolio.cash if config.mode == "paper" else health.token
+                )
+                observation = _build_observation(
+                    config, markets, portfolio, available_usdc, scaffold, journal_text
+                )
+
+                # THINK
+                prompt = scaffold.build_prompt(observation)
+                t0 = time.monotonic()
+                decision, raw_text, usage, retried, first_parse_raw = _think(
+                    scaffold,
+                    llm,
+                    prompt.system,
+                    prompt.user,
+                    model_identifier=model_identifier,
+                    temperature=config.model.temperature,
+                    max_tokens=config.model.max_tokens,
+                )
+                latency_ms = int((time.monotonic() - t0) * 1000)
+
+                # ACT
+                action_type = decision.action
+                action_params: dict[str, Any] = {
+                    "market_address": decision.market_address,
+                    "outcome_idx": decision.outcome_idx,
+                    "size_usdc": decision.size_usdc,
+                    "reasoning": decision.reasoning,
+                    # Persisted for Brier / calibration
+                    "estimates": decision.estimates,
+                    "retried_parse": retried,
+                    "first_parse_attempt_raw": first_parse_raw,
+                }
+                action_result: dict[str, Any] = {}
+                tx_hash: Optional[str] = None
+                trade_row: Optional[dict[str, Any]] = None
+
+                if decision.action == "hold":
+                    action_result = {"status": "hold"}
+                    repo.write_step(
+                        run_id,
+                        step_idx=step_idx,
+                        observation=observation,
+                        prompt=prompt.model_dump(),
+                        llm_response_raw=raw_text,
+                        llm_usage=usage,
+                        action_type="hold",
+                        action_params=action_params,
+                        action_result=action_result,
+                        latency_ms=latency_ms,
+                    )
+                    _write_snapshot(repo, run_id, portfolio, markets, realized_pnl_usdc=realized_to_date)
+                    notes.append(f"step {step_idx}: hold — stopping")
+                    break
+
+                if decision.action != "buy":
+                    action_result = {
+                        "status": "rejected",
+                        "reason": f"action '{decision.action}' not supported yet (buy/hold only)",
+                    }
+                    repo.write_step(
+                        run_id,
+                        step_idx=step_idx,
+                        observation=observation,
+                        prompt=prompt.model_dump(),
+                        llm_response_raw=raw_text,
+                        llm_usage=usage,
+                        action_type=decision.action,
+                        action_params=action_params,
+                        action_result=action_result,
+                        latency_ms=latency_ms,
+                    )
+                    _write_snapshot(repo, run_id, portfolio, markets, realized_pnl_usdc=realized_to_date)
+                    notes.append(f"step {step_idx}: {decision.action} not supported — skipping")
+                    continue
+
+                market = _market_by_id(markets, decision.market_address or "")
+                if market is None:
+                    action_type = "hold"
+                    action_result = {
+                        "status": "rejected",
+                        "reason": "model chose a market not in the observed set",
+                    }
+                else:
+                    current_pos_usdc = portfolio.market_invested(market.id)
+                    rr = risk.enforce(
+                        decision,
+                        config,
+                        available_usdc=available_usdc,
+                        current_position_usdc=current_pos_usdc,
+                        trades_done=trades_done,
+                    )
+                    if not rr.approved:
+                        action_result = {"status": "rejected", "reason": rr.reason}
+                        trade_row = {
+                            "market_address": market.id,
+                            "market_question": market.question,
+                            "outcome_idx": decision.outcome_idx,
+                            "outcome_label": _outcome_label(market, decision.outcome_idx),
+                            "market_url": market.market_url,
+                            "side": "buy",
+                            "shares": 0.0,
+                            "quoted_usdc": None,
+                            "fill_usdc": None,
+                            "slippage_pct": config.risk.slippage_pct,
+                            "mode": config.mode,
+                            "simulated": config.mode == "paper",
+                            "tx_hash": None,
+                            "status": "rejected",
+                            "error": rr.reason,
+                        }
+                    else:
+                        fill = _execute_buy(
+                            executor, client, market, decision.outcome_idx, rr
+                        )
+                        tx_hash = fill.tx_hash
+                        action_result = {
+                            "status": "filled" if fill.ok else "failed",
+                            "shares": fill.shares,
+                            "fill_usdc": fill.fill_usdc,
+                            "quoted_usdc": fill.quoted_usdc,
+                            "tx_hash": fill.tx_hash,
+                            "approval_tx_hash": fill.approval_tx_hash,
+                            "error": fill.error,
+                            "approved_size_usdc": rr.size_usdc,
+                        }
+                        trade_row = {
+                            "market_address": market.id,
+                            "market_question": market.question,
+                            "outcome_idx": decision.outcome_idx,
+                            "outcome_label": _outcome_label(market, decision.outcome_idx),
+                            "market_url": market.market_url,
+                            "side": "buy",
+                            "shares": fill.shares,
+                            "quoted_usdc": fill.quoted_usdc,
+                            "fill_usdc": fill.fill_usdc,
+                            "slippage_pct": rr.slippage_pct,
+                            "mode": config.mode,
+                            "simulated": fill.simulated,
+                            "tx_hash": fill.tx_hash,
+                            "status": "filled" if fill.ok else "failed",
+                            "error": fill.error,
+                        }
+                        if fill.ok:
+                            trades_done += 1
+                            label = _outcome_label(market, decision.outcome_idx)
+                            mkt_desc = f'"{market.question}"' if market.question else market.id
+                            oc_desc = f"outcome {decision.outcome_idx}" + (
+                                f' "{label}"' if label else ""
+                            )
+                            notes.append(
+                                f"step {step_idx}: bought {fill.shares:.4f} sh of "
+                                f"{mkt_desc} {oc_desc} for "
+                                f"{fill.fill_usdc:.4f} USDC"
+                                + (f" tx={fill.tx_hash}" if fill.tx_hash else " (paper)")
+                            )
+
+                repo.write_step(
+                    run_id,
+                    step_idx=step_idx,
+                    observation=observation,
+                    prompt=prompt.model_dump(),
+                    llm_response_raw=raw_text,
+                    llm_usage=usage,
+                    action_type=action_type,
+                    action_params=action_params,
+                    action_result=action_result,
+                    tx_hash=tx_hash,
+                    latency_ms=latency_ms,
+                    trade=trade_row,
+                )
+                _write_snapshot(repo, run_id, portfolio, markets, realized_pnl_usdc=realized_to_date)
+        except Exception as e:  # noqa: BLE001 — a crashed run must leave a consistent record
+            err = f"{type(e).__name__}: {e}"
+            repo.finalize_run(run_id, "failed", error=err)
+            notes.append(f"run failed: {err}")
+            return RunResult(run_id, "failed", config.mode, trades_done, None, notes=notes)
+
+        # FINALIZE
+        final_pnl: Optional[float] = None
+        if config.mode == "paper":
+            final_pnl = pnl.finalize_paper_pnl(client, portfolio)
+        repo.finalize_run(run_id, status, pnl=final_pnl)
+
+        export_path: Optional[str] = None
+        if config.logging.export_jsonl:
+            out = Path(config.logging.sqlite_path).parent / "exports" / f"{run_id}.jsonl"
+            export_path = str(repo.export_jsonl(run_id, out))
+
+        return RunResult(run_id, status, config.mode, trades_done, final_pnl, export_path, notes)
+    finally:
+        if owns_client:
+            client.close()
+
+
+def _seed_paper_portfolio(
+    repo: Repository,
+    config: HarnessConfig,
+    portfolio: VirtualPortfolio,
+    *,
+    current_run_id: str,
+) -> None:
+    """Replay a paper agent's prior store-derived cash + open positions onto a fresh
+    VirtualPortfolio so a continuous agent's equity carries across wakes (each wake is a
+    new run). A first-ever run finds no prior trades and is left untouched (cash =
+    starting capital, no positions). Best-effort: replay must never
+    block a run."""
+    try:
+        prior = [
+            t.model_dump()
+            for t in repo.get_agent_trades(config.agent.name, status="filled", settled=None)
+            if t.run_id != current_run_id
+        ]
+        if not prior:
+            return
+        cash, _realized, positions = reconstruct_portfolio_state(prior, portfolio.starting_cash)
+        portfolio.cash = cash
+        for (mkt, idx), pos in positions.items():
+            portfolio.positions[(mkt, idx)] = {"shares": pos["shares"], "cost": pos["cost_usdc"]}
+            portfolio.invested[mkt] = portfolio.invested.get(mkt, 0.0) + pos["cost_usdc"]
+    except Exception as e:  # noqa: BLE001 — replay is auxiliary, never fatal
+        logger.warning(
+            "paper portfolio replay failed for %s: %s: %s",
+            config.agent.name, type(e).__name__, e,
+        )
+
+
+def _write_snapshot(
+    repo: Repository,
+    run_id: str,
+    portfolio: VirtualPortfolio,
+    markets: list[Market],
+    *,
+    realized_pnl_usdc: float = 0.0,
+) -> None:
+    """Mark the live portfolio to the step's observed spot and persist an
+    EquitySnapshot. Best-effort: a snapshot must never crash a trading run, but a
+    persistent failure is logged (it would silently freeze the leaderboard otherwise).
+    `realized_pnl_usdc` is the agent's cumulative realized P&L (computed once per run), so
+    these points line up with the daemon's; held markets not in this step's observed set
+    are marked by the daemon instead."""
+    try:
+        spot = {m.id.lower(): (m.spot_prices or []) for m in markets}
+        positions = {
+            (mkt.lower(), idx): {"shares": p["shares"], "cost_usdc": p["cost"]}
+            for (mkt, idx), p in portfolio.positions.items()
+            if p.get("shares", 0.0) > 0
+        }
+        val = mark_to_market(
+            positions, spot, cash_usdc=portfolio.cash, realized_pnl_usdc=realized_pnl_usdc
+        )
+        repo.write_equity_snapshot(
+            run_id,
+            portfolio_value_usdc=val.portfolio_value_usdc,
+            cash_usdc=val.cash_usdc,
+            positions_value_usdc=val.positions_value_usdc,
+            realized_pnl_usdc=val.realized_pnl_usdc,
+            unrealized_pnl_usdc=val.unrealized_pnl_usdc,
+        )
+    except Exception as e:  # noqa: BLE001 — a snapshot is auxiliary, never fatal
+        logger.warning("equity snapshot failed for run %s: %s: %s", run_id, type(e).__name__, e)
+
+
+def _build_observation(
+    config: HarnessConfig,
+    markets: list[Market],
+    portfolio: VirtualPortfolio,
+    available_usdc: float,
+    scaffold: Scaffold,
+    journal: str = "",
+) -> dict[str, Any]:
+    market_views = []
+    for m in markets:
+        positions = [
+            {"outcome_idx": o, "shares": round(portfolio.position_shares(m.id, o), 8)}
+            for o in range(len(m.outcomes))
+            if portfolio.position_shares(m.id, o) > 0
+        ]
+        market_views.append(
+            {
+                "id": m.id,
+                "question": m.question,
+                "market_url": m.market_url,
+                "outcomes": m.outcomes,
+                "implied_probabilities": m.implied_probabilities,
+                "spot_prices": m.spot_prices,
+                "prompt_context": m.prompt_context,
+                "position": positions or None,
+            }
+        )
+    return {
+        "mode": config.mode,
+        "markets": market_views,
+        "portfolio": portfolio.to_dict(),
+        "budget_usdc": round(available_usdc, 6),
+        "journal": journal,
+        "risk": {
+            "max_trade_usdc": config.risk.max_trade_usdc,
+            "max_position_per_market_usdc": config.risk.max_position_per_market_usdc,
+            "max_trades": config.risk.max_trades,
+            "edge_threshold": float(config.scaffold.params.get("edge_threshold", 0.08)),
+        },
+    }
+
+
+def _execute_buy(
+    executor: PaperExecutor | LiveExecutor,
+    client: DelphiClientProtocol,
+    market: Market,
+    outcome_idx: int,
+    rr: "risk.RiskResult",
+) -> Fill:
+    try:
+        return executor.buy(client, market, outcome_idx, rr.size_usdc, rr.slippage_pct)
+    except DelphiError as e:
+        return Fill(False, error=f"{e.code}: {e.message}", simulated=executor.mode == "paper")

@@ -1,0 +1,176 @@
+# Delphi Agent Harness 
+
+A minimal, cleanly-extendable harness for the Delphi testnet and mainnet.
+
+## Quick start
+
+Just want the dashboard? Add your credentials to `.env` (copy `.env.example`; see [`FUNDING.md`](./FUNDING.md) for which keys), then run:
+
+```bash
+bash start_dashboard.sh
+```
+
+## Prerequisites
+
+- **Python ≥ 3.10** with [`uv`](https://docs.astral.sh/uv/)
+- **Node ≥ 22** (uses the built-in `--env-file` and `node:test`)
+- A `.env` file at the repo root (git-ignored). Copy `.env.example` and fill in real values.
+
+## Getting Started
+
+This runs an agent end-to-end in **paper mode** (no funds, no on-chain trades — it reads live testnet markets and simulates fills). It's the recommended first run (to start with a funded run on the testnet, see DEMO.md).
+
+**1. Install both halves:**
+
+```bash
+uv sync                                  # Python harness + dev deps
+cd services/delphi-svc && npm install    # TS sidecar
+```
+
+**2. Set up secrets.** Copy the template and fill it in:
+
+```bash
+cp .env.example .env
+```
+
+For a paper run you need:
+- `OPENROUTER_API_KEY` — get one at <https://openrouter.ai>. This is the LLM the agent reasons with.
+- `OPENROUTER_MODEL` — which model to use. `.env.example` ships a working default
+  (`deepseek/deepseek-v4-flash`); the config's `model_identifier: null` means the model is read from  this env var, so leave it unless you want to pin a different model.
+- `TESTNET_API_KEY` — to read testnet markets.
+- `TESTNET_WALLET_PRIVATE_KEY` — must be a validly-formatted key (`0x` + 64 hex) even in paper mode; it doesn't need funding. Generate a throwaway one: `echo 0x$(openssl rand -hex 32)`.
+
+(See the [Environment & secrets](#environment--secrets) table for what each process reads.)
+
+**3. Start the sidecar** — in its own terminal, leave it running:
+
+```bash
+cd services/delphi-svc
+npm run start:local        # boots on :8787; trades stay blocked in paper mode
+```
+
+**4. Run the agent** — in a second terminal:
+
+```bash
+uv run --env-file .env harness doctor --config configs/example.testnet.yaml   # checks env + sidecar
+uv run --env-file .env harness run    --config configs/example.testnet.yaml   # runs the loop
+```
+
+`harness run` validates the config, runs the agent loop, and prints a `run_id` with the fills and P&L.
+
+**5. Retrieve the run** using the `run_id` from the previous step:
+
+```bash
+uv run --env-file .env harness trajectory <run_id>            # human-readable
+uv run --env-file .env harness export --run-id <run_id> --out run.jsonl
+```
+
+That's a full paper run. To place a **real testnet trade** (fund a wallet, start the sidecar with `ALLOW_TRADES=1`, run a `mode: live` config), follow [`DEMO.md`](./DEMO.md). For **mainnet** (real money), see [Testnet vs mainnet](#testnet-vs-mainnet-real-money) below.
+
+## Architecture
+- The **Python harness** owns config/validation, the agent loop, the LLM, the risk gate, and
+  trajectory logging.
+- The **TypeScript sidecar** is the only component that touches the chain. 
+- The harness reaches the chain only through `harness/delphi/client.py`
+
+## Environment & secrets
+| Process | Reads | Purpose |
+|---|---|---|
+| **Sidecar** (`services/delphi-svc`) | `TESTNET_API_KEY`/`MAINNET_API_KEY`, `TESTNET_WALLET_PRIVATE_KEY`/`MAINNET_WALLET_PRIVATE_KEY`, `DELPHI_NETWORK`, `DELPHI_SIGNER_TYPE`, `SERVICE_PORT` (default 8787), `ALLOW_TRADES`, `ALLOW_MAINNET` | the only chain-touching process |
+| **Harness** (`harness/`) | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | LLM access only |
+
+## Testnet vs mainnet (real money)
+
+Every config has two independent axes: **`network`** (`testnet` \| `mainnet`, the chain) and **`mode`** (`paper` simulated \| `live` real on-chain trade) — four combinations, of which `mainnet` + `live` spends **real money**.
+
+Swapping networks is just restarting the sidecar on a different chain:
+- **Manually:** set `DELPHI_NETWORK=mainnet` in `.env`, restart the sidecar, run a `network: mainnet` config.
+- **From the dashboard:** the Live panel has a network selector (Stop → pick → Start), enabled when mainnet credentials are present.
+
+Mainnet is **fail-closed** — a real-money trade needs *all* of: the mainnet credentials `MAINNET_WALLET_PRIVATE_KEY` + `MAINNET_API_KEY` (the testnet key is never used on mainnet), the sidecar started with `ALLOW_MAINNET=1` on top of `ALLOW_TRADES=1`, and `mainnet_ack: true` in the config. Start from `configs/run.mainnet.yaml`.
+
+## CLI reference
+
+| Command | What it does |
+|---|---|
+| `harness run --config <yaml>` | validate, probe sidecar, run the loop once, print `run_id` + summary |
+| `harness run-batch --configs-dir <dir>` | run a **fleet in parallel** (see Parallel agents below); `--all-paper`, `--watch`/`--stop`/`--status` |
+| `harness report --by-config [--db <path>]` | summarize stored runs grouped by config (trades, win-rate, P&L) |
+| `harness watch --config <yaml>` | run **continuously** as a background daemon (see below); `--stop` / `--status` to manage it |
+| `harness reflect --config <yaml>` | settle past trades (won/lost) and curate the agent's learning journal (see Memory below) |
+| `harness trajectory <run_id> [--json] [--db <path>]` | print/emit the reassembled trajectory |
+| `harness export --run-id <id> --out <file> [--db <path>]` | write a JSONL export (one record per step) |
+| `harness doctor [--config <yaml>]` | check env presence + sidecar `/health` + funding |
+| `harness dashboard [--db <path>] [--port 8000]` | serve the internal **dashboard** (JSON API + React UI); see below |
+
+## Continuous mode (optional)
+
+`harness run` is one-shot: it evaluates once and exits. `harness watch` instead keeps a long-running agent up and **wakes an evaluation** (one normal `run`) when either trigger fires:
+
+- a watched market's spot price **moves by ≥ `watch.price_move_points`** (absolute, default `0.10` —
+  prices are 0–1 probabilities, so that's a 10-percentage-point swing), for markets on its watchlist
+  (`market_selection`) or markets it currently holds, **or**
+- the **`watch.timer_seconds`** heartbeat elapses (default 12h), to re-evaluate regardless.
+
+All knobs live in the config's `watch:` block (see `configs/example.testnet.yaml`); a one-shot `run`
+ignores them. Start the sidecar first, then:
+
+```bash
+uv run --env-file .env harness watch --config configs/example.testnet.yaml   # start (detached)
+uv run --env-file .env harness watch --status                                # running? (pid)
+uv run --env-file .env harness watch --stop                                  # stop it
+tail -f data/watch.log                                                       # wake reasons + run_ids
+```
+
+It detaches into the background and logs to `data/watch.log` (PID in `data/watch.pid`); each wake is a normal, retrievable run (`harness trajectory <run_id>`). Use `--foreground` to run attached (for
+containers/systemd — a sample unit is in `deploy/harness-watch.service`) and `--max-cycles N` to stop
+after N evaluations. Prove it offline, deterministically, with no sidecar:
+
+## Memory: learning from settled trades (optional)
+
+Agents can learn from how their bets actually turned out. When a market the agent traded **resolves**, the agent computes whether that bet **won or lost** (and its realized P&L), then makes a single LLM **reflection** call to update a small, curated **journal** of lessons — rewritten and pruned in place like a concise playbook, not an append-only diary. That journal is injected into future decision prompts, so the agent's priors actually improve over time.
+
+```bash
+uv run --env-file .env harness run     --config configs/example.testnet.yaml   # places bets over time
+uv run --env-file .env harness reflect --config configs/example.testnet.yaml   # settle + curate journal
+cat data/journal/analyst-001.journal.md                                        # the curated lessons
+```
+
+## Parallel agents
+
+Run a **fleet** of agent configs (a directory of YAMLs) **in parallel** with one command, then compare them.  Currently, the rule is **one shared wallet, at most one live trader**.
+
+Three example archetypes ship in `configs/batch/` so behavior **visibly differs**: `single_market_analyst` (greedy value), `research_value` (conservative base-rate, higher edge bar), `plan_execute` (diversifying allocator).
+
+```bash
+# all paper (cautious) — no funds, no live trades:
+uv run --env-file .env harness run-batch --configs-dir configs/batch --all-paper --db data/batch.db
+uv run --env-file .env harness report --by-config --db data/batch.db        # compare scaffoldings
+
+# mixed: set ONE config to mode: live, fund the wallet, and start the sidecar with ALLOW_TRADES=1:
+uv run --env-file .env harness run-batch --configs-dir configs/batch --db data/batch.db   # aborts if >1 live
+
+# continuous fleet (one daemon, one watcher per agent, shared wallet/DB):
+uv run --env-file .env harness run-batch --configs-dir configs/batch --watch --db data/batch.db
+uv run --env-file .env harness run-batch --status
+uv run --env-file .env harness run-batch --stop
+```
+
+## Adding an archetype
+
+Scaffolds register by name in a registry (`harness/scaffolds/base.py`), so the runner and config validation discover them dynamically — no `runner.py`/`config.py` change needed:
+
+1. Add `harness/scaffolds/<your_archetype>.py` with a class that subclasses `Scaffold`, decorated `@register("<name>")`, implementing `build_prompt(observation) -> Prompt` (and optionally `select_markets`). Reuse `render_market_lines` / `render_journal_block` from `scaffolds/base.py`.
+2. Import it in `harness/scaffolds/__init__.py` so registration runs.
+3. Reference it in a config: `scaffold.archetype: <name>`. It now appears in `harness report --by-config`, the dashboard archetype dropdown, and `run-batch` fleets.
+
+Emit `estimates` in your prompt's JSON contract to get Brier/calibration for free.
+
+## Testing
+
+```bash
+uv run pytest                                   # Python: config, store, risk, loop, metrics, API
+cd services/delphi-svc && npm test              # TS sidecar: unit converters
+cd services/delphi-svc && npm run typecheck     # TS sidecar: tsc --noEmit
+cd services/dashboard-ui && npm run build       # dashboard UI: typecheck + bundle
+```
