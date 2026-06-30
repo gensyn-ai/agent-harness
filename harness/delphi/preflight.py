@@ -115,3 +115,16 @@ def check_credentials(
     if not key:
         return PreflightOutcome("not_configured", f"no Delphi API access key is set for {network}")
     return probe(api_base_for(network), key)
+
+
+def probe_api_key(
+    network: str,
+    api_key: str,
+    *,
+    probe: Callable[[str, str], PreflightOutcome] | None = None,
+) -> PreflightOutcome:
+    """Read-only check that a *given* `api_key` (not necessarily the one in env) authenticates
+    against `network`'s Delphi REST API — the programmatic form of FUNDING.md's
+    `curl -H "X-API-Key: …" .../markets`. Lets the dashboard test keys a user just typed,
+    before they're saved. `probe` is resolved at call time so tests can monkeypatch `_http_probe`."""
+    return (probe or _http_probe)(api_base_for(network), api_key)

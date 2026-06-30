@@ -54,6 +54,29 @@ def test_testnet_fill_capped_under_price_impact():
     assert fill.shares < CAP / market.spot_prices[0]
 
 
+def test_virtual_portfolio_keys_case_insensitive():
+    """The SDK returns EIP-55 checksummed (mixed-case) market ids, but store-derived seeds
+    lowercase theirs. The portfolio must key both the same, or a seeded live position would
+    be invisible to a raw `market.id` lookup on real mainnet (mock ids are lowercase, so
+    this would never surface in the rest of the suite)."""
+    checksummed = "0xAbC0000000000000000000000000000000000001"
+
+    # apply_buy with a checksummed id is found by either casing.
+    p = VirtualPortfolio(starting_cash=100.0)
+    p.apply_buy(checksummed, 0, shares=10.0, cost=4.0)
+    assert p.market_invested(checksummed) == 4.0
+    assert p.market_invested(checksummed.lower()) == 4.0
+    assert p.position_shares(checksummed, 0) == 10.0
+    assert p.position_shares(checksummed.lower(), 0) == 10.0
+
+    # a store-seeded (lowercase) position is found by the checksummed id used at lookup.
+    p2 = VirtualPortfolio(starting_cash=100.0)
+    p2.positions[(checksummed.lower(), 1)] = {"shares": 2.0, "cost": 1.0}
+    p2.invested[checksummed.lower()] = 1.0
+    assert p2.position_shares(checksummed, 1) == 2.0
+    assert p2.market_invested(checksummed) == 1.0
+
+
 def test_paper_run_keeps_fill_within_cap_under_impact():
     # Full loop, paper, one buy, convex AMM.
     cfg = load_config(EXAMPLE)

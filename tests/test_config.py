@@ -115,3 +115,28 @@ def test_explicit_model_identifier_wins():
     cfg = load_config(EXAMPLE)
     pinned = cfg.model.model_copy(update={"model_identifier": "anthropic/claude-sonnet-4.5"})
     assert pinned.resolve_model_identifier({"OPENROUTER_MODEL": "x/y"}) == "anthropic/claude-sonnet-4.5"
+
+
+def test_web_search_defaults_on_and_toggles(tmp_path):
+    # Omitted -> on by default.
+    p = _write(
+        tmp_path,
+        """
+        agent: {name: a}
+        model: {provider: openrouter}
+        scaffold: {archetype: single_market_analyst}
+        risk: {max_trade_usdc: 5, max_position_per_market_usdc: 20}
+        """,
+    )
+    assert load_config(p).model.web_search is True
+    # Explicitly disableable from YAML.
+    p2 = _write(
+        tmp_path,
+        """
+        agent: {name: a}
+        model: {provider: openrouter, web_search: false}
+        scaffold: {archetype: single_market_analyst}
+        risk: {max_trade_usdc: 5, max_position_per_market_usdc: 20}
+        """,
+    )
+    assert load_config(p2).model.web_search is False

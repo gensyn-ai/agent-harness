@@ -29,8 +29,9 @@ class ModelCfg(_Strict):
     provider: Literal["openrouter"] = "openrouter"  # interface stays provider-agnostic
     model_identifier: str | None = None  # None -> resolve from OPENROUTER_MODEL env
     temperature: float = 0.2
-    max_tokens: int = Field(8000, ge=1)  # reasoning models burn many tokens before the JSON answer
+    max_tokens: int = Field(16000, ge=1)  # reasoning models burn many tokens before the JSON answer
     api_key_env: str = "OPENROUTER_API_KEY"
+    web_search: bool = True # Let the model reach for web search when an outcome hinges on recent news.
 
     def resolve_model_identifier(self, env: dict[str, str] | None = None) -> str:
         """Effective model = model_identifier or env[OPENROUTER_MODEL].

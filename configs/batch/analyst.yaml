@@ -6,7 +6,7 @@ agent:
 mode: "paper"                                # set to "live" on exactly ONE fleet member to go live
 model:
   model_identifier: null                     # null -> OPENROUTER_MODEL env
-  max_tokens: 8000                            # match the standalone configs; reasoning models truncate at the 1500 default
+  max_tokens: 16000                            # match the standalone configs; reasoning models truncate at the 1500 default
 scaffold:
   archetype: "single_market_analyst"
   params:

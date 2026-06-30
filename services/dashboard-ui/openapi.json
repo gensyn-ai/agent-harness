@@ -292,7 +292,7 @@
           "live"
         ],
         "summary": "Preflight",
-        "description": "Validate the active network's credentials with a read-only probe \u2014 the dashboard's\nlaunch gate. The active network is the chain the sidecar is on (if it's up), else the\nconfigured default (DELPHI_NETWORK, default testnet).",
+        "description": "Validate the active network's credentials with a read-only probe \u2014 the dashboard's\nlaunch gate. The active network is the chain the sidecar is on (if it's up); else an\nexplicit DELPHI_NETWORK, else a fully-configured network (so a mainnet-only setup isn't\nblocked for a testnet key), else testnet \u2014 see resolve_active_network.",
         "operationId": "preflight_api_preflight_get",
         "responses": {
           "200": {
@@ -843,6 +843,65 @@
         }
       }
     },
+    "/api/jobs/{job_id}/wake": {
+      "post": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Wake Job",
+        "description": "Force a continuous (watch) agent to evaluate now, instead of waiting for its next\nprice-move/timer wake. Works while the agent is sleeping (the 'idle' badge) \u2014 that's the\npoint. The stored status stays 'running' (alive) across wakes, so gate on that, not on the\ndisplay status.",
+        "operationId": "wake_job_api_jobs__job_id__wake_post",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/watch/start": {
       "post": {
         "tags": [
@@ -1245,6 +1304,198 @@
         }
       }
     },
+    "/api/credentials": {
+      "post": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Set Credentials",
+        "description": "Set wallet/API credentials from the dashboard so a user never has to hand-edit `.env`.\n\nWrites into THIS process's env (so the next preflight / sidecar start reads them by name)\nand persists to the git-ignored, 0600 `data/credentials.json`. Returns booleans only \u2014 the\nsecrets are never echoed back. The protected harness<->sidecar wire is unchanged; the\nfrontend re-runs `GET /api/preflight` after this to validate the keys live.",
+        "operationId": "set_credentials_api_credentials_post",
+        "parameters": [
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CredentialsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialsSaveResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/credentials/status": {
+      "get": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Credentials Status",
+        "description": "Which credentials are configured (booleans only \u2014 never the secrets). Unauthenticated,\nsame posture as `/sidecar/networks`.",
+        "operationId": "credentials_status_api_credentials_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialsStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/credentials/generate-testnet-wallet": {
+      "post": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Generate Testnet Wallet",
+        "description": "Mint a fresh throwaway testnet private key for the user to save. NOT persisted here \u2014 it\nonly takes effect once POSTed back via `/credentials`. The derived address appears from the\nsidecar `/health` after it starts.",
+        "operationId": "generate_testnet_wallet_api_credentials_generate_testnet_wallet_post",
+        "parameters": [
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenerateWalletResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/credentials/test": {
+      "post": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Test Credentials",
+        "description": "Read-only \"do these creds work?\" probe for one target. For `testnet`/`mainnet`: authenticate\nthe API key against the Delphi REST API (the programmatic form of FUNDING.md's\n`curl -H X-API-Key .../markets`). For `openrouter`: authenticate the LLM key via OpenRouter's\n`GET /key`. Tests the key the user is typing (`api_key`) if given, else whatever is already\nconfigured. No secrets are persisted or echoed.",
+        "operationId": "test_credentials_api_credentials_test_post",
+        "parameters": [
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CredentialsTestRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialsTestResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/guide/chat": {
       "post": {
         "tags": [
@@ -1566,6 +1817,173 @@
         "title": "ConfigSummary",
         "description": "One row per distinct config (`config_hash`), aggregated across its runs."
       },
+      "CredentialsRequest": {
+        "properties": {
+          "testnet_api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Testnet Api Key"
+          },
+          "testnet_wallet_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Testnet Wallet Key"
+          },
+          "mainnet_api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mainnet Api Key"
+          },
+          "mainnet_wallet_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mainnet Wallet Key"
+          },
+          "openrouter_api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Openrouter Api Key"
+          },
+          "allow_mainnet": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allow Mainnet"
+          }
+        },
+        "type": "object",
+        "title": "CredentialsRequest",
+        "description": "Set credentials from the dashboard. All fields optional so the form can save just one\nnetwork (or only the LLM key). Empty/omitted fields are left unchanged; secrets are written\nto the dashboard-owned store + this process's env, never echoed back."
+      },
+      "CredentialsSaveResult": {
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/CredentialsStatus"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "CredentialsSaveResult"
+      },
+      "CredentialsStatus": {
+        "properties": {
+          "testnet_configured": {
+            "type": "boolean",
+            "title": "Testnet Configured"
+          },
+          "mainnet_configured": {
+            "type": "boolean",
+            "title": "Mainnet Configured"
+          },
+          "openrouter_configured": {
+            "type": "boolean",
+            "title": "Openrouter Configured"
+          },
+          "mainnet_allowed": {
+            "type": "boolean",
+            "title": "Mainnet Allowed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "testnet_configured",
+          "mainnet_configured",
+          "openrouter_configured",
+          "mainnet_allowed"
+        ],
+        "title": "CredentialsStatus",
+        "description": "Booleans only \u2014 never secret values (mirrors NetworksInfo's posture)."
+      },
+      "CredentialsTestRequest": {
+        "properties": {
+          "network": {
+            "type": "string",
+            "title": "Network"
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "network"
+        ],
+        "title": "CredentialsTestRequest",
+        "description": "Read-only \"do these creds work?\" check for one network. `api_key` is the value to test\n(the one being typed, not yet saved); omit it to test whatever's already configured."
+      },
+      "CredentialsTestResult": {
+        "properties": {
+          "network": {
+            "type": "string",
+            "title": "Network"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "network",
+          "ok",
+          "status",
+          "detail"
+        ],
+        "title": "CredentialsTestResult"
+      },
       "DeleteResponse": {
         "properties": {
           "deleted": {
@@ -1643,6 +2061,19 @@
           "msg"
         ],
         "title": "FieldError"
+      },
+      "GenerateWalletResult": {
+        "properties": {
+          "wallet_key": {
+            "type": "string",
+            "title": "Wallet Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "wallet_key"
+        ],
+        "title": "GenerateWalletResult"
       },
       "GuideChatRequest": {
         "properties": {
@@ -1811,6 +2242,17 @@
               }
             ],
             "title": "Error"
+          },
+          "last_wake_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Wake Error"
           },
           "started_at": {
             "anyOf": [

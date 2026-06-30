@@ -1,0 +1,53 @@
+@echo off
+setlocal enableextensions
+rem Start the Delphi agent dashboard (web UI + API) with one command.
+rem Windows counterpart of start_dashboard.sh.
+
+rem Always run from the folder this script lives in (the repo root).
+cd /d "%~dp0"
+
+if "%PORT%"=="" set "PORT=8000"
+if "%DB%"=="" set "DB=data\batch.db"
+set "URL=http://127.0.0.1:%PORT%"
+
+echo ==^> Delphi agent dashboard
+
+rem 1) Python side (the harness + the dashboard's FastAPI/uvicorn extra).
+where uv >nul 2>nul
+if errorlevel 1 (
+  echo ERROR: 'uv' is not installed.>&2
+  echo        Install it from https://docs.astral.sh/uv/ then run this again.>&2
+  exit /b 1
+)
+echo ==^> Installing Python dependencies...
+uv sync --extra dashboard
+if errorlevel 1 exit /b 1
+
+rem 2) Web UI - build it the first time (needs Node.js ^>= 22). Skipped on later runs.
+if not exist "services\dashboard-ui\dist\index.html" (
+  where npm >nul 2>nul
+  if errorlevel 1 (
+    echo WARNING: Node.js/npm not found - the visual UI can't be built.>&2
+    echo          The API will still run at %URL%/api, but install Node ^>= 22 for the UI.>&2
+  ) else (
+    echo ==^> Building the web UI ^(one-time, ~30s^)...
+    pushd services\dashboard-ui
+    call npm install
+    call npm run build
+    popd
+  )
+)
+
+rem 3) Load secrets from .env if present (lets the dashboard start the sidecar and
+rem    launch agents). Each process only reads the variables it needs.
+set "ENVFLAG="
+if exist ".env" set "ENVFLAG=--env-file .env"
+
+rem 4) Open the browser once the server is up (best-effort - ignored if unavailable).
+start "" /min powershell -NoProfile -Command "Start-Sleep -Seconds 2; Start-Process '%URL%'" >nul 2>nul
+
+echo.
+echo ==^> Dashboard starting at:  %URL%
+echo     (your browser should open automatically - press Ctrl+C here to stop)
+echo.
+uv run %ENVFLAG% --extra dashboard harness dashboard --db "%DB%" --port "%PORT%"

@@ -8,6 +8,23 @@ from pydantic import BaseModel, field_validator, model_validator
 Provider-agnostic LLM interface + the structured `Decision` schema.
 """
 
+class LLMError(Exception):
+    """A provider call failed (transport error, rate limit, upstream 5xx, malformed
+    response). Lets call sites handle provider failures without importing a concrete SDK's
+    exception types — the provider client is responsible for wrapping its own errors in this."""
+
+
+class LLMAuthError(LLMError):
+    """The provider rejected the API key (401/403). Distinct from a transient LLMError
+    because a bad key is not retryable — it needs reconfiguration, not a retry."""
+
+
+class LLMRateLimitError(LLMError):
+    """The provider throttled the request (HTTP 429). Transient and retryable — distinct
+    from a generic LLMError so a continuous agent can treat a throttled wake as 'skip and
+    retry next wake' rather than a hard failure, and the dashboard can label it as such."""
+
+
 class CompletionResult(BaseModel):
     """What every provider returns: verbatim text + token usage + model string."""
 
@@ -86,6 +103,7 @@ class LLMClient(Protocol):
         model_identifier: str,
         temperature: float = 0.2,
         max_tokens: int = 1500,
+        web_search: bool = False,
     ) -> CompletionResult: ...
 
 

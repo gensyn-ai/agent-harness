@@ -34,6 +34,11 @@ class BatchError(Exception):
     """Raised when a fleet violates the single-wallet / one-live invariant."""
 
 
+# Delphi has no sub-wallets yet, so concurrent live traders on one wallet would corrupt
+# portfolio attribution. The default is the strict global invariant
+ALLOW_MULTI_LIVE = False
+
+
 @dataclass
 class AgentResult:
     label: str                 # config filename stem
@@ -67,31 +72,26 @@ def resolve_modes(
     live: Optional[str] = None,
     manifest: Optional[dict[str, WalletEntry]] = None,
 ) -> None:
-    """Enforce the live-trader invariant in place — per wallet.
+    """Enforce the live-trader invariant in place.
 
     Precedence:
     - `live=<label>` makes exactly that agent `live` and every other `paper`
       (an explicit "pick the one live trader"). Errors if the label isn't in the fleet.
     - else `all_paper=True` forces every agent to paper.
-    - else the saved per-config modes are used, subject to the per-wallet rule below.
+    - else the saved per-config modes are used, subject to the live-trader rule below.
 
-    Per-wallet rule (the load-bearing invariant): two live agents
-    that share a wallet would corrupt portfolio attribution. So at most one live agent
-    per resolved sidecar — and at most one live agent with NO `wallet` label (they'd
-    share the one default sidecar). Distinct wallets ⇒ all N
-    may be live concurrently. A live agent whose `wallet` label is missing from the
-    manifest is rejected (else it silently trades on the shared default sidecar).
+    Default rule (`ALLOW_MULTI_LIVE = False`): at most ONE live agent in the whole fleet,
+    regardless of `wallet` labels. Delphi has no sub-wallets yet, so several real traders
+    sharing one wallet would corrupt portfolio attribution. Everything beyond the single
+    live agent must be `paper`.
 
-    Grouping is by the RESOLVED sidecar (`base_url`), not the raw `wallet` label, so two
-    distinct labels pointing at the same sidecar still collide and are blocked — a label
-    is not a wallet identity, the sidecar is. The check runs for EVERY precedence path
-    (including `--live`), so a forced-live agent with an unknown wallet label is rejected
-    rather than silently falling back to the shared default sidecar.
-
-    The multi-live relaxation is OPT-IN via the wallet manifest. With NO manifest (the
-    default for the rest of the harness) every `wallet`-labelled live agent is rejected and
-    wallet-less live agents fall under the original shared-wallet ≤1-live rule — i.e. the
-    strict single-live invariant still holds for any non-competition use.
+    Dormant extension (`ALLOW_MULTI_LIVE = True`): the original per-wallet relaxation —
+    at most one live agent per resolved sidecar (`base_url`), so N agents with distinct
+    `wallet` labels (each → its own sidecar via the manifest) may all be live concurrently.
+    Grouping is by the RESOLVED sidecar, not the raw label, so two labels pointing at the
+    same sidecar still collide. A live agent whose label is missing from the manifest is
+    rejected (else it silently trades on the shared default sidecar). This path is opt-in
+    via the wallet manifest and is gated off by default; see `ALLOW_MULTI_LIVE`.
     """
     manifest = manifest or {}
     if live is not None:
@@ -103,6 +103,17 @@ def resolve_modes(
     elif all_paper:
         for _, cfg in items:
             cfg.mode = "paper"
+
+    if not ALLOW_MULTI_LIVE:
+        # Strict global invariant: at most one live agent across the whole fleet.
+        live_labels = [label for label, cfg in items if is_live_mode(cfg.mode)]
+        if len(live_labels) > 1:
+            raise BatchError(
+                f"more than one live agent in the fleet: {', '.join(live_labels)}. At most one "
+                "live trader is allowed for now (Delphi has no sub-wallets). Set all but one to "
+                "mode: paper, pass --all-paper, or use --live <label> to pick the single trader."
+            )
+        return
 
     # Group live agents by their resolved sidecar (None = the shared default sidecar).
     live_by_sidecar: dict[Optional[str], list[str]] = {}

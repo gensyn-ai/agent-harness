@@ -48,6 +48,42 @@ def render_journal_block(observation: dict[str, Any]) -> str:
     return f"Your trading journal (lessons from past settled bets — weigh these):\n{journal}\n\n"
 
 
+def render_held_review_block(observation: dict[str, Any]) -> str:
+    """Ask the model to give a one-line verdict on EACH currently-held position.
+
+    The scaffolds emit a single decision per step, and a wake that ends in a hold stops
+    after that one step — so without this the agent's other positions go uncommented even
+    though they're in the prompt. Enumerating the held markets and requiring a short
+    keep/exit note per position surfaces the agent's view of the whole book inside the one
+    `reasoning` string, leaving the single-action JSON contract untouched. Returns '' (prompt
+    unchanged) when nothing is held, so a fresh agent is unaffected.
+    """
+    held = [m for m in (observation.get("markets") or []) if m.get("position")]
+    if not held:
+        return ""
+    lines = [f"  - {m.get('question') or m['id']} ({m['id']})" for m in held]
+    return (
+        "You currently hold these positions:\n"
+        + "\n".join(lines)
+        + "\n\nIn your \"reasoning\", give a one-line verdict on EACH held position above "
+        "(keep or exit, and why) before stating your single action. Keep every note inside the "
+        "reasoning string — still respond with ONLY the JSON object described above.\n\n"
+    )
+
+
+def render_web_search_block(observation: dict[str, Any]) -> str:
+    """Tell the model it may search the web — only when web search is enabled for this run."""
+    if not observation.get("web_search"):
+        return ""
+    return (
+        "Web search: you can look up current information. Use it ONLY when this outcome hinges "
+        "on recent or breaking developments (elections, sports results, prices, ongoing events, "
+        "anything likely after your training cutoff). For evergreen or already-known questions, "
+        "do not search. After any research you MUST still respond with ONLY the JSON object "
+        "described above; no prose, no source list outside the JSON.\n\n"
+    )
+
+
 class Scaffold(ABC):
     """Base archetype. Concrete archetypes override `build_prompt`."""
 

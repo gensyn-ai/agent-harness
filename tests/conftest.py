@@ -1,0 +1,19 @@
+import pytest
+
+from harness.api import credentials
+
+"""
+Shared test fixtures.
+
+Keep the suite hermetic with respect to the dashboard credential store: `create_app()` calls
+`credentials.load_into_environ()` at startup, which reads `data/credentials.json` if present.
+On a developer machine that file holds REAL keys saved via the dashboard — without this, those
+keys would leak into `os.environ` during tests and break anything that asserts on an unset
+credential (e.g. the guide's 503-when-no-key path). Point the store at a per-test tmp path so
+load_into_environ finds nothing, unless a test overrides it (the credential tests set their own).
+"""
+
+
+@pytest.fixture(autouse=True)
+def _isolate_credentials_store(tmp_path, monkeypatch):
+    monkeypatch.setattr(credentials, "store_path", lambda: tmp_path / "credentials.json")

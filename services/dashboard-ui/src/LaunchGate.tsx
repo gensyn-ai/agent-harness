@@ -1,18 +1,20 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { api } from "./api";
+import { CredentialSetup } from "./CredentialSetup";
+import { ThemeToggle } from "./components/ThemeToggle";
 import type { PreflightResult } from "./types";
 
 /**
- * Launch gate: before the dashboard becomes usable, run a read-only credential check
- * for the active network (testnet creds on testnet, mainnet creds on mainnet). On a
- * definitively bad/missing key, block the whole dashboard with a modal telling the user
- * to fix their .env and relaunch. Closing the modal closes the dashboard (best-effort
- * window.close + a terminal locked screen).
+ * Launch gate: before the dashboard becomes usable, run a read-only credential check for the
+ * active network (testnet creds on testnet, mainnet creds on mainnet). On a missing/bad key we
+ * no longer dead-end the user — we show the in-place Credential Setup wizard so they can enter
+ * their keys right here, then re-run preflight and unblock. "Close dashboard" remains only as a
+ * secondary escape hatch.
  *
- * We hard-block ONLY on "invalid"/"not_configured". "unreachable" (couldn't reach the
- * Delphi API) and any error talking to our own API fail OPEN — a network blip must not
- * lock you out with no way back in (there is intentionally no Retry).
+ * We block (show setup) ONLY on "invalid"/"not_configured". "unreachable" (couldn't reach the
+ * Delphi API) and any error talking to our own API fail OPEN — a network blip must not lock you
+ * out.
  */
 type Phase =
   | { kind: "checking" }
@@ -23,21 +25,22 @@ type Phase =
 export function LaunchGate({ children }: { children: ReactNode }) {
   const [phase, setPhase] = useState<Phase>({ kind: "checking" });
 
+  // Resolve a preflight result into a phase. Returns true when the gate is open (ok).
+  function applyPreflight(r: PreflightResult): boolean {
+    if (r.status === "invalid" || r.status === "not_configured") {
+      setPhase({ kind: "blocked", result: r });
+      return false;
+    }
+    setPhase({ kind: "ok" }); // "ok" or "unreachable" → let the user in
+    return true;
+  }
+
   useEffect(() => {
     let alive = true;
     api
       .preflight()
-      .then((r) => {
-        if (!alive) return;
-        if (r.status === "invalid" || r.status === "not_configured") {
-          setPhase({ kind: "blocked", result: r });
-        } else {
-          setPhase({ kind: "ok" }); // "ok" or "unreachable" → let the user in
-        }
-      })
-      .catch(() => {
-        if (alive) setPhase({ kind: "ok" }); // can't reach our own API → don't lock out
-      });
+      .then((r) => alive && applyPreflight(r))
+      .catch(() => alive && setPhase({ kind: "ok" })); // can't reach our own API → don't lock out
     return () => {
       alive = false;
     };
@@ -47,8 +50,12 @@ export function LaunchGate({ children }: { children: ReactNode }) {
   if (phase.kind === "closed") return <ClosedScreen />;
   if (phase.kind === "blocked") {
     return (
-      <BlockedModal
+      <SetupGate
         result={phase.result}
+        onSaved={() => {
+          // Re-validate with the freshly-entered creds; unblock on success.
+          api.preflight().then(applyPreflight).catch(() => setPhase({ kind: "ok" }));
+        }}
         onClose={() => {
           setPhase({ kind: "closed" });
           try {
@@ -76,56 +83,49 @@ function ClosedScreen() {
   return (
     <div className="gate-screen">
       <div className="gate-brand">Dashboard closed</div>
-      <div className="muted">Update your .env and relaunch the dashboard.</div>
+      <div className="muted">Reload the page to set up your credentials and continue.</div>
     </div>
   );
 }
 
-function BlockedModal({ result, onClose }: { result: PreflightResult; onClose: () => void }) {
-  const closeRef = useRef<HTMLButtonElement>(null);
-  const mainnet = result.network === "mainnet";
-
-  useEffect(() => {
-    closeRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
+function SetupGate({
+  result,
+  onSaved,
+  onClose,
+}: {
+  result: PreflightResult;
+  onSaved: () => void;
+  onClose: () => void;
+}) {
   const headline =
     result.status === "not_configured"
-      ? "No credentials configured"
-      : "Invalid credentials";
-  const body =
-    result.status === "not_configured"
-      ? `No Delphi API access key is set for ${result.network}. Add it to your .env and relaunch.`
-      : `The ${result.network} credentials were rejected. Please update your .env and relaunch.`;
-
+      ? "Let's set up your credentials"
+      : "Your credentials were rejected";
   return (
     <div className="gate-screen">
-      <div className="modal-backdrop">
-        <div
-          className={`card modal gate-modal ${mainnet ? "gate-modal-mainnet" : ""}`}
-          role="alertdialog"
-          aria-modal="true"
-          aria-labelledby="gate-title"
-          aria-describedby="gate-body"
-        >
-          <div className="gate-modal-head" id="gate-title">
-            <span aria-hidden="true">⛔</span> {headline}
-            <span className={`badge badge-${mainnet ? "mainnet" : "muted"}`}>{result.network}</span>
-          </div>
-          <p id="gate-body" className="gate-modal-body">
-            {body}
-          </p>
-          <p className="muted gate-modal-detail">{result.detail}</p>
-          <div className="gate-modal-actions">
-            <button ref={closeRef} type="button" className="btn btn-danger" onClick={onClose}>
-              Close dashboard
-            </button>
-          </div>
+      <div style={{ position: "fixed", top: 16, right: 16, zIndex: 201 }}>
+        <ThemeToggle />
+      </div>
+      <div style={{ width: "100%", maxWidth: 560 }}>
+        <img
+          src="/favicon.ico"
+          alt="Gensyn"
+          width={44}
+          height={44}
+          style={{ display: "block", margin: "0 auto 10px" }}
+        />
+        <div className="gate-brand" style={{ marginBottom: 4 }}>{headline}</div>
+        <p className="muted" style={{ marginBottom: 12 }}>
+          {result.status === "not_configured"
+            ? "Set up testnet and/or mainnet below to start using the dashboard."
+            : result.detail}
+        </p>
+        <CredentialSetup initialNetwork={result.network} onSaved={onSaved} />
+        <div className="toolbar" style={{ marginTop: 10 }}>
+          <span className="spacer" />
+          <button type="button" className="btn" onClick={onClose}>
+            Close dashboard instead
+          </button>
         </div>
       </div>
     </div>

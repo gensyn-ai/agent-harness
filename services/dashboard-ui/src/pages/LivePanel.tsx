@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
+import { CredentialSetup } from "../CredentialSetup";
 import { ActivityFeed } from "../components/ActivityFeed";
 import {
   Badge,
@@ -23,6 +24,7 @@ function SidecarControl({ onChange }: { onChange: () => void }) {
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showCreds, setShowCreds] = useState(false);
 
   // Default the selector to whatever chain the sidecar is already on; if it's down, fall
   // back to mainnet only when testnet has no creds (so the pre-selected option isn't a
@@ -79,6 +81,9 @@ function SidecarControl({ onChange }: { onChange: () => void }) {
           </div>
         </div>
         <span className="spacer" />
+        <button className="btn" onClick={() => setShowCreds(true)} title="Set or update wallet / API keys">
+          Credentials
+        </button>
         {!healthy ? (
           <>
             <div className="field" style={{ marginBottom: 0, minWidth: 150 }}>
@@ -138,6 +143,21 @@ function SidecarControl({ onChange }: { onChange: () => void }) {
       ) : null}
       {msg ? <div className="muted">{msg}</div> : null}
       {err ? <ErrorBox message={err} /> : null}
+      {showCreds ? (
+        <div className="modal-backdrop scroll" onClick={() => setShowCreds(false)}>
+          <div onClick={(e) => e.stopPropagation()}>
+            <CredentialSetup
+              initialNetwork={nets.data?.current_network ?? network}
+              onClose={() => setShowCreds(false)}
+              onSaved={() => {
+                // Pick up newly-configured networks in the selector + the mainnet-allowed hint.
+                nets.reload();
+                status.reload();
+              }}
+            />
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -146,16 +166,22 @@ function JobRow({
   job,
   runById,
   onStop,
+  onWake,
 }: {
   job: JobInfo;
   runById: Map<string, RunSummary>;
   onStop: (id: string) => void;
+  onWake: (id: string) => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
+  const [waking, setWaking] = useState(false);
   const history = job.run_ids ?? [];
   const isWatch = job.kind === "watch";
   // A continuous agent makes one run per wake; >1 means there's a history to expand.
   const canExpand = isWatch && history.length > 1;
+  // Alive continuous agent — controllable whether it's evaluating or sleeping (the
+  // display status flips to "idle" between wakes, so gate on liveness, not status).
+  const isLiveWatch = isWatch && !job.finished_at;
 
   return (
     <>
@@ -167,6 +193,11 @@ function JobRow({
         <td>
           {statusBadge(job.status)}
           {job.error ? <div className="neg">{job.error}</div> : null}
+          {!job.error && job.last_wake_error ? (
+            <div className="warn-text" title="The agent is still running; its last wake failed and it will retry.">
+              ⚠ last wake: {job.last_wake_error}
+            </div>
+          ) : null}
         </td>
         <td>
           {job.run_id ? (
@@ -185,10 +216,27 @@ function JobRow({
           ) : null}
         </td>
         <td>
-          {isWatch && job.status === "running" ? (
-            <button className="btn" onClick={() => onStop(job.job_id)}>
-              Stop
-            </button>
+          {isLiveWatch ? (
+            <div className="row-actions">
+              <button
+                className="btn"
+                disabled={waking}
+                title="Evaluate now instead of waiting for the next price-move/timer wake"
+                onClick={async () => {
+                  setWaking(true);
+                  try {
+                    await onWake(job.job_id);
+                  } finally {
+                    setWaking(false);
+                  }
+                }}
+              >
+                {waking ? "Waking…" : "Wake"}
+              </button>
+              <button className="btn" onClick={() => onStop(job.job_id)}>
+                Stop
+              </button>
+            </div>
           ) : null}
         </td>
       </tr>
@@ -337,10 +385,18 @@ export function LivePanel() {
     }
   }
 
+  async function wakeJob(id: string) {
+    try {
+      await api.jobWake(id);
+    } finally {
+      jobs.reload();
+    }
+  }
+
   return (
     <div>
       <h1>Live</h1>
-      <p className="subtitle">What the fleet is doing right now. Auto-refreshing</p>
+      <p className="subtitle">What the fleet is doing right now.</p>
 
       <h2>Activity</h2>
       <ActivityFeed />
@@ -457,7 +513,13 @@ export function LivePanel() {
           </thead>
           <tbody>
             {jobs.data.map((j) => (
-              <JobRow key={j.job_id} job={j} runById={runById} onStop={stopJob} />
+              <JobRow
+                key={j.job_id}
+                job={j}
+                runById={runById}
+                onStop={stopJob}
+                onWake={wakeJob}
+              />
             ))}
           </tbody>
         </table>

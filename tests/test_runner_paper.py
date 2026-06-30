@@ -27,6 +27,30 @@ def _paper_config():
     return cfg
 
 
+def test_rate_limited_wake_fails_but_is_labelled():
+    # A 429 from the LLM must NOT crash the run loop
+    from harness.llm.base import LLMRateLimitError
+
+    cfg = _paper_config()
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+
+    def _throttle(_system, _user):
+        raise LLMRateLimitError("429 Too Many Requests")
+
+    llm = MockLLMClient(responses=_throttle)
+
+    result = runner.run(cfg, client=client, llm=llm, repo=repo)
+
+    assert result.status == "failed"
+    assert result.error and "429" in result.error
+    assert "rate-limited" in result.error.lower()
+    # the failure is persisted on the run, not lost
+    traj = repo.get_trajectory(result.run_id)
+    assert traj["run"]["status"] == "failed"
+    assert "429" in (traj["run"]["error"] or "")
+
+
 def test_paper_run_end_to_end_is_retrievable():
     cfg = _paper_config()
     repo = Repository(make_engine(":memory:"))
@@ -202,6 +226,21 @@ def test_unparseable_then_retry_falls_back_to_hold():
     # the discarded first attempt is preserved, and usage sums both calls
     assert params["first_parse_attempt_raw"] == "not json"
     assert step["llm_usage_json"]["total_tokens"] == 30  # 15 per call * 2
+
+
+def test_retry_after_unparseable_drops_web_search():
+    # A reasoning model can spend its whole budget searching + reasoning and return EMPTY
+    # content. The corrective retry must NOT web-search again (that repeats the failure and
+    # re-bills the searches) — it asks for JSON only, freeing the budget to actually answer.
+    cfg = _paper_config()
+    cfg.model.web_search = True
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+    # Step 0: empty content (the observed failure), then a parseable hold on the no-search retry.
+    llm = MockLLMClient(responses=["", '{"action":"hold","reasoning":"ok"}'])
+    runner.run(cfg, client=client, llm=llm, repo=repo)
+    assert llm.web_search_calls[0] is True   # first attempt searched
+    assert llm.web_search_calls[1] is False  # retry dropped web search
 
 
 def test_run_aborts_on_network_mismatch():

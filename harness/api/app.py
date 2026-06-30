@@ -6,8 +6,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from harness.api import credentials
 from harness.api.deps import build_settings
 from harness.api.routers import control, guide, live, read
+from harness.store.repository import Repository
 
 """
 FastAPI app factory for the dashboard.
@@ -43,6 +45,14 @@ def create_app(
         cors_origins=cors_origins,
         dist_dir=dist_dir if dist_dir is not None else _default_dist_dir(),
     )
+
+    # Load any UI-set credentials from the dashboard-owned store into os.environ, so preflight
+    # and the sidecar spawn read them by name as if they'd come from `.env`. override=False means
+    # a real exported env / `--env-file .env` still wins — existing setups are unaffected.
+    credentials.load_into_environ()
+
+    # Create the trajectory schema once, before serving. 
+    Repository.from_sqlite(settings.db_path).engine.dispose()
 
     app = FastAPI(title="Gensyn Delphi Agent Dashboard", version=API_VERSION)
     app.state.settings = settings

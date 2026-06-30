@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { ErrorBox, Loading, modeBadge, statusBadge } from "../components/common";
@@ -12,6 +13,17 @@ export function FleetOverview() {
   // the agent itself is ongoing. A job is ongoing until it sets `finished_at`.
   const jobs = useAsync(() => api.jobs(), [], 8000, "jobs");
   const ongoing = (jobs.data ?? []).filter((j) => !j.finished_at);
+  const [wakingId, setWakingId] = useState<string | null>(null);
+
+  async function wakeJob(id: string) {
+    setWakingId(id);
+    try {
+      await api.jobWake(id);
+    } finally {
+      setWakingId(null);
+      jobs.reload();
+    }
+  }
 
   return (
     <div>
@@ -98,11 +110,23 @@ export function FleetOverview() {
                     ) : null}
                   </td>
                   <td>
-                    {j.run_id ? (
-                      <Link to={`/runs/${j.run_id}`}>latest →</Link>
-                    ) : (
-                      <span className="muted">queued</span>
-                    )}
+                    <div className="row-actions">
+                      {j.kind === "watch" ? (
+                        <button
+                          className="btn"
+                          disabled={wakingId === j.job_id}
+                          title="Evaluate now instead of waiting for the next price-move/timer wake"
+                          onClick={() => wakeJob(j.job_id)}
+                        >
+                          {wakingId === j.job_id ? "Waking…" : "Wake"}
+                        </button>
+                      ) : null}
+                      {j.run_id ? (
+                        <Link to={`/runs/${j.run_id}`}>latest →</Link>
+                      ) : (
+                        <span className="muted">queued</span>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}

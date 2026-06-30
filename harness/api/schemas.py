@@ -2,6 +2,8 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel
 
+from harness.store.models import iso_utc
+
 """
 API-only request/response DTOs. (Config-level and run-level analytics types live in
 `harness.aggregation` / `harness.metrics` and are reused here directly.)
@@ -51,8 +53,10 @@ class RunSummary(BaseModel):
             mode=d["mode"],
             status=d["status"],
             config_hash=d["config_hash"],
-            started_at=d.get("started_at"),
-            ended_at=d.get("ended_at"),
+            # From the raw datetime, not d[...] — SQLite drops tzinfo, so the
+            # model_dump string would be offset-less and misread as local time.
+            started_at=iso_utc(run.started_at),
+            ended_at=iso_utc(run.ended_at),
             final_pnl_usdc=d.get("final_pnl_usdc"),
             error=d.get("error"),
             tags=d.get("tags_json") or [],
@@ -110,7 +114,7 @@ class ActivityEvent(BaseModel):
             archetype=run.archetype,
             network=run.network,
             mode=run.mode,
-            timestamp=step.timestamp.isoformat() if step.timestamp else None,
+            timestamp=iso_utc(step.timestamp),
             action_type=step.action_type,
             status=str(r.get("status") or step.action_type),
             summary=_activity_summary(step.action_type, p, r),
@@ -265,6 +269,7 @@ class JobInfo(BaseModel):
     run_id: Optional[str] = None        # latest wake's run (continuous jobs); the run for a one-shot
     run_ids: list[str] = []             # full ordered history of wake runs (continuous jobs only)
     error: Optional[str] = None
+    last_wake_error: Optional[str] = None
     started_at: Optional[str] = None
     finished_at: Optional[str] = None
 
@@ -297,6 +302,49 @@ class NetworksInfo(BaseModel):
     mainnet_configured: bool             # a mainnet wallet key is present
     mainnet_allowed: bool                # ALLOW_MAINNET=1 in the harness env
     current_network: Optional[str] = None  # the running sidecar's chain (from /health)
+
+
+# credentials (in-dashboard wallet/API key setup — see harness.api.credentials)
+class CredentialsRequest(BaseModel):
+    """Set credentials from the dashboard. All fields optional so the form can save just one
+    network (or only the LLM key). Empty/omitted fields are left unchanged; secrets are written
+    to the dashboard-owned store + this process's env, never echoed back."""
+    testnet_api_key: Optional[str] = None
+    testnet_wallet_key: Optional[str] = None
+    mainnet_api_key: Optional[str] = None
+    mainnet_wallet_key: Optional[str] = None
+    openrouter_api_key: Optional[str] = None
+    allow_mainnet: Optional[bool] = None   # tri-state: True->arm, False->disarm, None->unchanged
+
+
+class CredentialsStatus(BaseModel):
+    """Booleans only — never secret values (mirrors NetworksInfo's posture)."""
+    testnet_configured: bool
+    mainnet_configured: bool
+    openrouter_configured: bool
+    mainnet_allowed: bool
+
+
+class CredentialsSaveResult(BaseModel):
+    status: CredentialsStatus            # booleans only — the save never echoes the secrets
+
+
+class GenerateWalletResult(BaseModel):
+    wallet_key: str                      # a fresh throwaway testnet key — NOT persisted until saved
+
+
+class CredentialsTestRequest(BaseModel):
+    """Read-only "do these creds work?" check for one network. `api_key` is the value to test
+    (the one being typed, not yet saved); omit it to test whatever's already configured."""
+    network: str                         # "testnet" | "mainnet"
+    api_key: Optional[str] = None
+
+
+class CredentialsTestResult(BaseModel):
+    network: str
+    ok: bool                             # True only when status == "ok"
+    status: str                          # "ok" | "invalid" | "not_configured" | "unreachable"
+    detail: str
 
 
 # guide

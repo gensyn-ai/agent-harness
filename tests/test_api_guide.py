@@ -2,7 +2,18 @@ from fastapi.testclient import TestClient
 
 from harness.api.app import create_app
 from harness.api.deps import get_llm_client
+from harness.llm.base import CompletionResult, LLMAuthError, LLMError
 from harness.llm.mock import MockLLMClient
+
+
+class _RaisingLLM:
+    """An LLMClient whose complete() always raises — to exercise the guide's error mapping."""
+
+    def __init__(self, exc: Exception):
+        self._exc = exc
+
+    def complete(self, *args, **kwargs) -> CompletionResult:
+        raise self._exc
 
 """
 Offline tests for the in-dashboard guide assistant. The LLM dependency is overridden with
@@ -89,6 +100,27 @@ def test_guide_auth_enforced_when_token_configured(tmp_path):
     ok = client.post("/api/guide/chat", json=body, headers={"X-Dashboard-Token": "secret"})
     assert ok.status_code == 200
     assert ok.json()["reply"] == "hello"
+
+
+def test_guide_502_on_transient_llm_error(tmp_path):
+    # A transient upstream failure must surface as a retryable 502 (not a bare 500), so the
+    # UI keeps its inline error + Retry path — matching the report where a retry worked.
+    app = _app(tmp_path)
+    app.dependency_overrides[get_llm_client] = lambda: _RaisingLLM(LLMError("upstream 503"))
+    client = TestClient(app)
+
+    r = client.post("/api/guide/chat", json={"messages": [{"role": "user", "content": "hi"}]})
+    assert r.status_code == 502, r.text
+
+
+def test_guide_503_on_auth_error(tmp_path):
+    # A rejected key is not retryable -> 503 so the UI disables the guide for the session.
+    app = _app(tmp_path)
+    app.dependency_overrides[get_llm_client] = lambda: _RaisingLLM(LLMAuthError("bad key"))
+    client = TestClient(app)
+
+    r = client.post("/api/guide/chat", json={"messages": [{"role": "user", "content": "hi"}]})
+    assert r.status_code == 503, r.text
 
 
 def test_guide_503_when_no_api_key(tmp_path, monkeypatch):

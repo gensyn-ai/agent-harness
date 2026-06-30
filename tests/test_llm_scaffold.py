@@ -97,3 +97,79 @@ def test_scaffold_build_prompt_mentions_market():
     # the scaffold's own parse_decision works
     d = scaffold.parse_decision(example_buy_decision("0xabc", 0, 5.0))
     assert d is not None and d.action == "buy"
+
+
+def _obs(**extra):
+    base = {
+        "markets": [
+            {
+                "id": "0xabc",
+                "question": "Will it rain?",
+                "outcomes": ["Yes", "No"],
+                "implied_probabilities": [0.4, 0.6],
+                "spot_prices": [0.4, 0.6],
+            }
+        ],
+        "portfolio": {"cash_usdc": 1000.0},
+        "budget_usdc": 5.0,
+        "risk": {"max_trade_usdc": 5.0, "max_position_per_market_usdc": 20.0},
+    }
+    base.update(extra)
+    return base
+
+
+def test_held_position_review_block_is_gated():
+    # A wake that holds otherwise comments on only the one market it acts on. The review
+    # block must appear only when the agent actually holds something, name each held market,
+    # and re-assert the JSON-only contract so the per-position notes stay inside `reasoning`.
+    cfg = load_config(EXAMPLE)
+    scaffold = get_scaffold(cfg)
+
+    no_pos = scaffold.build_prompt(_obs()).user
+    assert "give a one-line verdict on EACH held position" not in no_pos
+
+    held_obs = _obs(
+        markets=[
+            {
+                "id": "0xheld1",
+                "question": "Will it rain?",
+                "outcomes": ["Yes", "No"],
+                "implied_probabilities": [0.4, 0.6],
+                "spot_prices": [0.4, 0.6],
+                "position": [{"outcome_idx": 0, "shares": 3.0}],
+            },
+            {
+                "id": "0xheld2",
+                "question": "Will it snow?",
+                "outcomes": ["Yes", "No"],
+                "implied_probabilities": [0.2, 0.8],
+                "spot_prices": [0.2, 0.8],
+                "position": [{"outcome_idx": 1, "shares": 1.5}],
+            },
+            {  # an unheld market is NOT listed for review
+                "id": "0xopen",
+                "question": "Will it hail?",
+                "outcomes": ["Yes", "No"],
+                "implied_probabilities": [0.5, 0.5],
+                "spot_prices": [0.5, 0.5],
+            },
+        ]
+    )
+    held = scaffold.build_prompt(held_obs).user
+    assert "give a one-line verdict on EACH held position" in held
+    assert "Will it rain?" in held and "Will it snow?" in held  # every held market enumerated
+    # the unheld market isn't pulled into the review list (it appears once, in Open markets)
+    assert held.count("Will it hail?") == 1
+    assert "ONLY the JSON object" in held  # JSON-only contract re-asserted
+
+
+def test_web_search_prompt_block_is_gated():
+    # The guidance must appear only when web search is enabled for the run, so a model is
+    # never told about a tool it doesn't have. Checked across all three archetypes.
+    cfg = load_config(EXAMPLE)
+    for archetype in ("single_market_analyst", "research_value", "plan_execute"):
+        scaffold = get_scaffold(cfg.model_copy(update={"scaffold": cfg.scaffold.model_copy(update={"archetype": archetype})}))
+        off = scaffold.build_prompt(_obs()).user
+        on = scaffold.build_prompt(_obs(web_search=True)).user
+        assert "recent or breaking developments" not in off, archetype
+        assert "recent or breaking developments" in on, archetype

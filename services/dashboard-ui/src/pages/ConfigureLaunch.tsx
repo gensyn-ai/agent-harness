@@ -14,6 +14,7 @@ interface FormState {
   mainnetAck: boolean;   // acknowledge REAL-money trading (required for mainnet live)
   cadence: string;       // "one-shot" | "continuous"
   memory: boolean;       // learn from settled trades (reflection)
+  webSearch: boolean;    // let the model use web search when recent news is relevant
   timerSeconds: number;  // continuous: heartbeat re-evaluation
   priceMovePoints: number; // continuous: re-evaluate when a watched price moves this much
   temperature: number;
@@ -37,11 +38,12 @@ const DEFAULTS: FormState = {
   mainnetAck: false,
   cadence: "one-shot",
   memory: true,
+  webSearch: true,
   timerSeconds: 3600,
   priceMovePoints: 0.05,
   temperature: 0.2,
-  maxTokens: 8000,
-  maxSteps: 20,
+  maxTokens: 16000,
+  maxSteps: -1,
   edgeThreshold: 0.08,
   limit: 10,
   maxTradeUsdc: 5,
@@ -65,6 +67,7 @@ function buildConfig(f: FormState): Record<string, unknown> {
       temperature: f.temperature,
       max_tokens: f.maxTokens,
       api_key_env: "OPENROUTER_API_KEY",
+      web_search: f.webSearch,
     },
     scaffold: {
       archetype: f.archetype,
@@ -107,6 +110,45 @@ function asNum(v: unknown, d: number): number {
   return typeof v === "number" ? v : d;
 }
 
+// Numeric input that edits as text but commits a number
+function NumberField({
+  value,
+  onChange,
+  step,
+  min,
+  disabled,
+  title,
+}: {
+  value: number;
+  onChange: (n: number) => void;
+  step?: string;
+  min?: string;
+  disabled?: boolean;
+  title?: string;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <input
+      type="number"
+      step={step}
+      min={min}
+      disabled={disabled}
+      title={title}
+      value={draft ?? String(value)}
+      onFocus={() => setDraft(String(value))}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setDraft(raw);
+        if (raw !== "" && Number.isFinite(Number(raw))) onChange(Number(raw));
+      }}
+      onBlur={() => {
+        if (draft !== null && (draft === "" || !Number.isFinite(Number(draft)))) onChange(0);
+        setDraft(null);
+      }}
+    />
+  );
+}
+
 // Map a saved config (canonical dict) back into the form (best-effort; the form
 // models the common fields — custom watch/market_ids blocks aren't editable here).
 function formFromConfig(c: any): FormState {
@@ -127,6 +169,7 @@ function formFromConfig(c: any): FormState {
     mainnetAck: !!c?.mainnet_ack,
     cadence: "one-shot",
     memory: mem?.enabled !== false,
+    webSearch: m?.web_search !== false,
     timerSeconds: asNum(w?.timer_seconds, DEFAULTS.timerSeconds),
     priceMovePoints: asNum(w?.price_move_points, DEFAULTS.priceMovePoints),
     temperature: asNum(m?.temperature, DEFAULTS.temperature),
@@ -173,10 +216,19 @@ export function ConfigureLaunch() {
   const mainnetAllowed = networks.data?.mainnet_allowed ?? false;
   // Enabled until we positively learn it's unconfigured (don't disable the safe default on load).
   const testnetConfigured = networks.data?.testnet_configured ?? true;
+  // The chain the sidecar is actually on (null when it's down). A run whose `network` disagrees
+  // is rejected at launch (NetworkMismatchError) — one sidecar speaks one chain — so when the
+  // sidecar is up we LOCK the selector to it rather than let the operator build a config that
+  // can't run. With the sidecar down we fall back to creds-based enabling (build offline).
+  const currentNetwork = networks.data?.current_network ?? null;
+  const testnetSelectable = testnetConfigured && (!currentNetwork || currentNetwork === "testnet");
+  const mainnetSelectable = mainnetConfigured && (!currentNetwork || currentNetwork === "mainnet");
   const isMainnetLive = f.network === "mainnet" && f.mode === "live";
   const [confirmText, setConfirmText] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [advanced, setAdvanced] = useState(false);
+  const [lastLaunched, setLastLaunched] = useState<string | null>(null);
+  const [relaunching, setRelaunching] = useState(false);
 
   // Edit-from-library: ?load=<name>&dir=<dir> prefills the form.
   const [params] = useSearchParams();
@@ -205,12 +257,18 @@ export function ConfigureLaunch() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadName, networks.data?.testnet_configured, networks.data?.mainnet_configured]);
 
+  // When the sidecar is up, pin the network to the chain it's actually on — even a loaded saved
+  // config must match the running sidecar to launch, so the selector shouldn't sit on the other
+  // chain. (Takes precedence over the only-mainnet default above; both no-op once they agree.)
+  useEffect(() => {
+    if (!currentNetwork) return;
+    setF((p) => (p.network === currentNetwork ? p : { ...p, network: currentNetwork }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentNetwork]);
+
   function set<K extends keyof FormState>(k: K, v: FormState[K]) {
     setF((p) => ({ ...p, [k]: v }));
     setValidation(null);
-  }
-  function setNum<K extends keyof FormState>(k: K, raw: string) {
-    set(k, (raw === "" ? 0 : Number(raw)) as FormState[K]);
   }
 
   function flash(m: string) {
@@ -237,10 +295,12 @@ export function ConfigureLaunch() {
   }
 
   function doLaunch() {
+    const sig = JSON.stringify(buildConfig(f));
     run(
       () => api.launchRun(buildConfig(f), f.cadence === "continuous"),
       (r) => {
         setJob(r);
+        setLastLaunched(sig);
         flash(
           f.cadence === "continuous"
             ? `Launched continuous agent (job ${r.job_id.slice(0, 8)}…). Stop it from the Live page.`
@@ -251,7 +311,8 @@ export function ConfigureLaunch() {
   }
 
   // Mainnet live launches require the persisted acknowledgement AND a typed-MAINNET
-  // confirmation. Everything else launches straight away.
+  // confirmation. Everything else launches straight away — unless this exact config was
+  // already launched this session, in which case confirm the duplicate first.
   function onLaunchClick() {
     if (isMainnetLive) {
       if (!f.mainnetAck) {
@@ -260,9 +321,15 @@ export function ConfigureLaunch() {
       }
       setConfirmText("");
       setConfirming(true);
-    } else {
-      doLaunch();
+      return;
     }
+    // The mainnet path already gates every launch behind a typed-MAINNET confirm, so the
+    // duplicate check only matters for the straight-through (testnet / paper) launches.
+    if (lastLaunched !== null && lastLaunched === JSON.stringify(buildConfig(f))) {
+      setRelaunching(true);
+      return;
+    }
+    doLaunch();
   }
 
   return (
@@ -313,13 +380,29 @@ export function ConfigureLaunch() {
           <div className="field">
             <label>Network</label>
             <select value={f.network} onChange={(e) => set("network", e.target.value)}>
-              <option value="testnet" disabled={!testnetConfigured}>
-                testnet (virtual money){testnetConfigured ? "" : " — no creds"}
+              <option value="testnet" disabled={!testnetSelectable}>
+                testnet (virtual money)
+                {!testnetConfigured
+                  ? " — no creds"
+                  : currentNetwork === "mainnet"
+                    ? " — sidecar on mainnet"
+                    : ""}
               </option>
-              <option value="mainnet" disabled={!mainnetConfigured}>
-                mainnet (REAL money){mainnetConfigured ? "" : " — no creds"}
+              <option value="mainnet" disabled={!mainnetSelectable}>
+                mainnet (REAL money)
+                {!mainnetConfigured
+                  ? " — no creds"
+                  : currentNetwork === "testnet"
+                    ? " — sidecar on testnet"
+                    : ""}
               </option>
             </select>
+            {currentNetwork ? (
+              <span className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+                Locked to the running sidecar (<b>{currentNetwork}</b>). Switch chains from the Live
+                page (Stop → pick network → Start).
+              </span>
+            ) : null}
           </div>
           <div className="field">
             <label>Mode</label>
@@ -355,22 +438,20 @@ export function ConfigureLaunch() {
           </div>
           <div className="field">
             <label>Max trade (USDC)</label>
-            <input
-              type="number"
-              step="0.5"
+            <NumberField
+              step="1"
               value={f.maxTradeUsdc}
               title="Hard cap on how much a single trade can spend. The risk gate only shrinks a trade, never grows it."
-              onChange={(e) => setNum("maxTradeUsdc", e.target.value)}
+              onChange={(n) => set("maxTradeUsdc", n)}
             />
           </div>
           <div className="field">
             <label>Max Trades (-1 = Unlimited)</label>
-            <input
-              type="number"
+            <NumberField
               min="-1"
               value={f.maxTrades}
               title="The run stops after this many real trades. Set to -1 for unlimited (runs indefinitely)."
-              onChange={(e) => setNum("maxTrades", e.target.value)}
+              onChange={(n) => set("maxTrades", n)}
             />
           </div>
         </div>
@@ -399,25 +480,33 @@ export function ConfigureLaunch() {
                 <option value="off">off — no learning</option>
               </select>
             </div>
+            <div className="field">
+              <label>Web search</label>
+              <select
+                value={f.webSearch ? "on" : "off"}
+                onChange={(e) => set("webSearch", e.target.value === "on")}
+              >
+                <option value="on">on — search the web when recent news matters</option>
+                <option value="off">off — decide from market data only</option>
+              </select>
+            </div>
             {f.cadence === "continuous" ? (
               <>
                 <div className="field">
                   <label>Re-evaluate every (seconds)</label>
-                  <input
-                    type="number"
+                  <NumberField
                     value={f.timerSeconds}
                     title="Heartbeat: re-run at least this often even with no price move (default 1h)."
-                    onChange={(e) => setNum("timerSeconds", e.target.value)}
+                    onChange={(n) => set("timerSeconds", n)}
                   />
                 </div>
                 <div className="field">
                   <label>Price-move trigger (0–1)</label>
-                  <input
-                    type="number"
+                  <NumberField
                     step="0.01"
                     value={f.priceMovePoints}
                     title="Re-evaluate when a watched market's probability moves at least this much (e.g. 0.05 = 5 points)."
-                    onChange={(e) => setNum("priceMovePoints", e.target.value)}
+                    onChange={(n) => set("priceMovePoints", n)}
                   />
                 </div>
               </>
@@ -432,57 +521,48 @@ export function ConfigureLaunch() {
             </div>
             <div className="field">
               <label>Edge threshold</label>
-              <input
-                type="number"
+              <NumberField
                 step="0.01"
                 value={f.edgeThreshold}
                 title="Minimum |estimate − implied| before the agent acts. Lower it if the agent only holds."
-                onChange={(e) => setNum("edgeThreshold", e.target.value)}
+                onChange={(n) => set("edgeThreshold", n)}
               />
             </div>
             <div className="field">
               <label>Max Steps (-1 = Infinite)</label>
-              <input
-                type="number"
+              <NumberField
                 min="-1"
                 value={f.maxSteps}
-                title="How many think-and-act cycles one run may do (default 20). Set to -1 for no cap (a continuous agent then runs indefinitely each wake)."
-                onChange={(e) => setNum("maxSteps", e.target.value)}
+                title="How many think-and-act cycles one run may do (default -1 = no cap; a continuous agent then runs indefinitely each wake)."
+                onChange={(n) => set("maxSteps", n)}
               />
             </div>
             <div className="field">
               <label>Max position / market (USDC)</label>
-              <input
-                type="number"
-                step="0.5"
+              <NumberField
+                step="1"
                 value={f.maxPosUsdc}
-                onChange={(e) => setNum("maxPosUsdc", e.target.value)}
+                onChange={(n) => set("maxPosUsdc", n)}
               />
             </div>
             <div className="field">
               <label>Slippage %</label>
-              <input
-                type="number"
+              <NumberField
                 step="0.1"
                 value={f.slippage}
-                onChange={(e) => setNum("slippage", e.target.value)}
+                onChange={(n) => set("slippage", n)}
               />
             </div>
             <div className="field">
               <label>Market limit (top-N open)</label>
-              <input
-                type="number"
-                value={f.limit}
-                onChange={(e) => setNum("limit", e.target.value)}
-              />
+              <NumberField value={f.limit} onChange={(n) => set("limit", n)} />
             </div>
             <div className={`field ${f.mode === "live" ? "disabled" : ""}`}>
               <label>
                 Paper starting cash (USDC)
                 {f.mode === "live" ? " — n/a in live mode" : ""}
               </label>
-              <input
-                type="number"
+              <NumberField
                 value={f.startingCash}
                 disabled={f.mode === "live"}
                 title={
@@ -490,25 +570,20 @@ export function ConfigureLaunch() {
                     ? "Not used in live mode — trades use real on-chain wallet funds"
                     : undefined
                 }
-                onChange={(e) => setNum("startingCash", e.target.value)}
+                onChange={(n) => set("startingCash", n)}
               />
             </div>
             <div className="field">
               <label>Temperature</label>
-              <input
-                type="number"
+              <NumberField
                 step="0.05"
                 value={f.temperature}
-                onChange={(e) => setNum("temperature", e.target.value)}
+                onChange={(n) => set("temperature", n)}
               />
             </div>
             <div className="field">
               <label>Max tokens</label>
-              <input
-                type="number"
-                value={f.maxTokens}
-                onChange={(e) => setNum("maxTokens", e.target.value)}
-              />
+              <NumberField value={f.maxTokens} onChange={(n) => set("maxTokens", n)} />
             </div>
           </div>
         ) : null}
@@ -590,6 +665,40 @@ export function ConfigureLaunch() {
         <div className="card mono" style={{ marginTop: 12 }}>
           job {job.job_id.slice(0, 12)}… · {job.kind} · {job.status}
           {job.run_id ? ` · run ${job.run_id.slice(0, 12)}…` : ""}
+        </div>
+      ) : null}
+
+      {relaunching ? (
+        <div className="modal-backdrop" onClick={() => setRelaunching(false)}>
+          <div className="card modal" onClick={(e) => e.stopPropagation()}>
+            <h3>Launch another agent?</h3>
+            <p>
+              You already launched an agent with this exact configuration
+              {job ? (
+                <>
+                  {" "}(job <span className="mono">{job.job_id.slice(0, 8)}…</span>)
+                </>
+              ) : null}
+              . Launching again starts a <b>separate</b> agent using the same config — both
+              run concurrently. Edit any field if you meant to launch a different one.
+            </p>
+            <div className="toolbar" style={{ marginTop: 10 }}>
+              <button className="btn" onClick={() => setRelaunching(false)}>
+                Cancel
+              </button>
+              <span className="spacer" />
+              <button
+                className="btn btn-primary"
+                disabled={busy}
+                onClick={() => {
+                  setRelaunching(false);
+                  doLaunch();
+                }}
+              >
+                Launch another
+              </button>
+            </div>
+          </div>
         </div>
       ) : null}
 

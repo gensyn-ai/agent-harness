@@ -2,6 +2,7 @@ from typing import Optional
 
 from pydantic import BaseModel
 
+from harness.store.models import iso_utc
 from harness.store.repository import Repository
 
 """
@@ -67,7 +68,7 @@ def summarize_by_config(repo: Repository) -> list[ConfigSummary]:
                 win_rate=(won / settled) if settled else None,
                 last_pnl_usdc=rep.final_pnl_usdc,
                 last_run_id=rep.run_id,
-                last_started_at=rep.started_at.isoformat() if rep.started_at else None,
+                last_started_at=iso_utc(rep.started_at),
                 last_status=rep.status,
                 run_ids=run_ids,
             )

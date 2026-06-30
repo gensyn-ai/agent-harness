@@ -68,11 +68,16 @@ class VirtualPortfolio:
     def __post_init__(self) -> None:
         self.cash = self.starting_cash
 
+    # Market addresses are normalized to lowercase for every key, because the SDK
+    # returns EIP-55 checksummed (mixed-case) ids while store-derived seeds
+    # (open_positions_from_trades) lowercase theirs — keying both the same way is what
+    # lets a seeded position be found by a raw `market.id` lookup.
     def market_invested(self, market_address: str) -> float:
-        return self.invested.get(market_address, 0.0)
+        return self.invested.get(market_address.lower(), 0.0)
 
     def apply_buy(self, market_address: str, outcome_idx: int, shares: float, cost: float) -> None:
         self.cash -= cost
+        market_address = market_address.lower()
         key = (market_address, outcome_idx)
         pos = self.positions.setdefault(key, {"shares": 0.0, "cost": 0.0})
         pos["shares"] += shares
@@ -80,7 +85,7 @@ class VirtualPortfolio:
         self.invested[market_address] = self.invested.get(market_address, 0.0) + cost
 
     def position_shares(self, market_address: str, outcome_idx: int) -> float:
-        return self.positions.get((market_address, outcome_idx), {}).get("shares", 0.0)
+        return self.positions.get((market_address.lower(), outcome_idx), {}).get("shares", 0.0)
 
     def to_dict(self) -> dict[str, Any]:
         return {

@@ -6,6 +6,7 @@ from harness.scaffolds.base import (
     register,
     render_journal_block,
     render_market_lines,
+    render_web_search_block,
 )
 
 """Archetype: base-rate / outside-view research analyst.
@@ -59,6 +60,7 @@ class ResearchValue(Scaffold):
             f"max_position_per_market_usdc: {risk.get('max_position_per_market_usdc')}\n"
             f"virtual_cash_usdc: {portfolio.get('cash_usdc')}\n\n"
             + render_journal_block(observation)
+            + render_web_search_block(observation)
             + "Open markets:\n"
             + render_market_lines(observation.get("markets", []))
             + "\n\nStart from base rates. Decide a single action now. Output ONLY the JSON object."

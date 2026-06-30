@@ -2,6 +2,12 @@
 
 Covers the per-wallet live-trader invariant and per-worker
 client resolution against a wallet manifest, using an injected run_fn.
+
+The per-wallet relaxation (multiple concurrent live agents, one per wallet/sidecar) is the
+dormant extension path, gated off by `batch.ALLOW_MULTI_LIVE` (default False). These tests
+flip it on via the `multi_live` autouse fixture so the seam stays covered; the strict global
+≤1-live default is asserted in `test_batch.py`. The client-resolution tests don't go through
+`resolve_modes`, so they're independent of the flag.
 """
 import os
 import tempfile
@@ -13,6 +19,12 @@ from harness import batch
 from harness.config import load_config
 from harness.runner import RunResult
 from harness.wallets import WalletEntry
+
+
+@pytest.fixture(autouse=True)
+def multi_live(monkeypatch):
+    """Enable the dormant per-wallet relaxation for this module's resolve_modes tests."""
+    monkeypatch.setattr(batch, "ALLOW_MULTI_LIVE", True)
 
 MINIMAL = """
 agent: {{name: {name}}}

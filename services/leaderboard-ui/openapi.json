@@ -40,11 +40,69 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/ConfigSummary"
                   },
-                  "type": "array",
                   "title": "Response Configs Api Configs Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Save Config",
+        "description": "Validate + persist a config to the UI library (reusable by `run-batch`).",
+        "operationId": "save_config_api_configs_post",
+        "parameters": [
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveConfigRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveConfigResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -260,7 +318,7 @@
           "leaderboard"
         ],
         "summary": "Agent Positions",
-        "description": "An agent's current open positions (store-derived, marked with last observed spot).",
+        "description": "An agent's current open positions (store-derived, marked with last observed spot).\nComputed directly for this one agent \u2014 does not aggregate the whole board.",
         "operationId": "agent_positions_api_agents__agent_name__positions_get",
         "parameters": [
           {
@@ -284,6 +342,1515 @@
                     "$ref": "#/components/schemas/LeaderboardPosition"
                   },
                   "title": "Response Agent Positions Api Agents  Agent Name  Positions Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/preflight": {
+      "get": {
+        "tags": [
+          "live"
+        ],
+        "summary": "Preflight",
+        "description": "Validate the active network's credentials with a read-only probe \u2014 the dashboard's\nlaunch gate. The active network is the chain the sidecar is on (if it's up); else an\nexplicit DELPHI_NETWORK, else a fully-configured network (so a mainnet-only setup isn't\nblocked for a testnet key), else testnet \u2014 see resolve_active_network.",
+        "operationId": "preflight_api_preflight_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreflightResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/live/wallet": {
+      "get": {
+        "tags": [
+          "live"
+        ],
+        "summary": "Wallet",
+        "operationId": "wallet_api_live_wallet_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletInfo"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/live/runs": {
+      "get": {
+        "tags": [
+          "live"
+        ],
+        "summary": "Live Runs",
+        "description": "Currently-running agents (status == 'running').",
+        "operationId": "live_runs_api_live_runs_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RunSummary"
+                  },
+                  "type": "array",
+                  "title": "Response Live Runs Api Live Runs Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/archetypes": {
+      "get": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Archetypes",
+        "description": "Registered scaffold archetypes \u2014 the config-form dropdown source of truth.",
+        "operationId": "archetypes_api_archetypes_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchetypesResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/configs/validate": {
+      "post": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Validate Config",
+        "operationId": "validate_config_api_configs_validate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValidateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/configs/library": {
+      "get": {
+        "tags": [
+          "control"
+        ],
+        "summary": "List Library",
+        "description": "List saved configs in a directory (default: the UI library) with metadata.\n\nInvalid files are still listed (valid=False) so they can be deleted/fixed.",
+        "operationId": "list_library_api_configs_library_get",
+        "parameters": [
+          {
+            "name": "dir",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dir"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/configs/library/item": {
+      "get": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Get Library Item",
+        "description": "The canonical config for one library entry \u2014 used to load it into the form.",
+        "operationId": "get_library_item_api_configs_library_item_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "dir",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dir"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryConfigDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Delete Library Item",
+        "operationId": "delete_library_item_api_configs_library_item_delete",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "dir",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dir"
+            }
+          },
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/launch": {
+      "post": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Launch Run",
+        "operationId": "launch_run_api_runs_launch_post",
+        "parameters": [
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LaunchRunRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/batch/launch": {
+      "post": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Launch Batch",
+        "operationId": "launch_batch_api_batch_launch_post",
+        "parameters": [
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LaunchBatchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/jobs": {
+      "get": {
+        "tags": [
+          "control"
+        ],
+        "summary": "List Jobs",
+        "operationId": "list_jobs_api_jobs_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/JobInfo"
+                  },
+                  "type": "array",
+                  "title": "Response List Jobs Api Jobs Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/jobs/{job_id}": {
+      "get": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Get Job",
+        "operationId": "get_job_api_jobs__job_id__get",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/jobs/{job_id}/stop": {
+      "post": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Stop Job",
+        "description": "Stop a continuous (watch) job. One-shot runs aren't stoppable mid-run.",
+        "operationId": "stop_job_api_jobs__job_id__stop_post",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/jobs/{job_id}/wake": {
+      "post": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Wake Job",
+        "description": "Force a continuous (watch) agent to evaluate now, instead of waiting for its next\nprice-move/timer wake. Works while the agent is sleeping (the 'idle' badge) \u2014 that's the\npoint. The stored status stays 'running' (alive) across wakes, so gate on that, not on the\ndisplay status.",
+        "operationId": "wake_job_api_jobs__job_id__wake_post",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/watch/start": {
+      "post": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Watch Start",
+        "description": "Launch a fleet as a detached background daemon (survives a dashboard restart).\n\nScoped to the selected `names` (or the whole dir if none). `continuous=True` runs it\nunder `--watch` (re-evaluates on price-move/timer until stopped); `continuous=False`\nruns the fleet once end-to-end in the background (`--background`), then exits.",
+        "operationId": "watch_start_api_watch_start_post",
+        "parameters": [
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LaunchBatchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/watch/stop": {
+      "post": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Watch Stop",
+        "operationId": "watch_stop_api_watch_stop_post",
+        "parameters": [
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/watch/status": {
+      "get": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Watch Status",
+        "operationId": "watch_status_api_watch_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/live/redeem": {
+      "post": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Live Redeem",
+        "description": "Claim collateral from a resolved winning position. Real on-chain tx (REAL money on\nmainnet) \u2014 the sidecar gates it on ALLOW_TRADES (+ ALLOW_MAINNET on mainnet).",
+        "operationId": "live_redeem_api_live_redeem_post",
+        "parameters": [
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RedeemRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedeemActionResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/live/liquidate": {
+      "post": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Live Liquidate",
+        "description": "Reclaim collateral from an expired market across the given outcomes. Real on-chain\ntx, gated by the sidecar exactly like redeem.",
+        "operationId": "live_liquidate_api_live_liquidate_post",
+        "parameters": [
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiquidateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiquidateActionResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sidecar/status": {
+      "get": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Sidecar Status",
+        "operationId": "sidecar_status_api_sidecar_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SidecarStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sidecar/networks": {
+      "get": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Sidecar Networks",
+        "description": "Which networks have credentials configured (booleans only \u2014 never the secrets),\nwhether mainnet trading is permitted, and which chain the sidecar is on right now.",
+        "operationId": "sidecar_networks_api_sidecar_networks_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworksInfo"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sidecar/start": {
+      "post": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Sidecar Start",
+        "description": "Spawn the TS sidecar process (reads its own secrets) so balances/positions load.\n\n`req.network` picks the chain (testnet/mainnet); the sidecar reads the matching\nwallet key + API key from the harness env. Swapping the network is blocked while a\nlive run is active, so an in-flight live trade can't be moved onto another chain.",
+        "operationId": "sidecar_start_api_sidecar_start_post",
+        "parameters": [
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SidecarStartRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SidecarStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sidecar/stop": {
+      "post": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Sidecar Stop",
+        "operationId": "sidecar_stop_api_sidecar_stop_post",
+        "parameters": [
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SidecarStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/credentials": {
+      "post": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Set Credentials",
+        "description": "Set wallet/API credentials from the dashboard so a user never has to hand-edit `.env`.\n\nWrites into THIS process's env (so the next preflight / sidecar start reads them by name)\nand persists to the git-ignored, 0600 `data/credentials.json`. Returns booleans only \u2014 the\nsecrets are never echoed back. The protected harness<->sidecar wire is unchanged; the\nfrontend re-runs `GET /api/preflight` after this to validate the keys live.",
+        "operationId": "set_credentials_api_credentials_post",
+        "parameters": [
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CredentialsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialsSaveResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/credentials/status": {
+      "get": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Credentials Status",
+        "description": "Which credentials are configured (booleans only \u2014 never the secrets). Unauthenticated,\nsame posture as `/sidecar/networks`.",
+        "operationId": "credentials_status_api_credentials_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialsStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/credentials/generate-testnet-wallet": {
+      "post": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Generate Testnet Wallet",
+        "description": "Mint a fresh throwaway testnet private key for the user to save. NOT persisted here \u2014 it\nonly takes effect once POSTed back via `/credentials`. The derived address appears from the\nsidecar `/health` after it starts.",
+        "operationId": "generate_testnet_wallet_api_credentials_generate_testnet_wallet_post",
+        "parameters": [
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenerateWalletResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/credentials/test": {
+      "post": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Test Credentials",
+        "description": "Read-only \"do these creds work?\" probe for one target. For `testnet`/`mainnet`: authenticate\nthe API key against the Delphi REST API (the programmatic form of FUNDING.md's\n`curl -H X-API-Key .../markets`). For `openrouter`: authenticate the LLM key via OpenRouter's\n`GET /key`. Tests the key the user is typing (`api_key`) if given, else whatever is already\nconfigured. No secrets are persisted or echoed.",
+        "operationId": "test_credentials_api_credentials_test_post",
+        "parameters": [
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CredentialsTestRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialsTestResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/competition/status": {
+      "get": {
+        "tags": [
+          "competition"
+        ],
+        "summary": "Competition Status",
+        "description": "The single gate signal the UI reads: are creds set, is the sidecar up, does a\nroster already exist, and what's each agent's run state. Unauthenticated (booleans +\npublic status only), same posture as `/credentials/status`.",
+        "operationId": "competition_status_api_competition_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompetitionStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/competition/launch": {
+      "post": {
+        "tags": [
+          "competition"
+        ],
+        "summary": "Launch Competition",
+        "description": "Validate the roster, enforce the \u22641-live rule, bring the sidecar up, refuse the launch\nif a live agent can't cover the fleet starting capital, then persist each agent to the\nroster dir and start one detached watch daemon per agent plus the settle/mark loop.\nNetwork and starting capital are fleet-level (stamped onto every agent here) so the\ncompetition is a fair, single-chain race.",
+        "operationId": "launch_competition_api_competition_launch_post",
+        "parameters": [
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LaunchCompetitionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompetitionStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/competition/stop": {
+      "post": {
+        "tags": [
+          "competition"
+        ],
+        "summary": "Stop Competition",
+        "description": "Stop every agent daemon and the settle/mark loop. The roster YAML is kept so the\ncompetition can be resumed.",
+        "operationId": "stop_competition_api_competition_stop_post",
+        "parameters": [
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompetitionStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/competition/reset": {
+      "post": {
+        "tags": [
+          "competition"
+        ],
+        "summary": "Reset Competition",
+        "description": "Full wipe \u2014 the irreversible counterpart to `/stop`. Stops every agent daemon and the\nsettle/mark loop, then deletes ALL competition data: trajectory rows (runs/steps/trades/\nequity), the saved roster YAML, per-agent runtime files, and curated journals. Credentials\nare deliberately kept, so the resulting empty status sends the gate back to the roster\nbuilder (or the credential wizard, if creds also happen to be gone).",
+        "operationId": "reset_competition_api_competition_reset_post",
+        "parameters": [
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompetitionStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/competition/agents/{name}/start": {
+      "post": {
+        "tags": [
+          "competition"
+        ],
+        "summary": "Start Agent",
+        "description": "(Re)start one agent from the saved roster. Revives the shared sidecar and the\nsettle/mark loop too, so a restart after a full stop restores mark-to-market \u2014 not just\nthe agent process (a per-agent start is the only restart path once a roster exists).",
+        "operationId": "start_agent_api_competition_agents__name__start_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompetitionStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/competition/agents/{name}/stop": {
+      "post": {
+        "tags": [
+          "competition"
+        ],
+        "summary": "Stop Agent",
+        "operationId": "stop_agent_api_competition_agents__name__stop_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompetitionStatus"
                 }
               }
             }
@@ -392,6 +1959,61 @@
         "title": "ActivityEvent",
         "description": "One step across the fleet, flattened for the Live page's activity feed so you\ncan watch what every agent is doing without opening each run."
       },
+      "AgentStatusItem": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "mode": {
+            "type": "string",
+            "title": "Mode"
+          },
+          "network": {
+            "type": "string",
+            "title": "Network"
+          },
+          "running": {
+            "type": "boolean",
+            "title": "Running"
+          },
+          "pid": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "mode",
+          "network",
+          "running"
+        ],
+        "title": "AgentStatusItem"
+      },
+      "ArchetypesResponse": {
+        "properties": {
+          "archetypes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Archetypes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "archetypes"
+        ],
+        "title": "ArchetypesResponse"
+      },
       "CalibrationBin": {
         "properties": {
           "lower": {
@@ -438,6 +2060,41 @@
           "count"
         ],
         "title": "CalibrationBin"
+      },
+      "CompetitionStatus": {
+        "properties": {
+          "credentials_configured": {
+            "type": "boolean",
+            "title": "Credentials Configured"
+          },
+          "sidecar_up": {
+            "type": "boolean",
+            "title": "Sidecar Up"
+          },
+          "roster_exists": {
+            "type": "boolean",
+            "title": "Roster Exists"
+          },
+          "settle_mark_running": {
+            "type": "boolean",
+            "title": "Settle Mark Running"
+          },
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/AgentStatusItem"
+            },
+            "type": "array",
+            "title": "Agents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "credentials_configured",
+          "sidecar_up",
+          "roster_exists",
+          "settle_mark_running"
+        ],
+        "title": "CompetitionStatus"
       },
       "ConfigSummary": {
         "properties": {
@@ -547,6 +2204,186 @@
         "title": "ConfigSummary",
         "description": "One row per distinct config (`config_hash`), aggregated across its runs."
       },
+      "CredentialsRequest": {
+        "properties": {
+          "testnet_api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Testnet Api Key"
+          },
+          "testnet_wallet_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Testnet Wallet Key"
+          },
+          "mainnet_api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mainnet Api Key"
+          },
+          "mainnet_wallet_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mainnet Wallet Key"
+          },
+          "openrouter_api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Openrouter Api Key"
+          },
+          "allow_mainnet": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allow Mainnet"
+          }
+        },
+        "type": "object",
+        "title": "CredentialsRequest",
+        "description": "Set credentials from the dashboard. All fields optional so the form can save just one\nnetwork (or only the LLM key). Empty/omitted fields are left unchanged; secrets are written\nto the dashboard-owned store + this process's env, never echoed back."
+      },
+      "CredentialsSaveResult": {
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/CredentialsStatus"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "CredentialsSaveResult"
+      },
+      "CredentialsStatus": {
+        "properties": {
+          "testnet_configured": {
+            "type": "boolean",
+            "title": "Testnet Configured"
+          },
+          "mainnet_configured": {
+            "type": "boolean",
+            "title": "Mainnet Configured"
+          },
+          "openrouter_configured": {
+            "type": "boolean",
+            "title": "Openrouter Configured"
+          },
+          "mainnet_allowed": {
+            "type": "boolean",
+            "title": "Mainnet Allowed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "testnet_configured",
+          "mainnet_configured",
+          "openrouter_configured",
+          "mainnet_allowed"
+        ],
+        "title": "CredentialsStatus",
+        "description": "Booleans only \u2014 never secret values (mirrors NetworksInfo's posture)."
+      },
+      "CredentialsTestRequest": {
+        "properties": {
+          "network": {
+            "type": "string",
+            "title": "Network"
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "network"
+        ],
+        "title": "CredentialsTestRequest",
+        "description": "Read-only \"do these creds work?\" check for one network. `api_key` is the value to test\n(the one being typed, not yet saved); omit it to test whatever's already configured."
+      },
+      "CredentialsTestResult": {
+        "properties": {
+          "network": {
+            "type": "string",
+            "title": "Network"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "network",
+          "ok",
+          "status",
+          "detail"
+        ],
+        "title": "CredentialsTestResult"
+      },
+      "DeleteResponse": {
+        "properties": {
+          "deleted": {
+            "type": "string",
+            "title": "Deleted"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deleted"
+        ],
+        "title": "DeleteResponse"
+      },
       "EquityPoint": {
         "properties": {
           "index": {
@@ -594,6 +2431,37 @@
         ],
         "title": "EquityPoint"
       },
+      "FieldError": {
+        "properties": {
+          "loc": {
+            "type": "string",
+            "title": "Loc"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Msg"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg"
+        ],
+        "title": "FieldError"
+      },
+      "GenerateWalletResult": {
+        "properties": {
+          "wallet_key": {
+            "type": "string",
+            "title": "Wallet Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "wallet_key"
+        ],
+        "title": "GenerateWalletResult"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -639,6 +2507,227 @@
           "configs_dir"
         ],
         "title": "HealthInfo"
+      },
+      "JobInfo": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "title": "Job Id"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "run_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Run Ids",
+            "default": []
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "last_wake_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Wake Error"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "kind",
+          "label",
+          "status"
+        ],
+        "title": "JobInfo"
+      },
+      "LaunchBatchRequest": {
+        "properties": {
+          "configs_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Configs Dir"
+          },
+          "names": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Names"
+          },
+          "live": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live"
+          },
+          "all_paper": {
+            "type": "boolean",
+            "title": "All Paper",
+            "default": false
+          },
+          "continuous": {
+            "type": "boolean",
+            "title": "Continuous",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "LaunchBatchRequest"
+      },
+      "LaunchCompetitionRequest": {
+        "properties": {
+          "agents": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Agents"
+          },
+          "network": {
+            "type": "string",
+            "enum": [
+              "testnet",
+              "mainnet"
+            ],
+            "title": "Network",
+            "default": "testnet"
+          },
+          "mainnet_ack": {
+            "type": "boolean",
+            "title": "Mainnet Ack",
+            "default": false
+          },
+          "starting_capital_usdc": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Starting Capital Usdc",
+            "default": 10000.0
+          }
+        },
+        "type": "object",
+        "required": [
+          "agents"
+        ],
+        "title": "LaunchCompetitionRequest"
+      },
+      "LaunchRunRequest": {
+        "properties": {
+          "config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Config"
+          },
+          "continuous": {
+            "type": "boolean",
+            "title": "Continuous",
+            "default": false
+          },
+          "max_cycles": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Cycles"
+          }
+        },
+        "type": "object",
+        "required": [
+          "config"
+        ],
+        "title": "LaunchRunRequest"
       },
       "LeaderboardDecision": {
         "properties": {
@@ -986,6 +3075,306 @@
         ],
         "title": "LeaderboardSeriesPoint"
       },
+      "LibraryConfig": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "file": {
+            "type": "string",
+            "title": "File"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "archetype": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archetype"
+          },
+          "network": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "mainnet_ack": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mainnet Ack"
+          },
+          "model_identifier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Identifier"
+          },
+          "config_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Hash"
+          },
+          "valid": {
+            "type": "boolean",
+            "title": "Valid",
+            "default": true
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "file",
+          "path"
+        ],
+        "title": "LibraryConfig"
+      },
+      "LibraryConfigDetail": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Config"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "config"
+        ],
+        "title": "LibraryConfigDetail"
+      },
+      "LibraryListResponse": {
+        "properties": {
+          "dir": {
+            "type": "string",
+            "title": "Dir"
+          },
+          "configs": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryConfig"
+            },
+            "type": "array",
+            "title": "Configs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dir",
+          "configs"
+        ],
+        "title": "LibraryListResponse"
+      },
+      "LiquidateActionResult": {
+        "properties": {
+          "transaction_hash": {
+            "type": "string",
+            "title": "Transaction Hash"
+          },
+          "market_address": {
+            "type": "string",
+            "title": "Market Address"
+          },
+          "total_tokens_out_usdc": {
+            "type": "number",
+            "title": "Total Tokens Out Usdc"
+          }
+        },
+        "type": "object",
+        "required": [
+          "transaction_hash",
+          "market_address",
+          "total_tokens_out_usdc"
+        ],
+        "title": "LiquidateActionResult"
+      },
+      "LiquidateRequest": {
+        "properties": {
+          "market_address": {
+            "type": "string",
+            "title": "Market Address"
+          },
+          "outcome_indices": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Outcome Indices"
+          }
+        },
+        "type": "object",
+        "required": [
+          "market_address",
+          "outcome_indices"
+        ],
+        "title": "LiquidateRequest"
+      },
+      "NetworksInfo": {
+        "properties": {
+          "testnet_configured": {
+            "type": "boolean",
+            "title": "Testnet Configured"
+          },
+          "mainnet_configured": {
+            "type": "boolean",
+            "title": "Mainnet Configured"
+          },
+          "mainnet_allowed": {
+            "type": "boolean",
+            "title": "Mainnet Allowed"
+          },
+          "current_network": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Network"
+          }
+        },
+        "type": "object",
+        "required": [
+          "testnet_configured",
+          "mainnet_configured",
+          "mainnet_allowed"
+        ],
+        "title": "NetworksInfo",
+        "description": "Booleans only \u2014 never secret values. Drives the UI's network selector."
+      },
+      "PreflightResult": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "network": {
+            "type": "string",
+            "title": "Network"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "network",
+          "status",
+          "detail"
+        ],
+        "title": "PreflightResult",
+        "description": "Launch-gate credential check for the active network (see harness.delphi.preflight)."
+      },
+      "RedeemActionResult": {
+        "properties": {
+          "transaction_hash": {
+            "type": "string",
+            "title": "Transaction Hash"
+          },
+          "market_address": {
+            "type": "string",
+            "title": "Market Address"
+          },
+          "tokens_out_usdc": {
+            "type": "number",
+            "title": "Tokens Out Usdc"
+          }
+        },
+        "type": "object",
+        "required": [
+          "transaction_hash",
+          "market_address",
+          "tokens_out_usdc"
+        ],
+        "title": "RedeemActionResult"
+      },
+      "RedeemRequest": {
+        "properties": {
+          "market_address": {
+            "type": "string",
+            "title": "Market Address"
+          }
+        },
+        "type": "object",
+        "required": [
+          "market_address"
+        ],
+        "title": "RedeemRequest"
+      },
       "RunMetrics": {
         "properties": {
           "run_id": {
@@ -1212,6 +3601,179 @@
         ],
         "title": "RunSummary"
       },
+      "SaveConfigRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Config"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "config"
+        ],
+        "title": "SaveConfigRequest"
+      },
+      "SaveConfigResponse": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "config_hash": {
+            "type": "string",
+            "title": "Config Hash"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "path",
+          "config_hash"
+        ],
+        "title": "SaveConfigResponse"
+      },
+      "SidecarStartRequest": {
+        "properties": {
+          "allow_trades": {
+            "type": "boolean",
+            "title": "Allow Trades",
+            "default": false
+          },
+          "network": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network"
+          }
+        },
+        "type": "object",
+        "title": "SidecarStartRequest"
+      },
+      "SidecarStatus": {
+        "properties": {
+          "running": {
+            "type": "boolean",
+            "title": "Running"
+          },
+          "healthy": {
+            "type": "boolean",
+            "title": "Healthy"
+          },
+          "pid": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pid"
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "running",
+          "healthy"
+        ],
+        "title": "SidecarStatus"
+      },
+      "ValidateRequest": {
+        "properties": {
+          "config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Config"
+          }
+        },
+        "type": "object",
+        "required": [
+          "config"
+        ],
+        "title": "ValidateRequest"
+      },
+      "ValidateResponse": {
+        "properties": {
+          "valid": {
+            "type": "boolean",
+            "title": "Valid"
+          },
+          "config_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Hash"
+          },
+          "canonical": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/FieldError"
+            },
+            "type": "array",
+            "title": "Errors",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "valid"
+        ],
+        "title": "ValidateResponse"
+      },
       "ValidationError": {
         "properties": {
           "loc": {
@@ -1251,6 +3813,205 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WalletInfo": {
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "network": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network"
+          },
+          "wallet_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wallet Address"
+          },
+          "eth": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eth"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
+          },
+          "positions": {
+            "items": {
+              "$ref": "#/components/schemas/WalletPosition"
+            },
+            "type": "array",
+            "title": "Positions",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "available"
+        ],
+        "title": "WalletInfo"
+      },
+      "WalletPosition": {
+        "properties": {
+          "market_address": {
+            "type": "string",
+            "title": "Market Address"
+          },
+          "outcome_idx": {
+            "type": "integer",
+            "title": "Outcome Idx"
+          },
+          "outcome_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Label"
+          },
+          "shares": {
+            "type": "number",
+            "title": "Shares"
+          },
+          "value_usdc": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Usdc"
+          },
+          "market_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Status"
+          },
+          "market_question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Question"
+          },
+          "market_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Url"
+          },
+          "redeemable": {
+            "type": "boolean",
+            "title": "Redeemable",
+            "default": false
+          },
+          "liquidatable": {
+            "type": "boolean",
+            "title": "Liquidatable",
+            "default": false
+          },
+          "won": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Won"
+          }
+        },
+        "type": "object",
+        "required": [
+          "market_address",
+          "outcome_idx",
+          "shares"
+        ],
+        "title": "WalletPosition"
+      },
+      "WatchStatus": {
+        "properties": {
+          "running": {
+            "type": "boolean",
+            "title": "Running"
+          },
+          "pid": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "running"
+        ],
+        "title": "WatchStatus"
       }
     }
   }

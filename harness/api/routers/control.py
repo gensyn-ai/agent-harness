@@ -1,3 +1,4 @@
+import os
 import re
 import sys
 import threading
@@ -8,12 +9,18 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import ValidationError
 
 from harness import batch, daemon, runner, watcher
-from harness.api import jobs, sidecar
+from harness.api import credentials, jobs, sidecar
 from harness.api.deps import Settings, get_settings, require_auth
 from harness.api.schemas import (
     ArchetypesResponse,
+    CredentialsRequest,
+    CredentialsSaveResult,
+    CredentialsStatus,
+    CredentialsTestRequest,
+    CredentialsTestResult,
     DeleteResponse,
     FieldError,
+    GenerateWalletResult,
     JobInfo,
     LaunchBatchRequest,
     LaunchRunRequest,
@@ -34,6 +41,7 @@ from harness.api.schemas import (
     WatchStatus,
 )
 from harness.config import HarnessConfig, is_live_mode, load_config
+from harness.delphi import preflight
 from harness.delphi.client import DelphiError, HttpDelphiClient
 from harness.scaffolds import REGISTRY
 from harness.store.repository import Repository
@@ -269,7 +277,9 @@ def launch_run(req: LaunchRunRequest, settings: Settings = Depends(get_settings)
             # counts toward the <=1-live-trader guard) until stopped or it errors.
             job_id = jobs.create_job("watch", config.agent.name, mode=config.mode, status="running")
             stop = threading.Event()
+            wake = threading.Event()
             jobs.register_stop(job_id, stop)
+            jobs.register_wake(job_id, wake)
 
             def _work() -> None:
                 # Record each wake's run on the job so every decision the continuous
@@ -278,11 +288,18 @@ def launch_run(req: LaunchRunRequest, settings: Settings = Depends(get_settings)
                 def _record(cfg, **kw):
                     res = runner.run(cfg, **kw)
                     jobs.record_run(job_id, res.run_id)
+                    # Surface a throttled/failed wake on the still-alive agent (cleared by
+                    # the next good wake) so a 429 isn't invisible behind the "idle" badge.
+                    jobs.update_job(
+                        job_id,
+                        last_wake_error=res.error if res.status != "completed" else None,
+                    )
                     return res
 
                 try:
                     watcher.watch(
-                        config, stop_event=stop, max_cycles=req.max_cycles, run_fn=_record
+                        config, stop_event=stop, wake_event=wake,
+                        max_cycles=req.max_cycles, run_fn=_record,
                     )
                     jobs.update_job(job_id, status="completed", finished_at=jobs._now())
                 except Exception as e:  # noqa: BLE001
@@ -300,7 +317,8 @@ def launch_run(req: LaunchRunRequest, settings: Settings = Depends(get_settings)
             try:
                 res = runner.run(config)
                 jobs.update_job(
-                    job_id, status=res.status, run_id=res.run_id, finished_at=jobs._now()
+                    job_id, status=res.status, run_id=res.run_id, error=res.error,
+                    finished_at=jobs._now(),
                 )
             except Exception as e:  # noqa: BLE001 — surface as a failed job, never crash the server
                 jobs.update_job(
@@ -406,6 +424,24 @@ def stop_job(job_id: str) -> JobInfo:
     if not jobs.request_stop(job_id):
         raise HTTPException(status_code=400, detail="job is not a stoppable (continuous) job")
     return JobInfo(**jobs.get_job(job_id))
+
+
+@router.post("/jobs/{job_id}/wake", response_model=JobInfo, dependencies=[Depends(require_auth)])
+def wake_job(job_id: str, settings: Settings = Depends(get_settings)) -> JobInfo:
+    """Force a continuous (watch) agent to evaluate now, instead of waiting for its next
+    price-move/timer wake. Works while the agent is sleeping (the 'idle' badge) — that's the
+    point. The stored status stays 'running' (alive) across wakes, so gate on that, not on the
+    display status."""
+    j = jobs.get_job(job_id)
+    if j is None:
+        raise HTTPException(status_code=404, detail=f"no such job: {job_id}")
+    if j.get("kind") != "watch" or j.get("status") != "running":
+        raise HTTPException(
+            status_code=409, detail="only a running continuous agent can be woken"
+        )
+    if not jobs.request_wake(job_id):
+        raise HTTPException(status_code=400, detail="job is not a wakeable (continuous) job")
+    return JobInfo(**_job_view(jobs.get_job(job_id), _active_agents(settings.db_path)))
 
 
 # --------------------------------------------------------------------------- watch (daemon)
@@ -612,3 +648,81 @@ def sidecar_stop(settings: Settings = Depends(get_settings)) -> SidecarStatus:
                 detail="a live run is in progress; stop it before stopping the sidecar",
             )
         return SidecarStatus(**sidecar.stop(settings.db_path, settings.sidecar_base_url))
+
+
+# --------------------------------------------------------------------------- credentials
+@router.post("/credentials", response_model=CredentialsSaveResult,
+             dependencies=[Depends(require_auth)])
+def set_credentials(req: CredentialsRequest) -> CredentialsSaveResult:
+    """Set wallet/API credentials from the dashboard so a user never has to hand-edit `.env`.
+
+    Writes into THIS process's env (so the next preflight / sidecar start reads them by name)
+    and persists to the git-ignored, 0600 `data/credentials.json`. Returns booleans only — the
+    secrets are never echoed back. The protected harness<->sidecar wire is unchanged; the
+    frontend re-runs `GET /api/preflight` after this to validate the keys live.
+    """
+    try:
+        credentials.save_credentials(
+            testnet_api_key=req.testnet_api_key,
+            testnet_wallet_key=req.testnet_wallet_key,
+            mainnet_api_key=req.mainnet_api_key,
+            mainnet_wallet_key=req.mainnet_wallet_key,
+            openrouter_api_key=req.openrouter_api_key,
+            allow_mainnet=req.allow_mainnet,
+        )
+    except ValueError as e:
+        # Message references field FORMAT, never the value — safe to surface.
+        raise HTTPException(status_code=422, detail=str(e))
+    return CredentialsSaveResult(status=CredentialsStatus(**credentials.configured_status()))
+
+
+@router.get("/credentials/status", response_model=CredentialsStatus)
+def credentials_status() -> CredentialsStatus:
+    """Which credentials are configured (booleans only — never the secrets). Unauthenticated,
+    same posture as `/sidecar/networks`."""
+    return CredentialsStatus(**credentials.configured_status())
+
+
+@router.post("/credentials/generate-testnet-wallet", response_model=GenerateWalletResult,
+             dependencies=[Depends(require_auth)])
+def generate_testnet_wallet() -> GenerateWalletResult:
+    """Mint a fresh throwaway testnet private key for the user to save. NOT persisted here — it
+    only takes effect once POSTed back via `/credentials`. The derived address appears from the
+    sidecar `/health` after it starts."""
+    return GenerateWalletResult(wallet_key=credentials.generate_testnet_wallet())
+
+
+@router.post("/credentials/test", response_model=CredentialsTestResult,
+             dependencies=[Depends(require_auth)])
+def test_credentials(req: CredentialsTestRequest) -> CredentialsTestResult:
+    """Read-only "do these creds work?" probe for one target. For `testnet`/`mainnet`: authenticate
+    the API key against the Delphi REST API (the programmatic form of FUNDING.md's
+    `curl -H X-API-Key .../markets`). For `openrouter`: authenticate the LLM key via OpenRouter's
+    `GET /key`. Tests the key the user is typing (`api_key`) if given, else whatever is already
+    configured. No secrets are persisted or echoed."""
+    net = req.network.lower()
+    if net == "openrouter":
+        from harness.llm.openrouter_client import check_openrouter_key
+
+        key = (req.api_key or "").strip() or os.environ.get("OPENROUTER_API_KEY")
+        if not key:
+            return CredentialsTestResult(
+                network="openrouter", ok=False, status="not_configured",
+                detail="no OpenRouter API key to test",
+            )
+        status, detail = check_openrouter_key(key)
+        return CredentialsTestResult(
+            network="openrouter", ok=status == "ok", status=status, detail=detail
+        )
+    if net not in ("testnet", "mainnet"):
+        raise HTTPException(status_code=422, detail=f"unknown target: {req.network!r}")
+    key = (req.api_key or "").strip() or preflight.api_key_for(net)
+    if not key:
+        return CredentialsTestResult(
+            network=net, ok=False, status="not_configured",
+            detail=f"no Delphi API access key to test for {net}",
+        )
+    outcome = preflight.probe_api_key(net, key)
+    return CredentialsTestResult(
+        network=net, ok=outcome.status == "ok", status=outcome.status, detail=outcome.detail
+    )

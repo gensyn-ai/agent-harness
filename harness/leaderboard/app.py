@@ -6,17 +6,20 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from harness.api import credentials
 from harness.api.deps import build_settings
-from harness.api.routers import read
+from harness.api.routers import control, live, read
+from harness.leaderboard import competition_router
 from harness.leaderboard import router as leaderboard_router
+from harness.store.repository import Repository
 
 """
-The PUBLIC leaderboard app — read-only BY CONSTRUCTION.
+The leaderboard app — a self-serve local competition host.
 
-It mounts ONLY the read + leaderboard routers. The control / live / sidecar / guide
-routers are NEVER mounted here, so every privileged path is a real 404 — there is no
-PUBLIC_READONLY flag to forget and the internal dashboard app is untouched. Serves the
-SEPARATE Vite app from services/leaderboard-ui/dist.
+On top of the read + leaderboard routers it mounts the dashboard's `control` + `live` routers
+(credentials, config validate/save, sidecar lifecycle) and the `competition` router (status /
+launch / stop), so a local user can configure credentials and a roster from the browser and the
+agents run in the background. Serves the SEPARATE Vite app from services/leaderboard-ui/dist.
 """
 
 API_VERSION = "0.1.0"
@@ -28,18 +31,26 @@ def _default_dist_dir() -> Optional[str]:
     return str(candidate) if candidate.is_dir() else None
 
 
-def create_public_app(
+def create_leaderboard_app(
     *,
     db_path: str = "./data/leaderboard.db",
+    configs_dir: str = "./configs/leaderboard",
+    sidecar_base_url: Optional[str] = None,
     cors_origins: Optional[list[str]] = None,
     dist_dir: Optional[str] = None,
 ) -> FastAPI:
     settings = build_settings(
         db_path=db_path,
-        configs_dir="",                      # the public app has no config library
+        configs_dir=configs_dir,  # control's config library + the competition roster
+        sidecar_base_url=sidecar_base_url,
         cors_origins=cors_origins,
         dist_dir=dist_dir if dist_dir is not None else _default_dist_dir(),
     )
+
+    # Load any UI-set credentials from data/credentials.json into os.environ 
+    credentials.load_into_environ()
+    # Create the trajectory schema once before serving.
+    Repository.from_sqlite(settings.db_path).engine.dispose()
 
     app = FastAPI(title="Gensyn Delphi Leaderboard", version=API_VERSION)
     app.state.settings = settings
@@ -48,13 +59,17 @@ def create_public_app(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
         allow_credentials=False,
-        allow_methods=["GET"],               # read-only surface
+        allow_methods=["*"],
         allow_headers=["*"],
     )
 
-    # ONLY read + leaderboard. No control/live/sidecar/guide => those paths 404.
     app.include_router(read.router, prefix="/api")
     app.include_router(leaderboard_router.router, prefix="/api")
+    # The write surface: credentials + config build/validate/save + sidecar lifecycle (control),
+    # preflight/wallet (live), and the competition control plane.
+    app.include_router(live.router, prefix="/api")
+    app.include_router(control.router, prefix="/api")
+    app.include_router(competition_router.router, prefix="/api")
 
     _mount_frontend(app, settings.dist_dir)
     return app

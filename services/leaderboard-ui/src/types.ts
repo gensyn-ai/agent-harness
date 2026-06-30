@@ -12,6 +12,22 @@ export type LeaderboardDisplay = S["LeaderboardDisplay"];
 export type RunMetrics = S["RunMetrics"];
 export type ActivityEvent = S["ActivityEvent"];
 
+// Competition control plane + onboarding
+export type CompetitionStatus = S["CompetitionStatus"];
+export type AgentStatusItem = S["AgentStatusItem"];
+export type CredentialsRequest = S["CredentialsRequest"];
+export type CredentialsStatus = S["CredentialsStatus"];
+export type CredentialsSaveResult = S["CredentialsSaveResult"];
+export type CredentialsTestResult = S["CredentialsTestResult"];
+export type GenerateWalletResult = S["GenerateWalletResult"];
+export type ArchetypesResponse = S["ArchetypesResponse"];
+export type ValidateResponse = S["ValidateResponse"];
+export type FieldError = S["FieldError"];
+export type LibraryListResponse = S["LibraryListResponse"];
+export type LibraryConfig = S["LibraryConfig"];
+export type LibraryConfigDetail = S["LibraryConfigDetail"];
+export type SidecarStatus = S["SidecarStatus"];
+
 // /runs/{id} has no response_model (returns the raw trajectory dict), so type it here.
 export interface Trajectory {
   run: Record<string, unknown> & {

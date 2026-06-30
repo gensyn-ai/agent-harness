@@ -12,6 +12,7 @@ from harness.config import is_live_mode
 _LOCK = threading.Lock()
 _JOBS: dict[str, dict] = {}
 _STOP_EVENTS: dict[str, "threading.Event"] = {}
+_WAKE_EVENTS: dict[str, "threading.Event"] = {}
 
 # Held across the <=1-live-trader check + thread start for live launches.
 LIVE_LOCK = threading.Lock()
@@ -33,6 +34,7 @@ def create_job(kind: str, label: str, *, mode: Optional[str] = None, status: str
             "run_id": None,
             "run_ids": [],
             "error": None,
+            "last_wake_error": None,
             "started_at": _now(),
             "finished_at": None,
         }
@@ -88,6 +90,23 @@ def request_stop(job_id: str) -> bool:
     """Signal a continuous job to stop. Returns False if it isn't stoppable."""
     with _LOCK:
         event = _STOP_EVENTS.get(job_id)
+    if event is None:
+        return False
+    event.set()
+    return True
+
+
+def register_wake(job_id: str, event: "threading.Event") -> None:
+    """Associate a wake Event with a (continuous) job so it can be evaluated on demand."""
+    with _LOCK:
+        _WAKE_EVENTS[job_id] = event
+
+
+def request_wake(job_id: str) -> bool:
+    """Signal a continuous job to evaluate now (skipping the price-move/timer wait).
+    Returns False if the job has no wake event (one-shot run, or already finished)."""
+    with _LOCK:
+        event = _WAKE_EVENTS.get(job_id)
     if event is None:
         return False
     event.set()

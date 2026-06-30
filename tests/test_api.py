@@ -101,6 +101,36 @@ def test_activity_feed_returns_recent_steps(app_ctx):
     assert client.get(f"/api/activity?since_id={ev['step_id']}").json() == []
 
 
+def test_api_timestamps_carry_utc_offset(app_ctx):
+    """Regression: timestamps round-trip through SQLite, which drops tzinfo. The API must
+    re-stamp them as UTC so an offset-less string isn't misread by the browser as *local*
+    time (which shifted the Live activity feed's wake times by the viewer's UTC offset)."""
+    client, _rid, _db, _tmp = app_ctx
+
+    run = client.get("/api/runs").json()[0]
+    assert run["started_at"].endswith("+00:00"), run["started_at"]
+    assert run["ended_at"].endswith("+00:00"), run["ended_at"]
+
+    ev = client.get("/api/activity").json()[0]
+    assert ev["timestamp"].endswith("+00:00"), ev["timestamp"]
+
+    cfg = client.get("/api/configs").json()[0]
+    assert cfg["last_started_at"].endswith("+00:00"), cfg["last_started_at"]
+
+
+def test_iso_utc_normalizes_naive_and_preserves_aware():
+    from datetime import datetime, timezone
+
+    from harness.store.models import iso_utc
+
+    # naive (what SQLite hands back) -> assumed UTC, offset attached
+    assert iso_utc(datetime(2026, 6, 27, 11, 29, 28)) == "2026-06-27T11:29:28+00:00"
+    # already tz-aware -> offset preserved, not double-applied
+    aware = datetime(2026, 6, 27, 11, 29, 28, tzinfo=timezone.utc)
+    assert iso_utc(aware) == "2026-06-27T11:29:28+00:00"
+    assert iso_utc(None) is None
+
+
 def test_position_action_flags_classifies_states():
     from harness.api.schemas import position_action_flags
 
@@ -363,6 +393,57 @@ def test_launch_continuous_then_stop(app_ctx, sidecar_up, monkeypatch):
     assert status == "completed"
 
 
+def test_wake_endpoint_signals_continuous_agent(app_ctx, sidecar_up, monkeypatch):
+    """POST /jobs/{id}/wake forces a continuous agent to evaluate now: it sets the wake
+    event the watcher waits on — and it works while the agent reads as 'idle' (sleeping),
+    which is the whole point of a manual wake."""
+    import threading
+
+    client, _rid, _db, _tmp = app_ctx
+    started = threading.Event()
+    captured: dict = {}
+
+    def fake_watch(config, *, stop_event=None, wake_event=None, **_kw):
+        captured["wake"] = wake_event
+        started.set()
+        stop_event.wait(10)  # block until asked to stop (10s safety cap)
+        return []
+
+    monkeypatch.setattr("harness.watcher.watch", fake_watch)
+
+    cfg = load_config(EXAMPLE).canonical_dict()  # paper
+    job = client.post("/api/runs/launch", json={"config": cfg, "continuous": True}).json()
+    assert started.wait(5)
+
+    # Sleeping between wakes -> display status is "idle"; the wake button must still work.
+    assert client.get(f"/api/jobs/{job['job_id']}").json()["status"] == "idle"
+    assert not captured["wake"].is_set()
+
+    r = client.post(f"/api/jobs/{job['job_id']}/wake")
+    assert r.status_code == 200
+    assert captured["wake"].is_set()  # the watcher was signalled to evaluate now
+
+    client.post(f"/api/jobs/{job['job_id']}/stop")
+
+
+def test_wake_endpoint_rejects_unknown_and_non_watch(app_ctx, sidecar_up, monkeypatch):
+    """An unknown job is a 404; a one-shot `run` (not a continuous agent) is a 409 — only a
+    running watch job is wakeable."""
+    from harness.runner import RunResult
+
+    client, _rid, _db, _tmp = app_ctx
+    assert client.post("/api/jobs/does-not-exist/wake").status_code == 404
+
+    monkeypatch.setattr(
+        "harness.runner.run",
+        lambda config, **_kw: RunResult("run-x", "completed", "paper", 0, 0.0),
+    )
+    cfg = load_config(EXAMPLE).canonical_dict()
+    job = client.post("/api/runs/launch", json={"config": cfg}).json()  # one-shot run
+    assert job["kind"] == "run"
+    assert client.post(f"/api/jobs/{job['job_id']}/wake").status_code == 409
+
+
 def test_continuous_job_accumulates_run_history(app_ctx, sidecar_up, monkeypatch):
     """A continuous (watch) job records every wake's run, so an idle agent's full
     decision history (and its latest run) stays retrievable from the job."""
@@ -398,6 +479,57 @@ def test_continuous_job_accumulates_run_history(app_ctx, sidecar_up, monkeypatch
     info = client.get(f"/api/jobs/{job['job_id']}").json()
     assert info["run_ids"] == ["run-1", "run-2"]  # full history across wakes
     assert info["run_id"] == "run-2"  # latest drives the existing "open" link
+
+    client.post(f"/api/jobs/{job['job_id']}/stop")
+
+
+def test_continuous_job_surfaces_and_clears_rate_limited_wake(app_ctx, sidecar_up, monkeypatch):
+    """A throttled wake (LLM 429) is recorded as `last_wake_error` on the still-alive
+    continuous job — so it isn't invisible behind the 'idle' badge — and the next good wake
+    clears it. (Regression for the idle-agent-with-buried-rate-limit report.)"""
+    import threading
+
+    from harness.runner import RunResult
+
+    client, _rid, _db, _tmp = app_ctx
+    did_throttled = threading.Event()
+    proceed = threading.Event()
+    did_recovered = threading.Event()
+    calls = {"n": 0}
+
+    def fake_run(config, **_kw):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return RunResult(
+                "run-1", "failed", "paper", 0, None,
+                error="LLM provider rate-limited the request (429): slow down",
+            )
+        return RunResult("run-2", "completed", "paper", 0, 0.0)
+
+    def fake_watch(config, *, stop_event=None, run_fn=None, **_kw):
+        run_fn(config, client=None, llm=None, repo=None)  # throttled wake
+        did_throttled.set()
+        proceed.wait(10)                                  # let the test observe it
+        run_fn(config, client=None, llm=None, repo=None)  # recovered wake
+        did_recovered.set()
+        stop_event.wait(10)
+        return []
+
+    monkeypatch.setattr("harness.runner.run", fake_run)
+    monkeypatch.setattr("harness.watcher.watch", fake_watch)
+
+    cfg = load_config(EXAMPLE).canonical_dict()  # paper
+    job = client.post("/api/runs/launch", json={"config": cfg, "continuous": True}).json()
+
+    assert did_throttled.wait(5)
+    info = client.get(f"/api/jobs/{job['job_id']}").json()
+    assert info["status"] == "idle"                       # the agent is still alive
+    assert "429" in (info["last_wake_error"] or "")       # ...but the throttle is visible
+
+    proceed.set()
+    assert did_recovered.wait(5)
+    info = client.get(f"/api/jobs/{job['job_id']}").json()
+    assert info["last_wake_error"] is None                # cleared by the good wake
 
     client.post(f"/api/jobs/{job['job_id']}/stop")
 

@@ -73,6 +73,6 @@ def get_llm_client():  # -> LLMClient (annotated loosely to avoid importing the 
     try:
         from harness.llm.openrouter_client import OpenRouterClient
 
-        return OpenRouterClient()  # raises RuntimeError if OPENROUTER_API_KEY is unset
+        return OpenRouterClient(pin_provider=False)  # raises RuntimeError if OPENROUTER_API_KEY is unset
     except RuntimeError as e:
         raise HTTPException(status_code=503, detail=str(e))

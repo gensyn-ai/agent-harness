@@ -23,6 +23,7 @@ class MockLLMClient:
         self._default = default
         self._usage = usage or {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
         self.calls: list[tuple[str, str]] = []
+        self.web_search_calls: list[bool] = []  # web_search flag per call, for assertions
         self._idx = 0
 
     def complete(
@@ -33,8 +34,10 @@ class MockLLMClient:
         model_identifier: str,
         temperature: float = 0.2,
         max_tokens: int = 1500,
+        web_search: bool = False,
     ) -> CompletionResult:
         self.calls.append((system, user))
+        self.web_search_calls.append(web_search)
         if callable(self._responses):
             text = self._responses(system, user)
         elif isinstance(self._responses, list) and self._idx < len(self._responses):

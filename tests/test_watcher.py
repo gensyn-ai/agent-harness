@@ -231,6 +231,67 @@ def test_pre_set_stop_event_returns_without_evaluating():
     assert sleeper.calls == 0
 
 
+def test_pre_set_wake_event_forces_evaluation():
+    # A manual wake forces one evaluation even with no price move and the timer disabled.
+    cfg = _cfg(max_cycles=1)  # timer effectively off; prices static
+    client = MockDelphiClient()
+    records: list[int] = []
+    clock = Clock()
+    sleeper = Sleeper(clock)
+    wake = threading.Event()
+    wake.set()
+
+    results = watcher.watch(
+        cfg, client=client, llm=object(), repo=object(),
+        run_fn=_recording_run_fn(records), sleep=sleeper, monotonic=clock,
+        max_cycles=1, wake_event=wake,
+    )
+    assert len(records) == 1                  # evaluated despite no move/timer trigger
+    assert results[0].run_id == "run-0"
+    assert not wake.is_set()                  # the wake was consumed (one click -> one wake)
+
+
+def test_wake_event_set_mid_wait_triggers_evaluation():
+    # Setting the wake event while the loop is sleeping is detected on the next slice and
+    # forces an evaluation — proves the interruptible wait honours an asynchronous wake.
+    cfg = _cfg(max_cycles=1)
+    client = MockDelphiClient()
+    records: list[int] = []
+    clock = Clock()
+    wake = threading.Event()
+    sleeper = Sleeper(clock, hooks={0: wake.set})  # set the wake during the first slice-sleep
+
+    results = watcher.watch(
+        cfg, client=client, llm=object(), repo=object(),
+        run_fn=_recording_run_fn(records), sleep=sleeper, monotonic=clock,
+        max_cycles=1, wake_event=wake,
+    )
+    assert len(records) == 1
+    assert not wake.is_set()
+
+
+def test_stop_takes_priority_over_a_pending_wake():
+    # A set stop must short-circuit even if a wake is also pending — Stop wins over Wake.
+    cfg = _cfg(max_cycles=None)
+    client = MockDelphiClient()
+    records: list[int] = []
+    clock = Clock()
+    sleeper = Sleeper(clock)
+    stop = threading.Event()
+    stop.set()
+    wake = threading.Event()
+    wake.set()
+
+    results = watcher.watch(
+        cfg, client=client, llm=object(), repo=object(),
+        run_fn=_recording_run_fn(records), sleep=sleeper, monotonic=clock,
+        stop_event=stop, wake_event=wake,
+    )
+    assert results == []
+    assert records == []
+    assert sleeper.calls == 0
+
+
 def test_later_transient_error_is_tolerated():
     # Use the timer to trigger every poll so we don't depend on price baselines.
     cfg = _cfg(evaluate_on_start=True, timer_seconds=10, max_cycles=2)

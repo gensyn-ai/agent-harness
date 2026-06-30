@@ -1,4 +1,5 @@
-/* Gensyn dashboard-dark template (matches services/dashboard-ui/src/index.css). */
+/* Gensyn dashboard template (matches services/dashboard-ui/src/index.css), light + dark.
+   Theme keys off the `data-theme` attribute on <html>; main.tsx sets it pre-paint. */
 :root {
   --font-ui: "Aux Mono", "JetBrains Mono", "Consolas", "Courier New", monospace;
   --font-body: "Azeret Mono", "JetBrains Mono", "Courier New", monospace;
@@ -7,6 +8,12 @@
   --ls-label: 0.08em;
   --ls-heading: 0.06em;
   --ls-menubar: 0.18em;
+}
+
+/* ---- Gensyn dashboard-dark (default) ---- */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
 
   --bg: #230800;
   --surface: #171717;
@@ -29,6 +36,42 @@
   --neg: #ff4d4d;
   --info: #4e86ff;
   --warn: #fbf700;
+
+  /* recharts axis/grid colors (the chart sets these via CSS, see below). */
+  --chart-grid: rgba(250, 215, 209, 0.12);
+  --chart-axis: #a3a3a3;
+}
+
+/* ---- Derived light theme (brand light colors, matches dashboard-ui) ---- */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #ffffff;
+  --surface: #f5f0ed;
+  --surface-elev: #ffffff;
+  --surface-muted: #f0ebe8;
+  --text: #230800;
+  --text-muted: #737373;
+  /* The brand's pale pink reads fine on the dark bg but washes out as heading
+     text on white; nudge it a touch deeper/more saturated for light mode only. */
+  --accent: #ec9f90;
+  --accent-hover: #e28b7b;
+  --border: rgba(35, 8, 0, 0.16);
+  --border-strong: rgba(35, 8, 0, 0.4);
+  --btn-text: #230800;
+  --btn-bg: #fad7d1;
+
+  --shadow-inset: inset 2px 2px 0 rgba(35, 8, 0, 0.16), inset -2px -2px 0 rgba(255, 255, 255, 0.9);
+  --shadow-outset: inset -1px -1px 0 rgba(35, 8, 0, 0.16), inset 1px 1px 0 rgba(255, 255, 255, 0.9);
+  --shadow-pressed: inset 2px 2px 0 rgba(35, 8, 0, 0.22), inset -1px -1px 0 rgba(255, 255, 255, 0.9);
+
+  --pos: #1f9c00;
+  --neg: #d40000;
+  --info: #1958ff;
+  --warn: #8a7c00;
+
+  --chart-grid: rgba(35, 8, 0, 0.12);
+  --chart-axis: #737373;
 }
 
 * {
@@ -88,6 +131,30 @@ a:hover {
   letter-spacing: var(--ls-label);
   text-transform: uppercase;
 }
+.topbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* light/dark toggle (bevel button, matches dashboard-ui) */
+.theme-toggle {
+  font-family: var(--font-ui);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: var(--ls-label);
+  color: var(--text);
+  background: var(--surface-muted);
+  border: none;
+  box-shadow: var(--shadow-outset);
+  padding: 5px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.theme-toggle:active {
+  box-shadow: var(--shadow-pressed);
+}
 
 /* cards (flat bevel, no radius — matches the template) */
 .card {
@@ -129,6 +196,17 @@ h3 {
   justify-content: space-between;
   align-items: center;
   margin-bottom: 10px;
+}
+
+.recharts-cartesian-grid line {
+  stroke: var(--chart-grid);
+}
+.recharts-cartesian-axis-line,
+.recharts-cartesian-axis-tick-line {
+  stroke: var(--chart-axis);
+}
+.recharts-cartesian-axis-tick-value {
+  fill: var(--chart-axis);
 }
 
 /* USDC / % toggle (bevel buttons) */
@@ -304,6 +382,7 @@ h3 {
 .drawer-headline {
   margin-left: auto;
   text-align: right;
+  padding-right: 26px;
 }
 .big {
   font-family: var(--font-body);
@@ -497,4 +576,173 @@ h3 {
     order: 5;
     flex-basis: 100%;
   }
+}
+
+/* ===== setup / competition control (credentials wizard, roster builder, stop controls) ===== */
+.setup-center {
+  display: flex;
+  justify-content: center;
+}
+
+.subtitle {
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 6px 0 12px;
+}
+
+/* form rows */
+.field {
+  margin-bottom: 10px;
+}
+.field label {
+  display: block;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: var(--ls-label);
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+input,
+select {
+  width: 100%;
+  font-family: var(--font-body);
+  font-size: 14px;
+  color: var(--text);
+  background: var(--bg);
+  border: none;
+  box-shadow: var(--shadow-inset);
+  padding: 7px 9px;
+}
+input:focus,
+select:focus {
+  outline: 1px solid var(--accent);
+}
+
+.grid3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px 12px;
+}
+@media (max-width: 640px) {
+  .grid3 {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* buttons (bevel, matches the toggle/replay buttons) */
+.btn {
+  font-family: var(--font-ui);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: var(--ls-label);
+  color: var(--text);
+  background: var(--surface-muted);
+  border: none;
+  box-shadow: var(--shadow-outset);
+  padding: 6px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn:active {
+  box-shadow: var(--shadow-pressed);
+}
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.btn-primary {
+  color: var(--btn-text);
+  background: var(--btn-bg);
+}
+.btn-danger {
+  color: #fff;
+  background: var(--neg);
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.spacer {
+  flex: 1;
+}
+
+.advanced-toggle {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: var(--ls-label);
+  color: var(--text-muted);
+  background: none;
+  border: none;
+  padding: 8px 0;
+  cursor: pointer;
+}
+.advanced-toggle:hover {
+  color: var(--text);
+}
+
+.okbox {
+  color: var(--pos);
+  border: 1px solid var(--pos);
+  background: var(--surface-muted);
+  padding: 10px 12px;
+  margin: 10px 0;
+}
+
+.badge-ok {
+  color: var(--pos);
+  border-color: var(--pos);
+}
+.badge-muted {
+  color: var(--text-muted);
+}
+
+.banner {
+  border: 1px solid var(--border-strong);
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  padding: 9px 12px;
+  margin-bottom: 12px;
+  line-height: 1.5;
+}
+
+.agent-row {
+  border: 1px solid var(--border);
+}
+
+/* running/idle dot (reused for the agent control list) */
+.live-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--pos);
+  margin-right: 4px;
+  vertical-align: middle;
+}
+.live-dot.idle {
+  background: var(--text-muted);
+}
+
+/* modal (mainnet/live typed confirm) */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 60;
+}
+.modal {
+  width: min(460px, 92vw);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
 }

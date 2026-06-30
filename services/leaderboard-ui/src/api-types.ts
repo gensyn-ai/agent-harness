@@ -34,7 +34,11 @@ export interface paths {
          */
         get: operations["configs_api_configs_get"];
         put?: never;
-        post?: never;
+        /**
+         * Save Config
+         * @description Validate + persist a config to the UI library (reusable by `run-batch`).
+         */
+        post: operations["save_config_api_configs_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -147,10 +151,663 @@ export interface paths {
         /**
          * Agent Positions
          * @description An agent's current open positions (store-derived, marked with last observed spot).
+         *     Computed directly for this one agent — does not aggregate the whole board.
          */
         get: operations["agent_positions_api_agents__agent_name__positions_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/preflight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preflight
+         * @description Validate the active network's credentials with a read-only probe — the dashboard's
+         *     launch gate. The active network is the chain the sidecar is on (if it's up); else an
+         *     explicit DELPHI_NETWORK, else a fully-configured network (so a mainnet-only setup isn't
+         *     blocked for a testnet key), else testnet — see resolve_active_network.
+         */
+        get: operations["preflight_api_preflight_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/live/wallet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Wallet */
+        get: operations["wallet_api_live_wallet_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/live/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Live Runs
+         * @description Currently-running agents (status == 'running').
+         */
+        get: operations["live_runs_api_live_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/archetypes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Archetypes
+         * @description Registered scaffold archetypes — the config-form dropdown source of truth.
+         */
+        get: operations["archetypes_api_archetypes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/configs/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Validate Config */
+        post: operations["validate_config_api_configs_validate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/configs/library": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Library
+         * @description List saved configs in a directory (default: the UI library) with metadata.
+         *
+         *     Invalid files are still listed (valid=False) so they can be deleted/fixed.
+         */
+        get: operations["list_library_api_configs_library_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/configs/library/item": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Library Item
+         * @description The canonical config for one library entry — used to load it into the form.
+         */
+        get: operations["get_library_item_api_configs_library_item_get"];
+        put?: never;
+        post?: never;
+        /** Delete Library Item */
+        delete: operations["delete_library_item_api_configs_library_item_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/launch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Launch Run */
+        post: operations["launch_run_api_runs_launch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/batch/launch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Launch Batch */
+        post: operations["launch_batch_api_batch_launch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Jobs */
+        get: operations["list_jobs_api_jobs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Job */
+        get: operations["get_job_api_jobs__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{job_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Job
+         * @description Stop a continuous (watch) job. One-shot runs aren't stoppable mid-run.
+         */
+        post: operations["stop_job_api_jobs__job_id__stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{job_id}/wake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Wake Job
+         * @description Force a continuous (watch) agent to evaluate now, instead of waiting for its next
+         *     price-move/timer wake. Works while the agent is sleeping (the 'idle' badge) — that's the
+         *     point. The stored status stays 'running' (alive) across wakes, so gate on that, not on the
+         *     display status.
+         */
+        post: operations["wake_job_api_jobs__job_id__wake_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/watch/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Watch Start
+         * @description Launch a fleet as a detached background daemon (survives a dashboard restart).
+         *
+         *     Scoped to the selected `names` (or the whole dir if none). `continuous=True` runs it
+         *     under `--watch` (re-evaluates on price-move/timer until stopped); `continuous=False`
+         *     runs the fleet once end-to-end in the background (`--background`), then exits.
+         */
+        post: operations["watch_start_api_watch_start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/watch/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Watch Stop */
+        post: operations["watch_stop_api_watch_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/watch/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Watch Status */
+        get: operations["watch_status_api_watch_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/live/redeem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Live Redeem
+         * @description Claim collateral from a resolved winning position. Real on-chain tx (REAL money on
+         *     mainnet) — the sidecar gates it on ALLOW_TRADES (+ ALLOW_MAINNET on mainnet).
+         */
+        post: operations["live_redeem_api_live_redeem_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/live/liquidate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Live Liquidate
+         * @description Reclaim collateral from an expired market across the given outcomes. Real on-chain
+         *     tx, gated by the sidecar exactly like redeem.
+         */
+        post: operations["live_liquidate_api_live_liquidate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sidecar/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sidecar Status */
+        get: operations["sidecar_status_api_sidecar_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sidecar/networks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sidecar Networks
+         * @description Which networks have credentials configured (booleans only — never the secrets),
+         *     whether mainnet trading is permitted, and which chain the sidecar is on right now.
+         */
+        get: operations["sidecar_networks_api_sidecar_networks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sidecar/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sidecar Start
+         * @description Spawn the TS sidecar process (reads its own secrets) so balances/positions load.
+         *
+         *     `req.network` picks the chain (testnet/mainnet); the sidecar reads the matching
+         *     wallet key + API key from the harness env. Swapping the network is blocked while a
+         *     live run is active, so an in-flight live trade can't be moved onto another chain.
+         */
+        post: operations["sidecar_start_api_sidecar_start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sidecar/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sidecar Stop */
+        post: operations["sidecar_stop_api_sidecar_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Credentials
+         * @description Set wallet/API credentials from the dashboard so a user never has to hand-edit `.env`.
+         *
+         *     Writes into THIS process's env (so the next preflight / sidecar start reads them by name)
+         *     and persists to the git-ignored, 0600 `data/credentials.json`. Returns booleans only — the
+         *     secrets are never echoed back. The protected harness<->sidecar wire is unchanged; the
+         *     frontend re-runs `GET /api/preflight` after this to validate the keys live.
+         */
+        post: operations["set_credentials_api_credentials_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/credentials/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Credentials Status
+         * @description Which credentials are configured (booleans only — never the secrets). Unauthenticated,
+         *     same posture as `/sidecar/networks`.
+         */
+        get: operations["credentials_status_api_credentials_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/credentials/generate-testnet-wallet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generate Testnet Wallet
+         * @description Mint a fresh throwaway testnet private key for the user to save. NOT persisted here — it
+         *     only takes effect once POSTed back via `/credentials`. The derived address appears from the
+         *     sidecar `/health` after it starts.
+         */
+        post: operations["generate_testnet_wallet_api_credentials_generate_testnet_wallet_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/credentials/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Credentials
+         * @description Read-only "do these creds work?" probe for one target. For `testnet`/`mainnet`: authenticate
+         *     the API key against the Delphi REST API (the programmatic form of FUNDING.md's
+         *     `curl -H X-API-Key .../markets`). For `openrouter`: authenticate the LLM key via OpenRouter's
+         *     `GET /key`. Tests the key the user is typing (`api_key`) if given, else whatever is already
+         *     configured. No secrets are persisted or echoed.
+         */
+        post: operations["test_credentials_api_credentials_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/competition/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Competition Status
+         * @description The single gate signal the UI reads: are creds set, is the sidecar up, does a
+         *     roster already exist, and what's each agent's run state. Unauthenticated (booleans +
+         *     public status only), same posture as `/credentials/status`.
+         */
+        get: operations["competition_status_api_competition_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/competition/launch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Launch Competition
+         * @description Validate the roster, enforce the ≤1-live rule, bring the sidecar up, refuse the launch
+         *     if a live agent can't cover the fleet starting capital, then persist each agent to the
+         *     roster dir and start one detached watch daemon per agent plus the settle/mark loop.
+         *     Network and starting capital are fleet-level (stamped onto every agent here) so the
+         *     competition is a fair, single-chain race.
+         */
+        post: operations["launch_competition_api_competition_launch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/competition/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Competition
+         * @description Stop every agent daemon and the settle/mark loop. The roster YAML is kept so the
+         *     competition can be resumed.
+         */
+        post: operations["stop_competition_api_competition_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/competition/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset Competition
+         * @description Full wipe — the irreversible counterpart to `/stop`. Stops every agent daemon and the
+         *     settle/mark loop, then deletes ALL competition data: trajectory rows (runs/steps/trades/
+         *     equity), the saved roster YAML, per-agent runtime files, and curated journals. Credentials
+         *     are deliberately kept, so the resulting empty status sends the gate back to the roster
+         *     builder (or the credential wizard, if creds also happen to be gone).
+         */
+        post: operations["reset_competition_api_competition_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/competition/agents/{name}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Agent
+         * @description (Re)start one agent from the saved roster. Revives the shared sidecar and the
+         *     settle/mark loop too, so a restart after a full stop restores mark-to-market — not just
+         *     the agent process (a per-agent start is the only restart path once a roster exists).
+         */
+        post: operations["start_agent_api_competition_agents__name__start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/competition/agents/{name}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop Agent */
+        post: operations["stop_agent_api_competition_agents__name__stop_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -192,6 +849,24 @@ export interface components {
             /** Tx Hash */
             tx_hash?: string | null;
         };
+        /** AgentStatusItem */
+        AgentStatusItem: {
+            /** Name */
+            name: string;
+            /** Mode */
+            mode: string;
+            /** Network */
+            network: string;
+            /** Running */
+            running: boolean;
+            /** Pid */
+            pid?: number | null;
+        };
+        /** ArchetypesResponse */
+        ArchetypesResponse: {
+            /** Archetypes */
+            archetypes: string[];
+        };
         /** CalibrationBin */
         CalibrationBin: {
             /** Lower */
@@ -204,6 +879,19 @@ export interface components {
             observed: number | null;
             /** Count */
             count: number;
+        };
+        /** CompetitionStatus */
+        CompetitionStatus: {
+            /** Credentials Configured */
+            credentials_configured: boolean;
+            /** Sidecar Up */
+            sidecar_up: boolean;
+            /** Roster Exists */
+            roster_exists: boolean;
+            /** Settle Mark Running */
+            settle_mark_running: boolean;
+            /** Agents */
+            agents?: components["schemas"]["AgentStatusItem"][];
         };
         /**
          * ConfigSummary
@@ -241,6 +929,71 @@ export interface components {
             /** Run Ids */
             run_ids: string[];
         };
+        /**
+         * CredentialsRequest
+         * @description Set credentials from the dashboard. All fields optional so the form can save just one
+         *     network (or only the LLM key). Empty/omitted fields are left unchanged; secrets are written
+         *     to the dashboard-owned store + this process's env, never echoed back.
+         */
+        CredentialsRequest: {
+            /** Testnet Api Key */
+            testnet_api_key?: string | null;
+            /** Testnet Wallet Key */
+            testnet_wallet_key?: string | null;
+            /** Mainnet Api Key */
+            mainnet_api_key?: string | null;
+            /** Mainnet Wallet Key */
+            mainnet_wallet_key?: string | null;
+            /** Openrouter Api Key */
+            openrouter_api_key?: string | null;
+            /** Allow Mainnet */
+            allow_mainnet?: boolean | null;
+        };
+        /** CredentialsSaveResult */
+        CredentialsSaveResult: {
+            status: components["schemas"]["CredentialsStatus"];
+        };
+        /**
+         * CredentialsStatus
+         * @description Booleans only — never secret values (mirrors NetworksInfo's posture).
+         */
+        CredentialsStatus: {
+            /** Testnet Configured */
+            testnet_configured: boolean;
+            /** Mainnet Configured */
+            mainnet_configured: boolean;
+            /** Openrouter Configured */
+            openrouter_configured: boolean;
+            /** Mainnet Allowed */
+            mainnet_allowed: boolean;
+        };
+        /**
+         * CredentialsTestRequest
+         * @description Read-only "do these creds work?" check for one network. `api_key` is the value to test
+         *     (the one being typed, not yet saved); omit it to test whatever's already configured.
+         */
+        CredentialsTestRequest: {
+            /** Network */
+            network: string;
+            /** Api Key */
+            api_key?: string | null;
+        };
+        /** CredentialsTestResult */
+        CredentialsTestResult: {
+            /** Network */
+            network: string;
+            /** Ok */
+            ok: boolean;
+            /** Status */
+            status: string;
+            /** Detail */
+            detail: string;
+        };
+        /** DeleteResponse */
+        DeleteResponse: {
+            /** Deleted */
+            deleted: string;
+        };
         /** EquityPoint */
         EquityPoint: {
             /** Index */
@@ -253,6 +1006,18 @@ export interface components {
             realized_pnl: number;
             /** Cumulative Pnl */
             cumulative_pnl: number;
+        };
+        /** FieldError */
+        FieldError: {
+            /** Loc */
+            loc: string;
+            /** Msg */
+            msg: string;
+        };
+        /** GenerateWalletResult */
+        GenerateWalletResult: {
+            /** Wallet Key */
+            wallet_key: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -271,6 +1036,90 @@ export interface components {
             sidecar_base_url: string;
             /** Configs Dir */
             configs_dir: string;
+        };
+        /** JobInfo */
+        JobInfo: {
+            /** Job Id */
+            job_id: string;
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
+            /** Mode */
+            mode?: string | null;
+            /** Status */
+            status: string;
+            /** Run Id */
+            run_id?: string | null;
+            /**
+             * Run Ids
+             * @default []
+             */
+            run_ids: string[];
+            /** Error */
+            error?: string | null;
+            /** Last Wake Error */
+            last_wake_error?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+        };
+        /** LaunchBatchRequest */
+        LaunchBatchRequest: {
+            /** Configs Dir */
+            configs_dir?: string | null;
+            /** Names */
+            names?: string[] | null;
+            /** Live */
+            live?: string | null;
+            /**
+             * All Paper
+             * @default false
+             */
+            all_paper: boolean;
+            /**
+             * Continuous
+             * @default false
+             */
+            continuous: boolean;
+        };
+        /** LaunchCompetitionRequest */
+        LaunchCompetitionRequest: {
+            /** Agents */
+            agents: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Network
+             * @default testnet
+             * @enum {string}
+             */
+            network: "testnet" | "mainnet";
+            /**
+             * Mainnet Ack
+             * @default false
+             */
+            mainnet_ack: boolean;
+            /**
+             * Starting Capital Usdc
+             * @default 10000
+             */
+            starting_capital_usdc: number;
+        };
+        /** LaunchRunRequest */
+        LaunchRunRequest: {
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            };
+            /**
+             * Continuous
+             * @default false
+             */
+            continuous: boolean;
+            /** Max Cycles */
+            max_cycles?: number | null;
         };
         /** LeaderboardDecision */
         LeaderboardDecision: {
@@ -386,6 +1235,110 @@ export interface components {
             /** Pct */
             pct: number;
         };
+        /** LibraryConfig */
+        LibraryConfig: {
+            /** Name */
+            name: string;
+            /** File */
+            file: string;
+            /** Path */
+            path: string;
+            /** Agent Name */
+            agent_name?: string | null;
+            /** Archetype */
+            archetype?: string | null;
+            /** Network */
+            network?: string | null;
+            /** Mode */
+            mode?: string | null;
+            /** Mainnet Ack */
+            mainnet_ack?: boolean | null;
+            /** Model Identifier */
+            model_identifier?: string | null;
+            /** Config Hash */
+            config_hash?: string | null;
+            /**
+             * Valid
+             * @default true
+             */
+            valid: boolean;
+            /** Error */
+            error?: string | null;
+        };
+        /** LibraryConfigDetail */
+        LibraryConfigDetail: {
+            /** Name */
+            name: string;
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            };
+        };
+        /** LibraryListResponse */
+        LibraryListResponse: {
+            /** Dir */
+            dir: string;
+            /** Configs */
+            configs: components["schemas"]["LibraryConfig"][];
+        };
+        /** LiquidateActionResult */
+        LiquidateActionResult: {
+            /** Transaction Hash */
+            transaction_hash: string;
+            /** Market Address */
+            market_address: string;
+            /** Total Tokens Out Usdc */
+            total_tokens_out_usdc: number;
+        };
+        /** LiquidateRequest */
+        LiquidateRequest: {
+            /** Market Address */
+            market_address: string;
+            /** Outcome Indices */
+            outcome_indices: number[];
+        };
+        /**
+         * NetworksInfo
+         * @description Booleans only — never secret values. Drives the UI's network selector.
+         */
+        NetworksInfo: {
+            /** Testnet Configured */
+            testnet_configured: boolean;
+            /** Mainnet Configured */
+            mainnet_configured: boolean;
+            /** Mainnet Allowed */
+            mainnet_allowed: boolean;
+            /** Current Network */
+            current_network?: string | null;
+        };
+        /**
+         * PreflightResult
+         * @description Launch-gate credential check for the active network (see harness.delphi.preflight).
+         */
+        PreflightResult: {
+            /** Ok */
+            ok: boolean;
+            /** Network */
+            network: string;
+            /** Status */
+            status: string;
+            /** Detail */
+            detail: string;
+        };
+        /** RedeemActionResult */
+        RedeemActionResult: {
+            /** Transaction Hash */
+            transaction_hash: string;
+            /** Market Address */
+            market_address: string;
+            /** Tokens Out Usdc */
+            tokens_out_usdc: number;
+        };
+        /** RedeemRequest */
+        RedeemRequest: {
+            /** Market Address */
+            market_address: string;
+        };
         /** RunMetrics */
         RunMetrics: {
             /** Run Id */
@@ -450,6 +1403,70 @@ export interface components {
             /** Tags */
             tags: string[];
         };
+        /** SaveConfigRequest */
+        SaveConfigRequest: {
+            /** Name */
+            name: string;
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            };
+        };
+        /** SaveConfigResponse */
+        SaveConfigResponse: {
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Config Hash */
+            config_hash: string;
+        };
+        /** SidecarStartRequest */
+        SidecarStartRequest: {
+            /**
+             * Allow Trades
+             * @default false
+             */
+            allow_trades: boolean;
+            /** Network */
+            network?: string | null;
+        };
+        /** SidecarStatus */
+        SidecarStatus: {
+            /** Running */
+            running: boolean;
+            /** Healthy */
+            healthy: boolean;
+            /** Pid */
+            pid?: number | null;
+            /** Base Url */
+            base_url?: string | null;
+            /** Message */
+            message?: string | null;
+        };
+        /** ValidateRequest */
+        ValidateRequest: {
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            };
+        };
+        /** ValidateResponse */
+        ValidateResponse: {
+            /** Valid */
+            valid: boolean;
+            /** Config Hash */
+            config_hash?: string | null;
+            /** Canonical */
+            canonical?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Errors
+             * @default []
+             */
+            errors: components["schemas"]["FieldError"][];
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -462,6 +1479,64 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** WalletInfo */
+        WalletInfo: {
+            /** Available */
+            available: boolean;
+            /** Error */
+            error?: string | null;
+            /** Network */
+            network?: string | null;
+            /** Wallet Address */
+            wallet_address?: string | null;
+            /** Eth */
+            eth?: number | null;
+            /** Token */
+            token?: number | null;
+            /**
+             * Positions
+             * @default []
+             */
+            positions: components["schemas"]["WalletPosition"][];
+        };
+        /** WalletPosition */
+        WalletPosition: {
+            /** Market Address */
+            market_address: string;
+            /** Outcome Idx */
+            outcome_idx: number;
+            /** Outcome Label */
+            outcome_label?: string | null;
+            /** Shares */
+            shares: number;
+            /** Value Usdc */
+            value_usdc?: number | null;
+            /** Market Status */
+            market_status?: string | null;
+            /** Market Question */
+            market_question?: string | null;
+            /** Market Url */
+            market_url?: string | null;
+            /**
+             * Redeemable
+             * @default false
+             */
+            redeemable: boolean;
+            /**
+             * Liquidatable
+             * @default false
+             */
+            liquidatable: boolean;
+            /** Won */
+            won?: boolean | null;
+        };
+        /** WatchStatus */
+        WatchStatus: {
+            /** Running */
+            running: boolean;
+            /** Pid */
+            pid?: number | null;
         };
     };
     responses: never;
@@ -508,6 +1583,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConfigSummary"][];
+                };
+            };
+        };
+    };
+    save_config_api_configs_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveConfigRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaveConfigResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -666,6 +1776,969 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LeaderboardPosition"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preflight_api_preflight_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreflightResult"];
+                };
+            };
+        };
+    };
+    wallet_api_live_wallet_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletInfo"];
+                };
+            };
+        };
+    };
+    live_runs_api_live_runs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunSummary"][];
+                };
+            };
+        };
+    };
+    archetypes_api_archetypes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchetypesResponse"];
+                };
+            };
+        };
+    };
+    validate_config_api_configs_validate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ValidateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_library_api_configs_library_get: {
+        parameters: {
+            query?: {
+                dir?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_library_item_api_configs_library_item_get: {
+        parameters: {
+            query: {
+                name: string;
+                dir?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryConfigDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_library_item_api_configs_library_item_delete: {
+        parameters: {
+            query: {
+                name: string;
+                dir?: string | null;
+            };
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    launch_run_api_runs_launch_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LaunchRunRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    launch_batch_api_batch_launch_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LaunchBatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_jobs_api_jobs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobInfo"][];
+                };
+            };
+        };
+    };
+    get_job_api_jobs__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_job_api_jobs__job_id__stop_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    wake_job_api_jobs__job_id__wake_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    watch_start_api_watch_start_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LaunchBatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    watch_stop_api_watch_stop_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    watch_status_api_watch_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchStatus"];
+                };
+            };
+        };
+    };
+    live_redeem_api_live_redeem_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RedeemRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RedeemActionResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    live_liquidate_api_live_liquidate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LiquidateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiquidateActionResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sidecar_status_api_sidecar_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SidecarStatus"];
+                };
+            };
+        };
+    };
+    sidecar_networks_api_sidecar_networks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetworksInfo"];
+                };
+            };
+        };
+    };
+    sidecar_start_api_sidecar_start_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SidecarStartRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SidecarStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sidecar_stop_api_sidecar_stop_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SidecarStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_credentials_api_credentials_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CredentialsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialsSaveResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    credentials_status_api_credentials_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialsStatus"];
+                };
+            };
+        };
+    };
+    generate_testnet_wallet_api_credentials_generate_testnet_wallet_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenerateWalletResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_credentials_api_credentials_test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CredentialsTestRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialsTestResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    competition_status_api_competition_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompetitionStatus"];
+                };
+            };
+        };
+    };
+    launch_competition_api_competition_launch_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LaunchCompetitionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompetitionStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_competition_api_competition_stop_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompetitionStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_competition_api_competition_reset_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompetitionStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_agent_api_competition_agents__name__start_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompetitionStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_agent_api_competition_agents__name__stop_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompetitionStatus"];
                 };
             };
             /** @description Validation Error */

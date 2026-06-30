@@ -3,9 +3,10 @@ import { api } from "./api";
 import { DetailDrawer } from "./components/DetailDrawer";
 import { HeroChart, type Metric } from "./components/HeroChart";
 import { Standings } from "./components/Standings";
+import { ThemeToggle } from "./components/ThemeToggle";
 import { useAsync } from "./hooks";
 import { clipRows, seriesDomain, useReplay, type ReplayState } from "./replay";
-import type { LeaderboardRow } from "./types";
+import type { AgentStatusItem, LeaderboardRow } from "./types";
 
 const SPEEDS = [1, 4, 8, 16];
 
@@ -20,6 +21,10 @@ function fmtPlayhead(t: number): string {
 
 export function Leaderboard() {
   const board = useAsync(() => api.leaderboard(), [], 5000); // live: poll every 5s
+  // Competition control surface — if the status route errors (e.g. a stripped-down read
+  // deployment), `comp.error` is set and we render no controls.
+  const comp = useAsync(() => api.competitionStatus(), [], 5000);
+  const control = comp.error ? null : comp.data;
   const [metric, setMetric] = useState<Metric>("usd"); // USDC is the primary view; % is secondary
   const [selected, setSelected] = useState<LeaderboardRow | null>(null);
 
@@ -45,17 +50,24 @@ export function Leaderboard() {
   return (
     <div className="page">
       <header className="topbar">
-        <div className="brand">
-          <span className="brand-mark">◆</span>
-          <span>Gensyn Delphi — Agent Leaderboard</span>
+        <div className="topbar-row">
+          <div className="brand">
+            <span className="brand-mark">◆</span>
+            <span>Gensyn Delphi — Agent Leaderboard</span>
+          </div>
+          <ThemeToggle />
         </div>
         <div className="brand-sub muted small">
-          {full.length} agents competing live on mainnet · updates as outcomes resolve
+          {full.length} agents competing on Delphi markets · updates as outcomes resolve
         </div>
       </header>
 
       {board.error && <div className="errorbox">⚠ {board.error}</div>}
       {board.loading && !full.length && <div className="muted pad">Loading leaderboard…</div>}
+
+      {control && (control.agents?.length ?? 0) > 0 && (
+        <AgentControls status={control} onChange={comp.reload} />
+      )}
 
       <section className="card hero">
         <div className="hero-head">
@@ -85,8 +97,135 @@ export function Leaderboard() {
 
       {selected && <DetailDrawer row={selected} onClose={() => setSelected(null)} />}
 
-      <footer className="pagefoot muted small">Read-only public demo · Powered by Gensyn Delphi</footer>
+      <footer className="pagefoot muted small">Powered by Gensyn Delphi</footer>
     </div>
+  );
+}
+
+function AgentControls({
+  status,
+  onChange,
+}: {
+  status: { agents?: AgentStatusItem[]; settle_mark_running: boolean };
+  onChange: () => void;
+}) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const agents = status.agents ?? [];
+  const running = agents.filter((a) => a.running).length;
+
+  async function act(key: string, fn: () => Promise<unknown>) {
+    setBusy(key);
+    setErr(null);
+    try {
+      await fn();
+      onChange();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  // Irreversible wipe: on success a full reload re-runs the SetupGate status check, which now
+  // sees no roster and drops back to the roster builder (or credential wizard if creds vanished).
+  async function doReset() {
+    setBusy("reset");
+    setErr(null);
+    try {
+      await api.resetCompetition();
+      window.location.reload();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+      setConfirmReset(false);
+      setBusy(null);
+    }
+  }
+
+  return (
+    <section className="card">
+      <div className="hero-head">
+        <h2 style={{ margin: 0 }}>Agents</h2>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button
+            className="btn btn-danger"
+            // Also enabled when only the settle/mark loop is left running, so it can be stopped too.
+            disabled={busy !== null || (running === 0 && !status.settle_mark_running)}
+            onClick={() => void act("all", () => api.stopCompetition())}
+          >
+            {busy === "all" ? "Stopping…" : "Stop all"}
+          </button>
+          <button
+            className="btn"
+            disabled={busy !== null}
+            onClick={() => setConfirmReset(true)}
+          >
+            Reset competition
+          </button>
+        </div>
+      </div>
+
+      {confirmReset && (
+        <div className="banner" style={{ borderColor: "var(--neg)", color: "var(--text)" }}>
+          <strong>Reset this competition?</strong> This permanently deletes <strong>all agents,
+          runs, trades and portfolio history</strong> from the current competition and returns you
+          to the setup screen. This cannot be undone. (Your saved credentials are kept.)
+          <div style={{ marginTop: 10, display: "flex", gap: 8 }}>
+            <button className="btn btn-danger" disabled={busy !== null} onClick={() => void doReset()}>
+              {busy === "reset" ? "Resetting…" : "Yes, delete everything"}
+            </button>
+            <button
+              className="btn"
+              disabled={busy !== null}
+              onClick={() => setConfirmReset(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="banner small">
+        ⓘ {running} of {agents.length} agents running in the background
+        {status.settle_mark_running ? " · settle/mark loop active" : ""}. They keep trading until
+        stopped — closing this tab does not stop them.
+      </div>
+      <table className="standings">
+        <tbody>
+          {agents.map((a) => (
+            <tr key={a.name}>
+              <td>
+                <span className={`live-dot ${a.running ? "" : "idle"}`} /> {a.name}
+              </td>
+              <td className="muted small">
+                {a.mode} · {a.network}
+                {a.running && a.pid ? ` · pid ${a.pid}` : ""}
+              </td>
+              <td style={{ textAlign: "right" }}>
+                {a.running ? (
+                  <button
+                    className="btn"
+                    disabled={busy !== null}
+                    onClick={() => void act(a.name, () => api.agentStop(a.name))}
+                  >
+                    {busy === a.name ? "…" : "Stop"}
+                  </button>
+                ) : (
+                  <button
+                    className="btn"
+                    disabled={busy !== null}
+                    onClick={() => void act(a.name, () => api.agentStart(a.name))}
+                  >
+                    {busy === a.name ? "…" : "Start"}
+                  </button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {err ? <div className="errorbox" style={{ marginTop: 10 }}>⚠ {err}</div> : null}
+    </section>
   );
 }
 

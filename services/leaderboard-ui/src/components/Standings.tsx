@@ -19,6 +19,7 @@ export function Standings({
           <th>Scaffold</th>
           <th className="num">Value</th>
           <th className="num">Return</th>
+          <th className="num">Open</th>
           <th className="num">Win</th>
           <th className="num">Brier</th>
         </tr>
@@ -38,6 +39,7 @@ export function Standings({
             <td className="muted small">{r.archetype}</td>
             <td className="num">{usd(r.current_value_usdc)}</td>
             <td className={`num ${signClass(r.pct_return)}`}>{pctPoints(r.pct_return)}</td>
+            <td className="num">{r.open_positions?.length ?? 0}</td>
             <td className="num">{ratio(r.win_rate)}</td>
             <td className="num">{r.brier == null ? "—" : r.brier.toFixed(3)}</td>
           </tr>

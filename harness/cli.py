@@ -262,7 +262,7 @@ def _cmd_watch(args: argparse.Namespace) -> int:
     # --foreground: run the loop attached (the daemon body / systemd ExecStart).
     import signal
 
-    from harness import runner, watcher
+    from harness import runner, watcher, wallets
     from harness.delphi.client import DelphiError
 
     def _on_term(*_):  # SIGTERM -> clean shutdown, same path as Ctrl-C
@@ -270,8 +270,13 @@ def _cmd_watch(args: argparse.Namespace) -> int:
 
     signal.signal(signal.SIGTERM, _on_term)
 
+    # Pooled-wallet routing: if this agent carries a `wallet` label present in the manifest,
+    # point its watcher at that wallet's dedicated sidecar 
+    entry = wallets.resolve(config.wallet, wallets.load_manifest())
+    base_url = entry.base_url if entry else None
+
     try:
-        results = watcher.watch(config, max_cycles=args.max_cycles)
+        results = watcher.watch(config, max_cycles=args.max_cycles, base_url=base_url)
         print(f"watch: finished after {len(results)} evaluation(s)")
         return EXIT_OK
     except KeyboardInterrupt:
@@ -795,12 +800,12 @@ def _cmd_dashboard(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-# leaderboard-serve (public read-only competition site) — detachable bundle
+# leaderboard-serve (guided local competition host) — detachable bundle
 def _cmd_leaderboard_serve(args: argparse.Namespace) -> int:
     try:
         import uvicorn
 
-        from harness.leaderboard.app import create_public_app
+        from harness.leaderboard.app import create_leaderboard_app
     except ModuleNotFoundError as e:
         print(
             f"leaderboard-serve requires the 'dashboard' extra (fastapi + uvicorn): {e}",
@@ -809,9 +814,10 @@ def _cmd_leaderboard_serve(args: argparse.Namespace) -> int:
         print("install it with:  uv sync --extra dashboard", file=sys.stderr)
         return EXIT_RUNTIME
 
-    app = create_public_app(db_path=args.db)
+    app = create_leaderboard_app(db_path=args.db, configs_dir=args.configs_dir)
     print(
-        f"leaderboard: http://{args.host}:{args.port}  (db={args.db}, READ-ONLY public site)"
+        f"leaderboard: http://{args.host}:{args.port}  "
+        f"(db={args.db}, guided local competition host)"
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return EXIT_OK
@@ -982,13 +988,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     plbs = sub.add_parser(
         "leaderboard-serve",
-        help="Serve the PUBLIC read-only leaderboard site (only read + leaderboard routes)",
+        help="Serve the guided local competition host (credentials wizard + roster builder + board)",
     )
     plbs.add_argument("--host", default="127.0.0.1", help="bind host (default 127.0.0.1)")
     plbs.add_argument("--port", type=int, default=8100, help="bind port (default 8100)")
     plbs.add_argument(
         "--db", default="./data/leaderboard.db",
-        help="competition DB to read (default data/leaderboard.db)",
+        help="competition DB (default data/leaderboard.db)",
+    )
+    plbs.add_argument(
+        "--configs-dir", dest="configs_dir", default="./configs/leaderboard",
+        help="roster dir (default configs/leaderboard)",
     )
     plbs.set_defaults(func=_cmd_leaderboard_serve)
 

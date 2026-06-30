@@ -14,8 +14,12 @@ from harness.delphi.client import (
     Market,
 )
 from harness.executor import Fill, LiveExecutor, PaperExecutor, VirtualPortfolio
-from harness.llm.base import Decision, LLMClient
-from harness.metrics import mark_to_market, reconstruct_portfolio_state
+from harness.llm.base import Decision, LLMClient, LLMRateLimitError
+from harness.metrics import (
+    mark_to_market,
+    open_positions_from_trades,
+    reconstruct_portfolio_state,
+)
 from harness.scaffolds import get_scaffold
 from harness.scaffolds.base import Scaffold
 from harness.store.repository import Repository
@@ -53,6 +57,7 @@ class RunResult:
     final_pnl_usdc: Optional[float]
     export_path: Optional[str] = None
     notes: list[str] = field(default_factory=list)
+    error: Optional[str] = None
 
 
 def _market_by_id(markets: list[Market], market_id: str) -> Optional[Market]:
@@ -90,20 +95,22 @@ def _think(
     model_identifier: str,
     temperature: float,
     max_tokens: int,
+    web_search: bool = False,
 ) -> tuple[Decision, str, dict[str, Any], bool, Optional[str]]:
     """LLM call + parse, with one validate-and-retry, then fall back to hold.
     """
 
-    def call(u: str):
+    def call(u: str, *, use_web_search: bool):
         return llm.complete(
             system,
             u,
             model_identifier=model_identifier,
             temperature=temperature,
             max_tokens=max_tokens,
+            web_search=use_web_search,
         )
 
-    result = call(user)
+    result = call(user, use_web_search=web_search)
     decision = scaffold.parse_decision(result.text)
     retried = False
     first_attempt_raw: Optional[str] = None
@@ -116,11 +123,22 @@ def _think(
             + "\n\nIMPORTANT: your previous response could not be parsed. "
             "Respond with ONLY the JSON object, no prose, no code fences."
         )
-        result = call(nudge)
+        # Retry WITHOUT web search. A reasoning model can spend its whole generation budget
+        # on searching + reasoning and return EMPTY content; re-searching just repeats that
+        # failure (and re-bills the searches). Dropping the tool frees the budget to emit the
+        # JSON it already has the context to produce.
+        result = call(nudge, use_web_search=False)
         usage = _merge_usage(usage, result.usage)
         decision = scaffold.parse_decision(result.text)
     if decision is None:
-        decision = Decision(action="hold", reasoning="unparseable model output")
+        # Distinguish "model said nothing" (budget exhausted on reasoning/web-search) from
+        # "model said something we couldn't parse" — the two need different operator fixes.
+        reason = (
+            "model returned no content (likely exhausted token budget on reasoning/web-search)"
+            if not result.text.strip()
+            else "unparseable model output"
+        )
+        decision = Decision(action="hold", reasoning=reason)
     return decision, result.text, usage, retried, first_attempt_raw
 
 
@@ -219,6 +237,13 @@ def run(
         portfolio = VirtualPortfolio(starting_cash=starting_capital)
         if config.mode == "paper":
             _seed_paper_portfolio(repo, config, portfolio, current_run_id=run_id)
+        else:
+            # A live run's cash is the chain (health.token), but on-chain positions carry
+            # no cost basis — so seed the agent's currently-held positions from the store.
+            # Without this a restarted/woken live agent is blind to what it already holds:
+            # the decision prompt would show no positions, and the per-market position cap
+            # would count from zero (lettable over-fill across wakes). Cash is untouched.
+            _seed_live_portfolio(repo, config, portfolio)
         executor = (
             PaperExecutor(portfolio)
             if config.mode == "paper"
@@ -251,6 +276,10 @@ def run(
 
                 # OBSERVE
                 markets = scaffold.select_markets(client)
+                # Always observe markets the agent already holds, even if they fall outside
+                # the scaffold's top-N selection, so it can assess (e.g. hold) existing
+                # positions instead of being blind to them.
+                markets = _include_held_markets(client, markets, portfolio)
                 if config.mode == "live":
                     # Re-probe the chain each step — and re-assert the network, so a sidecar
                     # restarted out-of-band onto a different chain mid-run can't keep trading
@@ -279,6 +308,7 @@ def run(
                     model_identifier=model_identifier,
                     temperature=config.model.temperature,
                     max_tokens=config.model.max_tokens,
+                    web_search=config.model.web_search,
                 )
                 latency_ms = int((time.monotonic() - t0) * 1000)
 
@@ -433,11 +463,23 @@ def run(
                     trade=trade_row,
                 )
                 _write_snapshot(repo, run_id, portfolio, markets, realized_pnl_usdc=realized_to_date)
+        except LLMRateLimitError as e:
+            # The LLM provider throttled us (429) past the client's retries. This is
+            # transient, not a real fault: record the wake as failed but label it clearly so
+            # a continuous agent surfaces "rate-limited, will retry" rather than a buried crash.
+            err = f"LLM provider rate-limited the request (429): {e}"
+            repo.finalize_run(run_id, "failed", error=err)
+            notes.append(f"run skipped — {err} (transient; retries on the next wake)")
+            return RunResult(
+                run_id, "failed", config.mode, trades_done, None, notes=notes, error=err
+            )
         except Exception as e:  # noqa: BLE001 — a crashed run must leave a consistent record
             err = f"{type(e).__name__}: {e}"
             repo.finalize_run(run_id, "failed", error=err)
             notes.append(f"run failed: {err}")
-            return RunResult(run_id, "failed", config.mode, trades_done, None, notes=notes)
+            return RunResult(
+                run_id, "failed", config.mode, trades_done, None, notes=notes, error=err
+            )
 
         # FINALIZE
         final_pnl: Optional[float] = None
@@ -486,6 +528,58 @@ def _seed_paper_portfolio(
             "paper portfolio replay failed for %s: %s: %s",
             config.agent.name, type(e).__name__, e,
         )
+
+
+def _seed_live_portfolio(
+    repo: Repository,
+    config: HarnessConfig,
+    portfolio: VirtualPortfolio,
+) -> None:
+    """Seed a live run's VirtualPortfolio with the agent's currently-held positions
+    (shares + store-derived cost basis) so the decision prompt and the per-market position
+    cap both reflect what the wallet already holds. Cash is deliberately NOT set — the chain
+    (`health.token`) is the source of truth for a live run's spendable USDC; only positions
+    need the store, since on-chain positions carry no cost basis. Open == filled & unsettled
+    buys. Best-effort: seeding must never block a run."""
+    try:
+        trades = [
+            t.model_dump()
+            for t in repo.get_agent_trades(config.agent.name, status="filled", settled=False)
+        ]
+        for (mkt, idx), pos in open_positions_from_trades(trades).items():
+            # `mkt` is already lowercased by open_positions_from_trades; VirtualPortfolio
+            # keys are lowercase too, so a raw `market.id` lookup later resolves it.
+            portfolio.positions[(mkt, idx)] = {"shares": pos["shares"], "cost": pos["cost_usdc"]}
+            portfolio.invested[mkt] = portfolio.invested.get(mkt, 0.0) + pos["cost_usdc"]
+    except Exception as e:  # noqa: BLE001 — seeding is auxiliary, never fatal
+        logger.warning(
+            "live portfolio seed failed for %s: %s: %s",
+            config.agent.name, type(e).__name__, e,
+        )
+
+
+def _include_held_markets(
+    client: DelphiClientProtocol,
+    markets: list[Market],
+    portfolio: VirtualPortfolio,
+) -> list[Market]:
+    """Append any held-but-unselected markets to the observed set so the agent always sees
+    positions it holds. Held market ids come from the (seeded) portfolio; each missing one is
+    fetched with prices. Best-effort: a held market that won't fetch (closed window, etc.) is
+    skipped — its absence never crashes the step."""
+    held = {
+        mkt for (mkt, _idx), p in portfolio.positions.items() if p.get("shares", 0.0) > 0
+    }
+    if not held:
+        return markets
+    seen = {m.id.lower() for m in markets}
+    extra: list[Market] = []
+    for mid in held - seen:
+        try:
+            extra.append(client.get_market(mid, with_prices=True))
+        except DelphiError as e:
+            logger.debug("held market %s not observable this step: %s", mid, e)
+    return markets + extra
 
 
 def _write_snapshot(
@@ -557,6 +651,7 @@ def _build_observation(
         "portfolio": portfolio.to_dict(),
         "budget_usdc": round(available_usdc, 6),
         "journal": journal,
+        "web_search": config.model.web_search,  # gates the scaffold's web-search prompt block
         "risk": {
             "max_trade_usdc": config.risk.max_trade_usdc,
             "max_position_per_market_usdc": config.risk.max_position_per_market_usdc,

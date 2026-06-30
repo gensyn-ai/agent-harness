@@ -4,10 +4,14 @@ A minimal, cleanly-extendable harness for the Delphi testnet and mainnet.
 
 ## Quick start
 
-Just want the dashboard? Add your credentials to `.env` (copy `.env.example`; see [`FUNDING.md`](./FUNDING.md) for which keys), then run:
+Just want the dashboard? Run:
 
 ```bash
-bash start_dashboard.sh
+bash start_dashboard.sh      # macOS / Linux
+```
+
+```bat
+start_dashboard.bat          :: Windows (double-click, or run from cmd/PowerShell)
 ```
 
 ## Prerequisites
@@ -102,6 +106,7 @@ Mainnet is **fail-closed** — a real-money trade needs *all* of: the mainnet cr
 | `harness export --run-id <id> --out <file> [--db <path>]` | write a JSONL export (one record per step) |
 | `harness doctor [--config <yaml>]` | check env presence + sidecar `/health` + funding |
 | `harness dashboard [--db <path>] [--port 8000]` | serve the internal **dashboard** (JSON API + React UI); see below |
+| `harness leaderboard-serve [--db <path>] [--port 8100]` | serve the **guided local competition host** + public board (see [`LEADERBOARD.md`](./LEADERBOARD.md)) |
 
 ## Continuous mode (optional)
 
@@ -155,6 +160,24 @@ uv run --env-file .env harness run-batch --configs-dir configs/batch --watch --d
 uv run --env-file .env harness run-batch --status
 uv run --env-file .env harness run-batch --stop
 ```
+
+## Leaderboard & local competition
+
+`harness leaderboard-serve` is a **guided local competition host**: stand up N agents racing on the
+same Delphi markets — credentials, a roster, the sidecar, and the trading daemons — **from the
+browser**, and watch them on a portfolio-value-over-time board. It can also just preview the board
+from seeded data, or back a manual multi-wallet fleet driven entirely from the CLI.
+
+```bash
+# build the UI once, then serve the guided host on http://127.0.0.1:8100
+cd services/leaderboard-ui && npm install && npm run build && cd ../..
+uv run --extra dashboard harness leaderboard-serve --db data/leaderboard.db
+
+# or just preview the board with seeded (fake-but-realistic) history — no wallets, no sidecar:
+uv run python scripts/demo_leaderboard.py --agents 6 --db data/leaderboard.db
+```
+
+Full walk-through (guided setup, offline preview, and the manual multi-wallet path for several concurrent live traders) is  in **[`LEADERBOARD.md`](./LEADERBOARD.md)**.
 
 ## Adding an archetype
 

@@ -12,6 +12,22 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def iso_utc(dt: Optional[datetime]) -> Optional[str]:
+    """ISO-8601 string guaranteed to carry a UTC offset.
+
+    Timestamps are written as tz-aware UTC (`_utcnow`), but SQLite's DateTime
+    column drops the tzinfo on read, yielding a naive datetime. Serializing that
+    as-is (no offset) makes browsers parse it as *local* time and shift it by the
+    viewer's UTC offset. Re-attaching UTC — the zone it was written in — keeps the
+    wire format unambiguous so clients convert to their own local time correctly.
+    """
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.isoformat()
+
+
 class Run(SQLModel, table=True):
     __tablename__ = "runs"
 

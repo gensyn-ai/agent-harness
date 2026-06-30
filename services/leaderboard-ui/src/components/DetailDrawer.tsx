@@ -5,7 +5,6 @@ import { clock, num, pctPoints, ratio, signClass, ts, usd } from "../fmt";
 import { useAsync } from "../hooks";
 import type { LeaderboardRow } from "../types";
 
-const GITHUB = "https://github.com/gensyn-ai/agent-harness";
 const DELPHI = "https://delphi.markets";
 
 function explorerTx(network: string, hash: string): string {
@@ -156,10 +155,6 @@ export function DetailDrawer({ row, onClose }: { row: LeaderboardRow; onClose: (
           Powered by{" "}
           <a href={DELPHI} target="_blank" rel="noreferrer">
             Gensyn Delphi
-          </a>{" "}
-          ·{" "}
-          <a href={GITHUB} target="_blank" rel="noreferrer">
-            agent-harness on GitHub
           </a>
           {traj.error && <span className="neg"> · failed to load run: {traj.error}</span>}
         </footer>

@@ -1,7 +1,13 @@
 import json
 from typing import Any
 
-from harness.scaffolds.base import Prompt, Scaffold, register
+from harness.scaffolds.base import (
+    Prompt,
+    Scaffold,
+    register,
+    render_held_review_block,
+    render_web_search_block,
+)
 
 """Archetype: value-betting single-market analyst.
 
@@ -86,8 +92,10 @@ class SingleMarketAnalyst(Scaffold):
                 if journal
                 else ""
             )
+            + render_web_search_block(observation)
             + f"Open markets:\n" + ("\n".join(lines) if lines else "  (none)") + "\n\n"
-            "Decide a single action now. Output ONLY the JSON object."
+            + render_held_review_block(observation)
+            + "Decide a single action now. Output ONLY the JSON object."
         )
         return Prompt(system=SYSTEM_PROMPT, user=user)
 

@@ -26,6 +26,9 @@ log) lives in the runner.
 # Prices keyed by lowercased market id -> per-outcome spot prices.
 PriceMap = dict[str, list[float]]
 
+# How finely the wake-enabled wait re-checks its events. 
+_WAKE_POLL_SLICE_SECONDS = 0.5
+
 
 def _read_prices(client: DelphiClientProtocol, market_ids: set[str]) -> PriceMap:
     """Best-effort current prices for a set of market ids.
@@ -92,6 +95,36 @@ def _log(message: str) -> None:
     print(f"watch: {message}", flush=True)
 
 
+def _wait_between_polls(
+    timeout: float,
+    *,
+    stop_event: Optional[threading.Event],
+    wake_event: Optional[threading.Event],
+    sleep: Callable[[float], None],
+    monotonic: Callable[[], float],
+) -> None:
+    """Block up to `timeout` seconds, returning early if stop or wake is signalled.
+    """
+    if wake_event is None:
+        if stop_event is not None:
+            stop_event.wait(timeout)
+        else:
+            sleep(timeout)
+        return
+
+    deadline = monotonic() + timeout
+    while not wake_event.is_set():
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            return
+        slice_s = min(remaining, _WAKE_POLL_SLICE_SECONDS)
+        if stop_event is not None:
+            if stop_event.wait(slice_s):
+                return  # stop set during the wait -> shut down promptly
+        else:
+            sleep(slice_s)
+
+
 def watch(
     config: HarnessConfig,
     *,
@@ -103,6 +136,7 @@ def watch(
     monotonic: Callable[[], float] = time.monotonic,
     max_cycles: Optional[int] = None,
     stop_event: Optional[threading.Event] = None,
+    wake_event: Optional[threading.Event] = None,
     base_url: Optional[str] = None,
 ) -> list[RunResult]:
     """Run the agent continuously until stopped (or `max_cycles` evaluations).
@@ -115,6 +149,10 @@ def watch(
     thread — the parallel batch daemon runs one watcher per agent and sets a shared
     event on SIGTERM. When provided, the inter-poll wait uses it so shutdown is
     prompt; when None, the loop uses the plain `sleep` (single-agent daemon path).
+
+    `wake_event` (optional) lets a user force an evaluation immediately, regardless of
+    the price-move/timer triggers — the dashboard's manual "wake" button sets it. It is
+    consumed (cleared) once acted on, so each click yields exactly one extra wake.
 
     Error policy: the first evaluation fails fast (a misconfig / unfunded wallet
     surfaces immediately, like `harness run`). On later cycles a transient
@@ -137,9 +175,11 @@ def watch(
         _log(f"waking — {reason}")
         result = run_fn(config, client=client, llm=llm, repo=repo)
         results.append(result)
+        # Surface why a wake failed (e.g. a 429) 
+        reason = f" — {result.error}" if result.status != "completed" and result.error else ""
         _log(
             f"run {result.run_id} {result.status} "
-            f"(trades={result.trades}, evaluations={len(results)})"
+            f"(trades={result.trades}, evaluations={len(results)}){reason}"
         )
         # Positions and the open top-N can change after a trade — re-derive.
         state["monitored"], state["baseline"] = _snapshot_selected(config, client)
@@ -168,22 +208,33 @@ def watch(
             _run_once("startup")  # outside the try below: first eval fails fast
 
         while (cap is None or len(results) < cap) and not _stopping():
-            if stop_event is not None:
-                if stop_event.wait(config.watch.poll_interval_seconds):
-                    break  # event set during the wait -> shut down
-            else:
-                sleep(config.watch.poll_interval_seconds)
+            _wait_between_polls(
+                config.watch.poll_interval_seconds,
+                stop_event=stop_event,
+                wake_event=wake_event,
+                sleep=sleep,
+                monotonic=monotonic,
+            )
+            if _stopping():
+                break  # stop set during the wait -> shut down
+
+            # A manual wake forces an evaluation now, independent of move/timer.
+            forced = wake_event is not None and wake_event.is_set()
+            if forced:
+                wake_event.clear()
 
             current = _read_prices(client, state["monitored"])
             moved_id = _moved(state["baseline"], current, config.watch.price_move_points)
             elapsed = monotonic() - state["last_eval"]
             timer = elapsed >= config.watch.timer_seconds
 
-            if not (moved_id or timer):
+            if not (forced or moved_id or timer):
                 continue
 
             reason = (
-                f"price move in {moved_id}"
+                "manual wake"
+                if forced
+                else f"price move in {moved_id}"
                 if moved_id
                 else f"{int(elapsed)}s timer"
             )

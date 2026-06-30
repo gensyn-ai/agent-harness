@@ -4,12 +4,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+from sqlalchemy import delete
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, select
 
 from harness.config import HarnessConfig
 from harness.store.db import init_db, make_engine
-from harness.store.models import EquitySnapshot, Run, Step, Trade
+from harness.store.models import EquitySnapshot, Run, Step, Trade, iso_utc
 
 """
 Repository = the only persistence surface the rest of the harness imports.
@@ -127,6 +128,15 @@ class Repository:
         with Session(self.engine) as s:
             return list(s.exec(select(Run).order_by(Run.started_at.desc())).all())
 
+    def reset_all(self) -> None:
+        """Delete every trajectory row (steps, trades, equity snapshots, runs) — a full
+        competition wipe. The schema (and the engine) survive; only the data goes, so the
+        leaderboard empties and `list_runs()` reports nothing. Children first, runs last."""
+        with Session(self.engine) as s:
+            for model in (Step, Trade, EquitySnapshot, Run):
+                s.exec(delete(model))
+            s.commit()
+
     def recent_activity(
         self,
         *,
@@ -195,7 +205,15 @@ class Repository:
                 .where(EquitySnapshot.run_id == run_id)
                 .order_by(EquitySnapshot.ts, EquitySnapshot.id)
             ).all()
-            return [r.model_dump(mode="json") for r in rows]
+            # SQLite drops tzinfo on read, so model_dump would emit an offset-less
+            # `ts` that the chart's `new Date(ts)` misreads as local time. Re-stamp
+            # it as the UTC it was written in.
+            out: list[dict[str, Any]] = []
+            for r in rows:
+                d = r.model_dump(mode="json")
+                d["ts"] = iso_utc(r.ts)
+                out.append(d)
+            return out
 
     def get_latest_equity_snapshot(self, run_id: str) -> Optional[EquitySnapshot]:
         """A run's most recent equity snapshot (None if it has none) — lets the daemon

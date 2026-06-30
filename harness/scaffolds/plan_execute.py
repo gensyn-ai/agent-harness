@@ -6,6 +6,7 @@ from harness.scaffolds.base import (
     register,
     render_journal_block,
     render_market_lines,
+    render_web_search_block,
 )
 
 """Archetype: plan-then-execute portfolio allocator.
@@ -62,6 +63,7 @@ class PlanExecute(Scaffold):
             f"virtual_cash_usdc: {portfolio.get('cash_usdc')}\n"
             f"invested_per_market_usdc: {portfolio.get('invested_per_market_usdc')}\n\n"
             + render_journal_block(observation)
+            + render_web_search_block(observation)
             + "Open markets:\n"
             + render_market_lines(observation.get("markets", []))
             + "\n\nPlan across all markets, then output ONE diversifying action. Output ONLY the JSON object."

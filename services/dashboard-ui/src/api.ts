@@ -2,6 +2,11 @@ import type {
   ActivityEvent,
   ArchetypesResponse,
   ConfigSummary,
+  CredentialsRequest,
+  CredentialsSaveResult,
+  CredentialsStatus,
+  CredentialsTestResult,
+  GenerateWalletResult,
   LiquidateActionResult,
   RedeemActionResult,
   GuideChatResponse,
@@ -127,6 +132,7 @@ export const api = {
     http<{ deleted: string }>(`/configs/library/item${qs({ name, dir })}`, { method: "DELETE" }),
   jobs: () => http<JobInfo[]>("/jobs"),
   jobStop: (id: string) => http<JobInfo>(`/jobs/${id}/stop`, { method: "POST" }),
+  jobWake: (id: string) => http<JobInfo>(`/jobs/${id}/wake`, { method: "POST" }),
   watchStatus: () => http<WatchStatus>("/watch/status"),
   // Launch the selected configs as a detached background daemon (survives a dashboard
   // restart). `continuous` picks watch mode (keeps re-evaluating) vs a one-shot run.
@@ -149,4 +155,21 @@ export const api = {
       body: JSON.stringify({ allow_trades, network: network ?? null }),
     }),
   sidecarStop: () => http<SidecarStatus>("/sidecar/stop", { method: "POST" }),
+  // Credential setup (in-dashboard onboarding). Secrets are write-only: the server
+  // persists + returns booleans, never echoes the keys back.
+  credentialsStatus: () => http<CredentialsStatus>("/credentials/status"),
+  saveCredentials: (body: CredentialsRequest) =>
+    http<CredentialsSaveResult>("/credentials", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  generateTestnetWallet: () =>
+    http<GenerateWalletResult>("/credentials/generate-testnet-wallet", { method: "POST" }),
+  // Read-only "do these creds work?" probe. Pass the api_key being typed, or omit to test the
+  // already-configured one.
+  testCredentials: (network: string, apiKey?: string) =>
+    http<CredentialsTestResult>("/credentials/test", {
+      method: "POST",
+      body: JSON.stringify({ network, api_key: apiKey ?? null }),
+    }),
 };

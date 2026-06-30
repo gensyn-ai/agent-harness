@@ -131,8 +131,9 @@ export interface paths {
         /**
          * Preflight
          * @description Validate the active network's credentials with a read-only probe — the dashboard's
-         *     launch gate. The active network is the chain the sidecar is on (if it's up), else the
-         *     configured default (DELPHI_NETWORK, default testnet).
+         *     launch gate. The active network is the chain the sidecar is on (if it's up); else an
+         *     explicit DELPHI_NETWORK, else a fully-configured network (so a mainnet-only setup isn't
+         *     blocked for a testnet key), else testnet — see resolve_active_network.
          */
         get: operations["preflight_api_preflight_get"];
         put?: never;
@@ -348,6 +349,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/jobs/{job_id}/wake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Wake Job
+         * @description Force a continuous (watch) agent to evaluate now, instead of waiting for its next
+         *     price-move/timer wake. Works while the agent is sleeping (the 'idle' badge) — that's the
+         *     point. The stored status stays 'running' (alive) across wakes, so gate on that, not on the
+         *     display status.
+         */
+        post: operations["wake_job_api_jobs__job_id__wake_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/watch/start": {
         parameters: {
             query?: never;
@@ -527,6 +551,98 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Credentials
+         * @description Set wallet/API credentials from the dashboard so a user never has to hand-edit `.env`.
+         *
+         *     Writes into THIS process's env (so the next preflight / sidecar start reads them by name)
+         *     and persists to the git-ignored, 0600 `data/credentials.json`. Returns booleans only — the
+         *     secrets are never echoed back. The protected harness<->sidecar wire is unchanged; the
+         *     frontend re-runs `GET /api/preflight` after this to validate the keys live.
+         */
+        post: operations["set_credentials_api_credentials_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/credentials/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Credentials Status
+         * @description Which credentials are configured (booleans only — never the secrets). Unauthenticated,
+         *     same posture as `/sidecar/networks`.
+         */
+        get: operations["credentials_status_api_credentials_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/credentials/generate-testnet-wallet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generate Testnet Wallet
+         * @description Mint a fresh throwaway testnet private key for the user to save. NOT persisted here — it
+         *     only takes effect once POSTed back via `/credentials`. The derived address appears from the
+         *     sidecar `/health` after it starts.
+         */
+        post: operations["generate_testnet_wallet_api_credentials_generate_testnet_wallet_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/credentials/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Credentials
+         * @description Read-only "do these creds work?" probe for one target. For `testnet`/`mainnet`: authenticate
+         *     the API key against the Delphi REST API (the programmatic form of FUNDING.md's
+         *     `curl -H X-API-Key .../markets`). For `openrouter`: authenticate the LLM key via OpenRouter's
+         *     `GET /key`. Tests the key the user is typing (`api_key`) if given, else whatever is already
+         *     configured. No secrets are persisted or echoed.
+         */
+        post: operations["test_credentials_api_credentials_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/guide/chat": {
         parameters: {
             query?: never;
@@ -633,6 +749,66 @@ export interface components {
             /** Run Ids */
             run_ids: string[];
         };
+        /**
+         * CredentialsRequest
+         * @description Set credentials from the dashboard. All fields optional so the form can save just one
+         *     network (or only the LLM key). Empty/omitted fields are left unchanged; secrets are written
+         *     to the dashboard-owned store + this process's env, never echoed back.
+         */
+        CredentialsRequest: {
+            /** Testnet Api Key */
+            testnet_api_key?: string | null;
+            /** Testnet Wallet Key */
+            testnet_wallet_key?: string | null;
+            /** Mainnet Api Key */
+            mainnet_api_key?: string | null;
+            /** Mainnet Wallet Key */
+            mainnet_wallet_key?: string | null;
+            /** Openrouter Api Key */
+            openrouter_api_key?: string | null;
+            /** Allow Mainnet */
+            allow_mainnet?: boolean | null;
+        };
+        /** CredentialsSaveResult */
+        CredentialsSaveResult: {
+            status: components["schemas"]["CredentialsStatus"];
+        };
+        /**
+         * CredentialsStatus
+         * @description Booleans only — never secret values (mirrors NetworksInfo's posture).
+         */
+        CredentialsStatus: {
+            /** Testnet Configured */
+            testnet_configured: boolean;
+            /** Mainnet Configured */
+            mainnet_configured: boolean;
+            /** Openrouter Configured */
+            openrouter_configured: boolean;
+            /** Mainnet Allowed */
+            mainnet_allowed: boolean;
+        };
+        /**
+         * CredentialsTestRequest
+         * @description Read-only "do these creds work?" check for one network. `api_key` is the value to test
+         *     (the one being typed, not yet saved); omit it to test whatever's already configured.
+         */
+        CredentialsTestRequest: {
+            /** Network */
+            network: string;
+            /** Api Key */
+            api_key?: string | null;
+        };
+        /** CredentialsTestResult */
+        CredentialsTestResult: {
+            /** Network */
+            network: string;
+            /** Ok */
+            ok: boolean;
+            /** Status */
+            status: string;
+            /** Detail */
+            detail: string;
+        };
         /** DeleteResponse */
         DeleteResponse: {
             /** Deleted */
@@ -657,6 +833,11 @@ export interface components {
             loc: string;
             /** Msg */
             msg: string;
+        };
+        /** GenerateWalletResult */
+        GenerateWalletResult: {
+            /** Wallet Key */
+            wallet_key: string;
         };
         /**
          * GuideChatRequest
@@ -724,6 +905,8 @@ export interface components {
             run_ids: string[];
             /** Error */
             error?: string | null;
+            /** Last Wake Error */
+            last_wake_error?: string | null;
             /** Started At */
             started_at?: string | null;
             /** Finished At */
@@ -1629,6 +1812,39 @@ export interface operations {
             };
         };
     };
+    wake_job_api_jobs__job_id__wake_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     watch_start_api_watch_start_post: {
         parameters: {
             query?: never;
@@ -1878,6 +2094,127 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SidecarStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_credentials_api_credentials_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CredentialsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialsSaveResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    credentials_status_api_credentials_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialsStatus"];
+                };
+            };
+        };
+    };
+    generate_testnet_wallet_api_credentials_generate_testnet_wallet_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenerateWalletResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_credentials_api_credentials_test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CredentialsTestRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialsTestResult"];
                 };
             };
             /** @description Validation Error */

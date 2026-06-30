@@ -1,8 +1,7 @@
-"""Public leaderboard API + read-only-by-construction posture, offline.
+"""Leaderboard API (aggregation + read drill-down), offline.
 
-Seeds a DB through the Repository, then drives the dedicated public app with a
-TestClient: the leaderboard + read drill-down work; control/live paths are 404
-(never mounted), proving the read-only posture without a PUBLIC_READONLY flag.
+Seeds a DB through the Repository, then drives the leaderboard app with a TestClient: the
+leaderboard ranking, per-agent positions, and read drill-down all work.
 """
 import textwrap
 
@@ -10,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from harness.config import load_config
-from harness.leaderboard.app import create_public_app
+from harness.leaderboard.app import create_leaderboard_app
 from harness.store.repository import Repository
 
 MINIMAL = """
@@ -53,7 +52,8 @@ def _seed(db_path):
 def client(tmp_path):
     db = tmp_path / "lb.db"
     _seed(db)
-    return TestClient(create_public_app(db_path=str(db)))
+    # Point the sidecar at a dead port so health probes fail instantly (offline by design).
+    return TestClient(create_leaderboard_app(db_path=str(db), sidecar_base_url="http://127.0.0.1:59997"))
 
 
 def test_leaderboard_ranks_by_pct_return(client):
@@ -87,12 +87,10 @@ def test_read_drilldown_is_available(client):
     assert client.get(f"/api/runs/{run_id}/metrics").status_code == 200
 
 
-def test_control_and_live_routes_are_not_mounted(client):
-    # The public app never mounts these — they must be real 404s, not the SPA shell.
-    for path in ("/api/live/wallet", "/api/jobs", "/api/sidecar/status", "/api/guide/chat"):
-        assert client.get(path).status_code == 404, path
-    # Control write endpoints are never mounted: no POST handler exists, so they can't
-    # execute. (404 with no SPA; 405 when the SPA's GET catch-all matches the path —
-    # either way the control action is not served.)
-    assert client.post("/api/sidecar/start", json={}).status_code in (404, 405)
-    assert client.post("/api/configs/validate", json={}).status_code in (404, 405)
+def test_control_and_competition_routes_are_mounted(client):
+    # The leaderboard app is the local-competition host — the control plane + competition
+    # gate are served alongside the read surface (guide is dashboard-only and stays absent).
+    assert client.get("/api/competition/status").status_code == 200
+    assert client.get("/api/archetypes").status_code == 200
+    assert client.get("/api/sidecar/status").status_code == 200
+    assert client.get("/api/guide/chat").status_code == 404
