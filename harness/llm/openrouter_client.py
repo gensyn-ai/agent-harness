@@ -1,3 +1,4 @@
+import json
 import os
 from typing import Any
 
@@ -108,9 +109,15 @@ class OpenRouterClient:
     ) -> CompletionResult:
         base_extra: dict[str, Any] = {}
         if self._pin_provider:
-            # Pin routing for reproducibility; don't silently fall back to a
-            # different upstream provider than the one the snapshot recorded.
-            base_extra["provider"] = {"allow_fallbacks": False}
+            # Pin to the model slug's provider (e.g. anthropic/… → anthropic).
+            # allow_fallbacks=false alone can yield "No endpoints found" when OR
+            # has many hosts; `only` keeps BYOK on that provider and blocks
+            # silent cross-provider fallback.
+            slug = model_identifier.split("/", 1)[0].strip()
+            if slug:
+                base_extra["provider"] = {"only": [slug], "allow_fallbacks": False}
+            else:
+                base_extra["provider"] = {"allow_fallbacks": False}
 
         def create(with_tools: bool):
             extra_body = dict(base_extra)
@@ -140,33 +147,43 @@ class OpenRouterClient:
             )
 
         web_search_unsupported = False
-        try:
+        # One extra attempt when the upstream body isn't valid JSON (blank/truncated gateway
+        # responses). The SDK can raise json.JSONDecodeError directly — it is NOT an APIError.
+        for attempt in range(2):
             try:
-                resp = create(with_tools=web_search)
-            except (openai.NotFoundError, openai.BadRequestError) as e:
-                # A model that can't use tools shouldn't fail the whole run: retry once
-                # without web search and record that it was unavailable.
-                if not web_search or not _is_tool_unsupported(e):
-                    raise
-                web_search_unsupported = True
-                resp = create(with_tools=False)
-            choice = resp.choices[0]
-            # For reasoning models, the final answer is in `.message.content`
-            text = choice.message.content or ""
-            usage = resp.usage.model_dump() if resp.usage else {}
-            citations = _extract_citations(choice.message)
-        except openai.AuthenticationError as e:
-            raise LLMAuthError(str(e)) from e
-        except openai.RateLimitError as e:
-            # 429 — survived the SDK's retries/backoff, so the throttle is sustained.
-            # A distinct type lets continuous agents treat it as a transient skipped wake.
-            raise LLMRateLimitError(str(e)) from e
-        except (openai.APIError, httpx.HTTPError) as e:
-            # Upstream 5xx, timeout, connection error — transient/retryable.
-            raise LLMError(str(e)) from e
-        except (IndexError, AttributeError) as e:
-            # Empty `choices` or a malformed message object — a bad response, not a crash.
-            raise LLMError(f"malformed LLM response: {e}") from e
+                try:
+                    resp = create(with_tools=web_search)
+                except (openai.NotFoundError, openai.BadRequestError) as e:
+                    # A model that can't use tools shouldn't fail the whole run: retry once
+                    # without web search and record that it was unavailable.
+                    if not web_search or not _is_tool_unsupported(e):
+                        raise
+                    web_search_unsupported = True
+                    resp = create(with_tools=False)
+                choice = resp.choices[0]
+                # For reasoning models, the final answer is in `.message.content`
+                text = choice.message.content or ""
+                usage = resp.usage.model_dump() if resp.usage else {}
+                citations = _extract_citations(choice.message)
+                break
+            except openai.AuthenticationError as e:
+                raise LLMAuthError(str(e)) from e
+            except openai.RateLimitError as e:
+                # 429 — survived the SDK's retries/backoff, so the throttle is sustained.
+                # A distinct type lets continuous agents treat it as a transient skipped wake.
+                raise LLMRateLimitError(str(e)) from e
+            except json.JSONDecodeError as e:
+                if attempt == 0:
+                    continue
+                raise LLMError(
+                    f"OpenRouter returned a non-JSON response body: {e}"
+                ) from e
+            except (openai.APIError, httpx.HTTPError) as e:
+                # Upstream 5xx, timeout, connection error — transient/retryable.
+                raise LLMError(str(e)) from e
+            except (IndexError, AttributeError) as e:
+                # Empty `choices` or a malformed message object — a bad response, not a crash.
+                raise LLMError(f"malformed LLM response: {e}") from e
         # Citations + the unsupported flag ride the usage dict into Step.llm_usage_json
         # (free-form JSON), so web research is auditable in the trajectory without a migration.
         if citations:

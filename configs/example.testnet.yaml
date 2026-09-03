@@ -22,9 +22,11 @@ scaffold:
 market_selection:
   mode: "filter"                           # filter | explicit
   status: "open"
-  category: null                           # crypto|culture|economics|politics|sports|miscellaneous
-  verifiable: false
-  limit: 10
+  categories: []                           # empty = all; crypto|culture|economics|finance|politics|sports|miscellaneous
+  keywords: []                             # if set, ONLY question matches are shown (hard filter)
+  order_by: "liquidity"                    # liquidity | created | closes_soon
+  verifiable: true                         # true = verifiable only (default); false = legacy only; null = both
+  limit: 20                                # max markets shown to the agent per step
   market_ids: []                           # required non-empty when mode == "explicit"
 
 risk:

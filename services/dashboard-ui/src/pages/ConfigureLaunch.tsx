@@ -5,6 +5,18 @@ import { ErrorBox, Loading } from "../components/common";
 import { useAsync } from "../hooks";
 import type { JobInfo, ValidateResponse } from "../types";
 
+const DELPHI_CATEGORIES = [
+  "crypto",
+  "culture",
+  "economics",
+  "finance",
+  "miscellaneous",
+  "politics",
+  "sports",
+] as const;
+
+type OrderBy = "liquidity" | "created" | "closes_soon";
+
 interface FormState {
   name: string;
   archetype: string;
@@ -21,6 +33,10 @@ interface FormState {
   maxTokens: number;
   maxSteps: number;
   edgeThreshold: number;
+  categories: string[];  // empty = all categories
+  keywordsText: string;  // comma/space-separated; parsed into keywords[]
+  orderBy: OrderBy;
+  verifiableFilter: "true" | "false" | "all"; // maps to market_selection.verifiable
   limit: number;
   maxTradeUsdc: number;
   maxPosUsdc: number;
@@ -45,13 +61,32 @@ const DEFAULTS: FormState = {
   maxTokens: 16000,
   maxSteps: -1,
   edgeThreshold: 0.08,
-  limit: 10,
+  categories: [],
+  keywordsText: "",
+  orderBy: "liquidity",
+  verifiableFilter: "true",
+  limit: 20,
   maxTradeUsdc: 5,
   maxPosUsdc: 20,
   maxTrades: 3,
   slippage: 2,
   startingCash: 1000,
 };
+
+/** Split "ETH, Ethereum bitcoin" into unique keyword tokens. */
+function parseKeywords(text: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of text.split(/[\s,]+/)) {
+    const kw = part.trim();
+    if (!kw) continue;
+    const key = kw.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(kw);
+  }
+  return out;
+}
 
 function buildConfig(f: FormState): Record<string, unknown> {
   return {
@@ -76,8 +111,12 @@ function buildConfig(f: FormState): Record<string, unknown> {
     market_selection: {
       mode: "filter",
       status: "open",
-      category: null,
-      verifiable: false,
+      categories: f.categories,
+      keywords: parseKeywords(f.keywordsText),
+      order_by: f.orderBy,
+      // Default true: only verifiable settlement markets (daily gold/BTC/…).
+      verifiable:
+        f.verifiableFilter === "all" ? null : f.verifiableFilter === "true",
       limit: f.limit,
       market_ids: [],
     },
@@ -160,6 +199,25 @@ function formFromConfig(c: any): FormState {
   const paper = c?.paper ?? {};
   const mem = c?.memory ?? {};
   const w = c?.watch ?? {};
+  // Prefer categories[]; fall back to legacy single category.
+  let categories: string[] = Array.isArray(ms?.categories)
+    ? ms.categories.filter((x: unknown) => typeof x === "string")
+    : [];
+  if (!categories.length && typeof ms?.category === "string" && ms.category) {
+    categories = [ms.category];
+  }
+  const keywordsArr: string[] = Array.isArray(ms?.keywords)
+    ? ms.keywords.filter((x: unknown) => typeof x === "string")
+    : [];
+  const orderRaw = ms?.order_by;
+  const orderBy: OrderBy =
+    orderRaw === "created" || orderRaw === "closes_soon" || orderRaw === "liquidity"
+      ? orderRaw
+      : DEFAULTS.orderBy;
+  let verifiableFilter: FormState["verifiableFilter"] = "true";
+  if (ms?.verifiable === false) verifiableFilter = "false";
+  else if (ms?.verifiable === null) verifiableFilter = "all";
+  else if (ms?.verifiable === true) verifiableFilter = "true";
   return {
     name: c?.agent?.name ?? DEFAULTS.name,
     archetype: sc?.archetype ?? DEFAULTS.archetype,
@@ -176,6 +234,10 @@ function formFromConfig(c: any): FormState {
     maxTokens: asNum(m?.max_tokens, DEFAULTS.maxTokens),
     maxSteps: asNum(p?.max_steps, DEFAULTS.maxSteps),
     edgeThreshold: asNum(p?.edge_threshold, DEFAULTS.edgeThreshold),
+    categories,
+    keywordsText: keywordsArr.join(", "),
+    orderBy,
+    verifiableFilter,
     limit: asNum(ms?.limit, DEFAULTS.limit),
     maxTradeUsdc: asNum(r?.max_trade_usdc, DEFAULTS.maxTradeUsdc),
     maxPosUsdc: asNum(r?.max_position_per_market_usdc, DEFAULTS.maxPosUsdc),
@@ -454,6 +516,90 @@ export function ConfigureLaunch() {
               onChange={(n) => set("maxTrades", n)}
             />
           </div>
+          <div className="field" style={{ gridColumn: "1 / -1" }}>
+            <label>Categories to trade in</label>
+            <div
+              className="muted"
+              style={{ display: "flex", flexWrap: "wrap", gap: "10px 14px", marginTop: 6 }}
+              title="Leave all unchecked to search all categories."
+            >
+              {DELPHI_CATEGORIES.map((cat) => {
+                const checked = f.categories.includes(cat);
+                return (
+                  <label
+                    key={cat}
+                    style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 400 }}
+                  >
+                    <input
+                      type="checkbox"
+                      style={{ width: "auto", boxShadow: "none" }}
+                      checked={checked}
+                      onChange={() => {
+                        set(
+                          "categories",
+                          checked
+                            ? f.categories.filter((c) => c !== cat)
+                            : [...f.categories, cat],
+                        );
+                      }}
+                    />
+                    {cat}
+                  </label>
+                );
+              })}
+            </div>
+            <span className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+              Leave all unchecked to search every category. Daily gold/silver markets live
+              under <b>finance</b>; crypto price markets under <b>crypto</b>.
+            </span>
+          </div>
+          <div className="field" style={{ gridColumn: "1 / -1" }}>
+            <label>Keywords to prioritize</label>
+            <input
+              value={f.keywordsText}
+              placeholder="e.g. ETH, Ethereum, bitcoin, gold"
+              title="When set, ONLY markets whose question matches a keyword are shown to the agent."
+              onChange={(e) => set("keywordsText", e.target.value)}
+            />
+            <span className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+              Optional but strict: if you enter keywords, the agent only sees matching
+              markets (including matches outside your selected categories).
+            </span>
+          </div>
+          <div className="field">
+            <label>Prioritize markets by</label>
+            <select
+              value={f.orderBy}
+              onChange={(e) => set("orderBy", e.target.value as OrderBy)}
+            >
+              <option value="liquidity">High liquidity</option>
+              <option value="created">Most recent</option>
+              <option value="closes_soon">Closing soon</option>
+            </select>
+          </div>
+          <div className="field">
+            <label>Settlement filter</label>
+            <select
+              value={f.verifiableFilter}
+              onChange={(e) =>
+                set("verifiableFilter", e.target.value as FormState["verifiableFilter"])
+              }
+              title="Verifiable markets settle from on-chain data sources. Most price markets are verifiable."
+            >
+              <option value="true">Verifiable only (recommended)</option>
+              <option value="all">All markets</option>
+              <option value="false">Non-verifiable only (legacy)</option>
+            </select>
+          </div>
+          <div className="field">
+            <label>Max markets per step</label>
+            <NumberField
+              min="1"
+              value={f.limit}
+              title="How many markets the agent sees each decision step (after filters & ranking)."
+              onChange={(n) => set("limit", n)}
+            />
+          </div>
         </div>
 
         {/* Advanced — model tuning, finer risk caps, watch knobs. Hidden by default
@@ -552,10 +698,6 @@ export function ConfigureLaunch() {
                 value={f.slippage}
                 onChange={(n) => set("slippage", n)}
               />
-            </div>
-            <div className="field">
-              <label>Market limit (top-N open)</label>
-              <NumberField value={f.limit} onChange={(n) => set("limit", n)} />
             </div>
             <div className={`field ${f.mode === "live" ? "disabled" : ""}`}>
               <label>

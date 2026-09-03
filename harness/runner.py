@@ -1,6 +1,8 @@
 import itertools
 import logging
+import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
@@ -14,7 +16,7 @@ from harness.delphi.client import (
     Market,
 )
 from harness.executor import Fill, LiveExecutor, PaperExecutor, VirtualPortfolio
-from harness.llm.base import Decision, LLMClient, LLMRateLimitError
+from harness.llm.base import Decision, LLMAuthError, LLMClient, LLMError, LLMRateLimitError
 from harness.metrics import (
     mark_to_market,
     open_positions_from_trades,
@@ -148,6 +150,8 @@ def run(
     client: Optional[DelphiClientProtocol] = None,
     llm: Optional[LLMClient] = None,
     repo: Optional[Repository] = None,
+    stop_event: Optional[threading.Event] = None,
+    on_started: Optional[Callable[[str], None]] = None,
 ) -> RunResult:
     model_identifier = config.model.resolve_model_identifier()
 
@@ -209,6 +213,11 @@ def run(
             wallet_address=health.wallet_address,
             starting_capital_usdc=starting_capital,
         )
+        if on_started is not None:
+            try:
+                on_started(run_id)
+            except Exception:  # noqa: BLE001 — job bookkeeping must not crash a run
+                logging.getLogger(__name__).exception("on_started callback failed")
         scaffold = get_scaffold(config)
 
         # LEARN (optional)
@@ -263,6 +272,7 @@ def run(
         max_steps = int(config.scaffold.params.get("max_steps", 20))
         trades_done = 0
         status = "completed"
+        interrupted: Optional[str] = None  # transient provider failure after partial progress
 
         # max_steps = -1 means "no step cap": iterate until another stop condition fires
         # (max_trades reached, an error, or — in continuous mode — the process is stopped).
@@ -270,6 +280,10 @@ def run(
 
         try:
             for step_idx in step_iter:
+                if stop_event is not None and stop_event.is_set():
+                    notes.append("stopped: user requested stop")
+                    status = "stopped"
+                    break
                 if config.risk.max_trades >= 0 and trades_done >= config.risk.max_trades:
                     notes.append("stopped: max_trades reached")
                     break
@@ -300,16 +314,27 @@ def run(
                 # THINK
                 prompt = scaffold.build_prompt(observation)
                 t0 = time.monotonic()
-                decision, raw_text, usage, retried, first_parse_raw = _think(
-                    scaffold,
-                    llm,
-                    prompt.system,
-                    prompt.user,
-                    model_identifier=model_identifier,
-                    temperature=config.model.temperature,
-                    max_tokens=config.model.max_tokens,
-                    web_search=config.model.web_search,
-                )
+                try:
+                    decision, raw_text, usage, retried, first_parse_raw = _think(
+                        scaffold,
+                        llm,
+                        prompt.system,
+                        prompt.user,
+                        model_identifier=model_identifier,
+                        temperature=config.model.temperature,
+                        max_tokens=config.model.max_tokens,
+                        web_search=config.model.web_search,
+                    )
+                except LLMAuthError:
+                    raise
+                except LLMRateLimitError:
+                    raise
+                except LLMError as e:
+                    # A transient upstream failure (malformed JSON body, 5xx, timeout) must
+                    # not discard filled trades from earlier steps in this wake.
+                    interrupted = f"LLM provider error: {e}"
+                    notes.append(f"step {step_idx}: LLM call failed — stopping early ({e})")
+                    break
                 latency_ms = int((time.monotonic() - t0) * 1000)
 
                 # ACT
@@ -463,6 +488,13 @@ def run(
                     trade=trade_row,
                 )
                 _write_snapshot(repo, run_id, portfolio, markets, realized_pnl_usdc=realized_to_date)
+        except LLMAuthError as e:
+            err = f"LLM provider rejected the API key: {e}"
+            repo.finalize_run(run_id, "failed", error=err)
+            notes.append(f"run failed — {err}")
+            return RunResult(
+                run_id, "failed", config.mode, trades_done, None, notes=notes, error=err
+            )
         except LLMRateLimitError as e:
             # The LLM provider throttled us (429) past the client's retries. This is
             # transient, not a real fault: record the wake as failed but label it clearly so
@@ -481,10 +513,24 @@ def run(
                 run_id, "failed", config.mode, trades_done, None, notes=notes, error=err
             )
 
+        if interrupted and trades_done == 0:
+            repo.finalize_run(run_id, "failed", error=interrupted)
+            notes.append(f"run failed — {interrupted}")
+            return RunResult(
+                run_id, "failed", config.mode, trades_done, None, notes=notes, error=interrupted
+            )
+
         # FINALIZE
         final_pnl: Optional[float] = None
         if config.mode == "paper":
-            final_pnl = pnl.finalize_paper_pnl(client, portfolio)
+            try:
+                final_pnl = pnl.finalize_paper_pnl(client, portfolio)
+            except Exception as e:  # noqa: BLE001 — end-of-run mark is auxiliary
+                notes.append(f"final PnL estimate skipped: {type(e).__name__}: {e}")
+        if interrupted:
+            notes.append(
+                f"run interrupted — {interrupted} (transient; {trades_done} filled trade(s) retained)"
+            )
         repo.finalize_run(run_id, status, pnl=final_pnl)
 
         export_path: Optional[str] = None

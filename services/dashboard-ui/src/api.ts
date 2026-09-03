@@ -133,6 +133,18 @@ export const api = {
   jobs: () => http<JobInfo[]>("/jobs"),
   jobStop: (id: string) => http<JobInfo>(`/jobs/${id}/stop`, { method: "POST" }),
   jobWake: (id: string) => http<JobInfo>(`/jobs/${id}/wake`, { method: "POST" }),
+  /** Stop by run id: signals a live job if present, else finalizes an orphaned DB run. */
+  runStop: (runId: string) =>
+    http<{ ok: boolean; mode: string; run_id: string; message: string }>(
+      `/runs/${runId}/stop`,
+      { method: "POST" },
+    ),
+  /** Stop every live job + finalize every DB run still marked running. */
+  stopAllAgents: () =>
+    http<{ ok: boolean; signaled_jobs: number; finalized_runs: number; message: string }>(
+      "/jobs/stop-all",
+      { method: "POST" },
+    ),
   watchStatus: () => http<WatchStatus>("/watch/status"),
   // Launch the selected configs as a detached background daemon (survives a dashboard
   // restart). `continuous` picks watch mode (keeps re-evaluating) vs a one-shot run.

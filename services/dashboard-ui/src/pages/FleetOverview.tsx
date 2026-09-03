@@ -13,7 +13,20 @@ export function FleetOverview() {
   // the agent itself is ongoing. A job is ongoing until it sets `finished_at`.
   const jobs = useAsync(() => api.jobs(), [], 8000, "jobs");
   const ongoing = (jobs.data ?? []).filter((j) => !j.finished_at);
+  // DB runs still marked running with no live job (orphaned after dashboard restart).
+  const orphanRuns = (runs.data ?? []).filter(
+    (r) =>
+      r.status === "running" &&
+      !ongoing.some(
+        (j) =>
+          j.run_id === r.run_id ||
+          (j.run_ids ?? []).includes(r.run_id) ||
+          j.label === r.agent_name,
+      ),
+  );
   const [wakingId, setWakingId] = useState<string | null>(null);
+  const [stoppingId, setStoppingId] = useState<string | null>(null);
+  const [stopErr, setStopErr] = useState<string | null>(null);
 
   async function wakeJob(id: string) {
     setWakingId(id);
@@ -22,6 +35,34 @@ export function FleetOverview() {
     } finally {
       setWakingId(null);
       jobs.reload();
+    }
+  }
+
+  async function stopJob(id: string) {
+    setStopErr(null);
+    setStoppingId(id);
+    try {
+      await api.jobStop(id);
+    } catch (e) {
+      setStopErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setStoppingId(null);
+      jobs.reload();
+      runs.reload();
+    }
+  }
+
+  async function stopOrphan(runId: string) {
+    setStopErr(null);
+    setStoppingId(runId);
+    try {
+      await api.runStop(runId);
+    } catch (e) {
+      setStopErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setStoppingId(null);
+      jobs.reload();
+      runs.reload();
     }
   }
 
@@ -79,9 +120,10 @@ export function FleetOverview() {
         </table>
       ) : null}
 
-      {ongoing.length > 0 ? (
+      {ongoing.length > 0 || orphanRuns.length > 0 ? (
         <>
           <h2>Ongoing</h2>
+          {stopErr ? <ErrorBox message={stopErr} /> : null}
           <table>
             <thead>
               <tr>
@@ -101,17 +143,21 @@ export function FleetOverview() {
                   <td className="muted">{j.kind}</td>
                   <td>{j.mode ? modeBadge(j.mode) : "—"}</td>
                   <td>
-                    {statusBadge("ongoing")}
+                    {statusBadge(j.status === "idle" || j.status === "running" ? "ongoing" : j.status)}
                     {j.kind === "watch" ? (
                       <span className="muted">
                         {" "}
-                        {j.status === "running" ? "· evaluating" : "· sleeping between wakes"}
+                        {j.status === "running"
+                          ? "· evaluating"
+                          : j.status === "stopping"
+                            ? "· stopping"
+                            : "· sleeping between wakes"}
                       </span>
                     ) : null}
                   </td>
                   <td>
                     <div className="row-actions">
-                      {j.kind === "watch" ? (
+                      {j.kind === "watch" && j.status !== "stopping" ? (
                         <button
                           className="btn"
                           disabled={wakingId === j.job_id}
@@ -121,11 +167,46 @@ export function FleetOverview() {
                           {wakingId === j.job_id ? "Waking…" : "Wake"}
                         </button>
                       ) : null}
+                      <button
+                        className="btn btn-danger"
+                        disabled={stoppingId === j.job_id || j.status === "stopping"}
+                        title="Stop this agent after the current step finishes"
+                        onClick={() => void stopJob(j.job_id)}
+                      >
+                        {stoppingId === j.job_id || j.status === "stopping" ? "Stopping…" : "Stop"}
+                      </button>
                       {j.run_id ? (
                         <Link to={`/runs/${j.run_id}`}>latest →</Link>
                       ) : (
                         <span className="muted">queued</span>
                       )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {orphanRuns.map((r) => (
+                <tr key={r.run_id}>
+                  <td className="muted">{ts(r.started_at)}</td>
+                  <td>
+                    {r.agent_name}{" "}
+                    <span className="muted" title="No live worker — leftover after dashboard restart">
+                      (orphaned)
+                    </span>
+                  </td>
+                  <td className="muted">run</td>
+                  <td>{modeBadge(r.mode)}</td>
+                  <td>{statusBadge(r.status)}</td>
+                  <td>
+                    <div className="row-actions">
+                      <button
+                        className="btn btn-danger"
+                        disabled={stoppingId === r.run_id}
+                        title="Clear this orphaned run (no live worker after restart)"
+                        onClick={() => void stopOrphan(r.run_id)}
+                      >
+                        {stoppingId === r.run_id ? "Stopping…" : "Stop"}
+                      </button>
+                      <Link to={`/runs/${r.run_id}`}>open →</Link>
                     </div>
                   </td>
                 </tr>

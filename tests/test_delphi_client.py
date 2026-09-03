@@ -125,3 +125,43 @@ def test_mock_list_markets_honors_status_and_verifiable():
     assert open_ids == {"0xopen", "0xveri"}  # the closed one is filtered out
     non_verifiable = {m.id for m in client.list_markets(status="open", verifiable=False)}
     assert non_verifiable == {"0xopen"}  # status AND verifiable both applied
+
+
+def test_http_list_markets_passes_order_by_and_skip(monkeypatch):
+    client = HttpDelphiClient(base_url="http://127.0.0.1:9")
+    captured: dict = {}
+
+    def fake_get(path, params=None):
+        captured["path"] = path
+        captured["params"] = params
+        return {"markets": []}
+
+    monkeypatch.setattr(client, "_get", fake_get)
+    client.list_markets(
+        status="open",
+        category="crypto",
+        limit=20,
+        skip=40,
+        order_by="created",
+        with_prices=True,
+    )
+    assert captured["path"] == "/markets"
+    assert captured["params"]["orderBy"] == "created"
+    assert captured["params"]["skip"] == 40
+    assert captured["params"]["limit"] == 20
+    assert captured["params"]["category"] == "crypto"
+    assert captured["params"]["prices"] == "1"
+
+
+def test_http_list_markets_omits_closes_soon_order_by(monkeypatch):
+    """closes_soon is harness-side; must not be forwarded as SDK orderBy."""
+    client = HttpDelphiClient(base_url="http://127.0.0.1:9")
+    captured: dict = {}
+
+    def fake_get(path, params=None):
+        captured["params"] = params
+        return {"markets": []}
+
+    monkeypatch.setattr(client, "_get", fake_get)
+    client.list_markets(order_by="closes_soon")
+    assert "orderBy" not in captured["params"]

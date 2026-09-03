@@ -31,7 +31,7 @@ def _default_markets() -> list[Market]:
             outcomes=["Yes", "No"],
             spot_prices=[0.40, 0.60],
             implied_probabilities=[0.40, 0.60],
-            verifiable=False,
+            verifiable=True,
             market_url="https://testnet.delphi.fyi/markets/0x1111",
             prompt_context="ETH price prediction.",
         ),
@@ -43,7 +43,7 @@ def _default_markets() -> list[Market]:
             outcomes=["Yes", "No"],
             spot_prices=[0.55, 0.45],
             implied_probabilities=[0.55, 0.45],
-            verifiable=False,
+            verifiable=True,
             market_url="https://testnet.delphi.fyi/markets/0x2222",
             prompt_context=None,
         ),
@@ -90,6 +90,8 @@ class MockDelphiClient:
         category: str | None = None,
         verifiable: bool | None = None,
         limit: int | None = None,
+        skip: int | None = None,
+        order_by: str | None = None,
         with_prices: bool = True,
     ) -> list[Market]:
         out = list(self._markets.values())
@@ -99,6 +101,18 @@ class MockDelphiClient:
             out = [m for m in out if m.category == category]
         if verifiable is not None:
             out = [m for m in out if m.verifiable == verifiable]
+        if order_by == "created":
+            out = sorted(out, key=lambda m: m.created_at or "", reverse=True)
+        elif order_by == "closes_soon":
+            # Prefer soonest resolve; missing timestamps last (match harness ranking).
+            out = sorted(
+                out,
+                key=lambda m: (m.resolves_at is None, m.resolves_at or ""),
+            )
+        # liquidity (default): keep insertion / dict order as a stable proxy
+        start = skip or 0
+        if start:
+            out = out[start:]
         if limit is not None:
             out = out[:limit]
         return out

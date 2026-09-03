@@ -108,8 +108,16 @@ decided, and why), the trades it placed, the performance **metrics**, and the **
   real trades. Set it to **-1 for unlimited** — the agent is never stopped by trade count, so a
   continuous (watch) agent can keep trading indefinitely. (`0` means it may not trade at all.)
 - **slippage_pct** — allowed slippage on the fill price.
-- **market_selection** — which markets the agent looks at: a *filter* (e.g. the top-N open
-  markets) or an *explicit* list of market IDs.
+- **market_selection** — which markets the agent looks at: a *filter* (categories, keywords,
+  sort order, max markets per step) or an *explicit* list of market IDs.
+  - **categories** — leave empty for all Delphi categories, or pick among crypto / culture /
+    economics / finance / miscellaneous / politics / sports.
+  - **keywords** — optional but strict; if set, ONLY markets whose question matches a keyword
+    are shown (matches outside selected categories are still allowed).
+  - **order_by** — prioritize by high liquidity, most recently created, or closing soon.
+  - **limit** — how many markets the agent sees each step after filtering and ranking.
+  - **verifiable** — default **true** (only markets with verifiable settlement). Set false for
+    legacy non-verifiable markets only, or null to include both.
 
 The risk limits only ever **shrink** a trade to fit, never grow it.
 
@@ -131,13 +139,15 @@ have sensible defaults, so a beginner can ignore them.
   and cheap.
 - **Edge threshold** — minimum edge before the agent acts (see the glossary); lower it if an agent
   only ever holds.
-- **Market limit (top-N open)** — how many of the open markets the agent considers each step.
 - **Temperature** — how much randomness/creativity the AI model uses (lower = steadier and more
   repeatable, higher = more varied).
 - **Max tokens** — the size budget for the model's reply; raising it allows longer reasoning.
-- **Model identifier** — which AI model to use; left blank it falls back to the server default.
+- **Model identifier** — which model to use; left blank it falls back to the server default.
 - **Re-evaluate every (seconds)** / **Price-move trigger** — *continuous (watch) agents only* — how
   often to wake on a timer, and how big a market price move wakes the agent early.
+
+On the main **Configure & Launch** form (not Advanced): **Categories**, **Keywords to prioritize**,
+**Prioritize markets by**, and **Max markets per step** control which markets enter each decision.
 
 ## Mainnet & safety
 

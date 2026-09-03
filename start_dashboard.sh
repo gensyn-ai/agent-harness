@@ -21,10 +21,18 @@ fi
 echo "==> Installing Python dependencies…"
 uv sync --extra dashboard
 
-# 2) Web UI — build it the first time (needs Node.js >= 22). Skipped on later runs.
-if [ ! -f services/dashboard-ui/dist/index.html ]; then
+# 2) Web UI — rebuild when missing or when src is newer than the last build.
+UI_DIST="services/dashboard-ui/dist/index.html"
+UI_SRC="services/dashboard-ui/src"
+need_ui_build=0
+if [ ! -f "$UI_DIST" ]; then
+  need_ui_build=1
+elif [ -d "$UI_SRC" ] && find "$UI_SRC" -type f -newer "$UI_DIST" | head -1 | grep -q .; then
+  need_ui_build=1
+fi
+if [ "$need_ui_build" -eq 1 ]; then
   if command -v npm >/dev/null 2>&1; then
-    echo "==> Building the web UI (one-time, ~30s)…"
+    echo "==> Building the web UI…"
     ( cd services/dashboard-ui && npm install && npm run build )
   else
     echo "WARNING: Node.js/npm not found — the visual UI can't be built." >&2

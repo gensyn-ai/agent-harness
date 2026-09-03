@@ -265,13 +265,30 @@ class JobInfo(BaseModel):
     kind: str               # "run" | "batch"
     label: str
     mode: Optional[str] = None
-    status: str             # queued | running | completed | failed | error
+    status: str             # queued | running | idle | stopping | stopped | completed | failed | error
     run_id: Optional[str] = None        # latest wake's run (continuous jobs); the run for a one-shot
     run_ids: list[str] = []             # full ordered history of wake runs (continuous jobs only)
     error: Optional[str] = None
     last_wake_error: Optional[str] = None
     started_at: Optional[str] = None
     finished_at: Optional[str] = None
+
+
+class StopRunResponse(BaseModel):
+    """Stop one agent: signal a live job if present, else finalize an orphaned DB run."""
+
+    ok: bool
+    mode: str  # "signal" | "finalize"
+    run_id: str
+    job_id: Optional[str] = None
+    message: str
+
+
+class StopAllResponse(BaseModel):
+    ok: bool
+    signaled_jobs: int
+    finalized_runs: int
+    message: str
 
 
 class WatchStatus(BaseModel):

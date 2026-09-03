@@ -96,6 +96,20 @@ export function statusBadge(status: string) {
       </Badge>
     );
   }
+  if (status === "stopping") {
+    return (
+      <Badge kind="idle" title="Stop requested — finishing the current step, then exiting">
+        stopping…
+      </Badge>
+    );
+  }
+  if (status === "stopped") {
+    return (
+      <Badge kind="muted" title="Stopped by user">
+        stopped
+      </Badge>
+    );
+  }
   const kind =
     status === "completed"
       ? "ok"

@@ -167,11 +167,13 @@ function JobRow({
   runById,
   onStop,
   onWake,
+  stopping,
 }: {
   job: JobInfo;
   runById: Map<string, RunSummary>;
   onStop: (id: string) => void;
   onWake: (id: string) => Promise<void>;
+  stopping?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [waking, setWaking] = useState(false);
@@ -179,9 +181,10 @@ function JobRow({
   const isWatch = job.kind === "watch";
   // A continuous agent makes one run per wake; >1 means there's a history to expand.
   const canExpand = isWatch && history.length > 1;
-  // Alive continuous agent — controllable whether it's evaluating or sleeping (the
-  // display status flips to "idle" between wakes, so gate on liveness, not status).
-  const isLiveWatch = isWatch && !job.finished_at;
+  // Alive job — one-shot or continuous — until finished_at is set.
+  const isAlive = !job.finished_at;
+  const canStop = isAlive && (job.status === "running" || job.status === "idle" || job.status === "stopping" || job.status === "queued");
+  const canWake = isWatch && isAlive && job.status !== "stopping";
 
   return (
     <>
@@ -216,26 +219,35 @@ function JobRow({
           ) : null}
         </td>
         <td>
-          {isLiveWatch ? (
+          {canStop || canWake ? (
             <div className="row-actions">
-              <button
-                className="btn"
-                disabled={waking}
-                title="Evaluate now instead of waiting for the next price-move/timer wake"
-                onClick={async () => {
-                  setWaking(true);
-                  try {
-                    await onWake(job.job_id);
-                  } finally {
-                    setWaking(false);
-                  }
-                }}
-              >
-                {waking ? "Waking…" : "Wake"}
-              </button>
-              <button className="btn" onClick={() => onStop(job.job_id)}>
-                Stop
-              </button>
+              {canWake ? (
+                <button
+                  className="btn"
+                  disabled={waking}
+                  title="Evaluate now instead of waiting for the next price-move/timer wake"
+                  onClick={async () => {
+                    setWaking(true);
+                    try {
+                      await onWake(job.job_id);
+                    } finally {
+                      setWaking(false);
+                    }
+                  }}
+                >
+                  {waking ? "Waking…" : "Wake"}
+                </button>
+              ) : null}
+              {canStop ? (
+                <button
+                  className="btn btn-danger"
+                  disabled={stopping || job.status === "stopping"}
+                  title="Stop this agent after the current step finishes"
+                  onClick={() => onStop(job.job_id)}
+                >
+                  {job.status === "stopping" || stopping ? "Stopping…" : "Stop"}
+                </button>
+              ) : null}
             </div>
           ) : null}
         </td>
@@ -377,11 +389,72 @@ export function LivePanel() {
   const runs = useAsync(() => api.runs(), [], 5000, "runs");
   const runById = new Map((runs.data ?? []).map((r) => [r.run_id, r]));
 
+  const [stoppingIds, setStoppingIds] = useState<Set<string>>(new Set());
+  const [stoppingAll, setStoppingAll] = useState(false);
+  const [stopErr, setStopErr] = useState<string | null>(null);
+
+  const aliveJobs = (jobs.data ?? []).filter((j) => !j.finished_at);
+  const liveRuns = live.data ?? [];
+  // Count of stoppable agents: live jobs OR orphaned DB runs left `running` after restart.
+  const stoppableCount = Math.max(aliveJobs.length, liveRuns.length);
+
+  function findJobForRun(runId: string, agentName: string): JobInfo | undefined {
+    const list = jobs.data ?? [];
+    return (
+      list.find((j) => !j.finished_at && (j.run_id === runId || (j.run_ids ?? []).includes(runId))) ||
+      list.find((j) => !j.finished_at && j.label === agentName)
+    );
+  }
+
   async function stopJob(id: string) {
+    setStopErr(null);
+    setStoppingIds((prev) => new Set(prev).add(id));
     try {
       await api.jobStop(id);
+    } catch (e) {
+      setStopErr(e instanceof Error ? e.message : String(e));
     } finally {
+      setStoppingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
       jobs.reload();
+      live.reload();
+    }
+  }
+
+  /** Prefer run-id stop so orphaned DB rows (no live job after restart) clear too. */
+  async function stopRun(runId: string) {
+    setStopErr(null);
+    setStoppingIds((prev) => new Set(prev).add(runId));
+    try {
+      await api.runStop(runId);
+    } catch (e) {
+      setStopErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setStoppingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(runId);
+        return next;
+      });
+      jobs.reload();
+      live.reload();
+    }
+  }
+
+  async function stopAll() {
+    setStopErr(null);
+    setStoppingAll(true);
+    try {
+      await api.stopAllAgents();
+    } catch (e) {
+      setStopErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setStoppingAll(false);
+      setStoppingIds(new Set());
+      jobs.reload();
+      live.reload();
     }
   }
 
@@ -397,6 +470,46 @@ export function LivePanel() {
     <div>
       <h1>Live</h1>
       <p className="subtitle">What the fleet is doing right now.</p>
+
+      {stoppableCount > 0 ? (
+        <div className="card stop-bar">
+          <div className="toolbar" style={{ marginBottom: 0 }}>
+            <div>
+              <div className="stat-label">Agents</div>
+              <div style={{ marginTop: 4 }}>
+                <Badge kind="running">
+                  <span className="live-dot" /> {stoppableCount} active
+                </Badge>
+                <span className="muted" style={{ marginLeft: 8 }}>
+                  {aliveJobs.length === 0 && liveRuns.length > 0
+                    ? "Orphaned after restart — Stop clears them from the DB."
+                    : "Stop takes effect after the current decision step."}
+                </span>
+              </div>
+            </div>
+            <span className="spacer" />
+            <button
+              className="btn btn-danger"
+              disabled={stoppingAll || stoppingIds.size > 0}
+              title="Stop every running one-shot and continuous agent"
+              onClick={() => {
+                if (
+                  window.confirm(
+                    `Stop all ${stoppableCount} active agent(s)? Live agents finish the current step; orphans are cleared immediately.`,
+                  )
+                ) {
+                  void stopAll();
+                }
+              }}
+            >
+              {stoppingAll || stoppingIds.size > 0
+                ? "Stopping…"
+                : `Stop all (${stoppableCount})`}
+            </button>
+          </div>
+          {stopErr ? <ErrorBox message={stopErr} /> : null}
+        </div>
+      ) : null}
 
       <h2>Activity</h2>
       <ActivityFeed />
@@ -479,17 +592,45 @@ export function LivePanel() {
             </tr>
           </thead>
           <tbody>
-            {live.data.map((r) => (
-              <tr key={r.run_id}>
-                <td>{r.agent_name}</td>
-                <td className="muted">{r.archetype}</td>
-                <td>{modeBadge(r.mode)}</td>
-                <td className="muted">{ts(r.started_at)}</td>
-                <td>
-                  <Link to={`/runs/${r.run_id}`}>open →</Link>
-                </td>
-              </tr>
-            ))}
+            {live.data.map((r) => {
+              const job = findJobForRun(r.run_id, r.agent_name);
+              const stopping =
+                stoppingIds.has(r.run_id) || (job ? stoppingIds.has(job.job_id) : false);
+              const jobStopping = job?.status === "stopping";
+              return (
+                <tr key={r.run_id}>
+                  <td>
+                    {r.agent_name}
+                    {!job ? (
+                      <span className="muted" title="No live worker — leftover after dashboard restart">
+                        {" "}
+                        (orphaned)
+                      </span>
+                    ) : null}
+                  </td>
+                  <td className="muted">{r.archetype}</td>
+                  <td>{modeBadge(r.mode)}</td>
+                  <td className="muted">{ts(r.started_at)}</td>
+                  <td>
+                    <div className="row-actions">
+                      <button
+                        className="btn btn-danger"
+                        disabled={stopping || jobStopping}
+                        title={
+                          job
+                            ? "Stop this agent after the current step finishes"
+                            : "Clear this orphaned run (no live worker after restart)"
+                        }
+                        onClick={() => void stopRun(r.run_id)}
+                      >
+                        {stopping || jobStopping ? "Stopping…" : "Stop"}
+                      </button>
+                      <Link to={`/runs/${r.run_id}`}>open →</Link>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       ) : (
@@ -517,8 +658,9 @@ export function LivePanel() {
                 key={j.job_id}
                 job={j}
                 runById={runById}
-                onStop={stopJob}
+                onStop={(id) => void stopJob(id)}
                 onWake={wakeJob}
+                stopping={stoppingIds.has(j.job_id)}
               />
             ))}
           </tbody>

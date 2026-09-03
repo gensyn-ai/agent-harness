@@ -51,13 +51,13 @@ def test_mark_to_market_values_and_unrealized():
     assert val.realized_pnl_usdc == 2.0
 
 
-def test_mark_to_market_skips_positions_without_spot():
+def test_mark_to_market_cost_fallback_when_spot_missing():
     positions = {
         ("0xm", 0): {"shares": 10.0, "cost_usdc": 6.0},
-        ("0xn", 0): {"shares": 5.0, "cost_usdc": 4.0},   # no spot for 0xn -> skipped
+        ("0xn", 0): {"shares": 5.0, "cost_usdc": 4.0},   # no spot -> cost basis
     }
     spot = {"0xm": [0.5, 0.5]}
     val = mark_to_market(positions, spot, cash_usdc=50.0, realized_pnl_usdc=0.0)
-    assert val.positions_value_usdc == 5.0       # only 0xm marked (10 * 0.5)
-    assert val.portfolio_value_usdc == 55.0
-    assert val.unrealized_pnl_usdc == -1.0       # 5 marked - 6 cost (unpriced cost excluded)
+    assert val.positions_value_usdc == 9.0       # 0xm @ 0.5 + 0xn @ cost (4.0)
+    assert val.portfolio_value_usdc == 59.0
+    assert val.unrealized_pnl_usdc == -1.0       # 5 marked - 6 cost on 0xm only

@@ -36,6 +36,8 @@ from harness.api.schemas import (
     SaveConfigResponse,
     SidecarStartRequest,
     SidecarStatus,
+    StopAllResponse,
+    StopRunResponse,
     ValidateRequest,
     ValidateResponse,
     WatchStatus,
@@ -312,10 +314,16 @@ def launch_run(req: LaunchRunRequest, settings: Settings = Depends(get_settings)
             return job_id
 
         job_id = jobs.create_job("run", config.agent.name, mode=config.mode, status="running")
+        stop = threading.Event()
+        jobs.register_stop(job_id, stop)
 
         def _work() -> None:
             try:
-                res = runner.run(config)
+                def _on_started(run_id: str) -> None:
+                    jobs.update_job(job_id, run_id=run_id)
+                    jobs.record_run(job_id, run_id)
+
+                res = runner.run(config, stop_event=stop, on_started=_on_started)
                 jobs.update_job(
                     job_id, status=res.status, run_id=res.run_id, error=res.error,
                     finished_at=jobs._now(),
@@ -417,13 +425,128 @@ def get_job(job_id: str, settings: Settings = Depends(get_settings)) -> JobInfo:
 
 @router.post("/jobs/{job_id}/stop", response_model=JobInfo, dependencies=[Depends(require_auth)])
 def stop_job(job_id: str) -> JobInfo:
-    """Stop a continuous (watch) job. One-shot runs aren't stoppable mid-run."""
+    """Stop a running agent job (one-shot or continuous). Takes effect between steps/wakes."""
     j = jobs.get_job(job_id)
     if j is None:
         raise HTTPException(status_code=404, detail=f"no such job: {job_id}")
+    if j.get("finished_at"):
+        raise HTTPException(status_code=409, detail="job already finished")
     if not jobs.request_stop(job_id):
-        raise HTTPException(status_code=400, detail="job is not a stoppable (continuous) job")
+        raise HTTPException(status_code=400, detail="job is not stoppable")
+    # Mark intent immediately so the UI doesn't wait for the next step boundary.
+    jobs.update_job(job_id, status="stopping")
     return JobInfo(**jobs.get_job(job_id))
+
+
+def _find_alive_job_for_run(run_id: str, agent_name: str | None = None) -> dict | None:
+    """Match an unfinished in-memory job to a DB run (by run_id history or agent name)."""
+    for j in jobs.list_jobs():
+        if j.get("finished_at"):
+            continue
+        if j.get("run_id") == run_id or run_id in (j.get("run_ids") or []):
+            return j
+    if agent_name:
+        for j in jobs.list_jobs():
+            if not j.get("finished_at") and j.get("label") == agent_name:
+                return j
+    return None
+
+
+@router.post(
+    "/jobs/stop-all",
+    response_model=StopAllResponse,
+    dependencies=[Depends(require_auth)],
+)
+def stop_all_runs(settings: Settings = Depends(get_settings)) -> StopAllResponse:
+    """Stop every live job and finalize every DB run still marked `running`."""
+    signaled = 0
+    for j in jobs.list_jobs():
+        if j.get("finished_at"):
+            continue
+        if jobs.request_stop(j["job_id"]):
+            jobs.update_job(j["job_id"], status="stopping")
+            signaled += 1
+
+    finalized = 0
+    repo = Repository.from_sqlite(settings.db_path)
+    try:
+        for run in repo.list_runs():
+            if run.status != "running":
+                continue
+            # Already signaled via a live job above — let the thread finalize itself.
+            if _find_alive_job_for_run(run.run_id, run.agent_name) is not None:
+                continue
+            repo.finalize_run(
+                run.run_id,
+                "stopped",
+                error="stopped: user requested stop-all (orphaned after restart)",
+            )
+            finalized += 1
+    finally:
+        repo.engine.dispose()
+
+    return StopAllResponse(
+        ok=True,
+        signaled_jobs=signaled,
+        finalized_runs=finalized,
+        message=(
+            f"Signaled {signaled} live job(s); finalized {finalized} orphaned run(s)."
+        ),
+    )
+
+
+@router.post(
+    "/runs/{run_id}/stop",
+    response_model=StopRunResponse,
+    dependencies=[Depends(require_auth)],
+)
+def stop_run(run_id: str, settings: Settings = Depends(get_settings)) -> StopRunResponse:
+    """Stop an agent by run id.
+
+    If a live in-memory job owns the run, signal it (clean exit between steps).
+    Otherwise finalize the DB row — covers orphans left `running` after a dashboard
+    restart killed the worker thread.
+    """
+    repo = Repository.from_sqlite(settings.db_path)
+    try:
+        try:
+            traj = repo.get_trajectory(run_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"no such run: {run_id}") from None
+        run = traj["run"]
+        agent_name = run.get("agent_name")
+
+        job = _find_alive_job_for_run(run_id, agent_name)
+        if job is not None:
+            jobs.request_stop(job["job_id"])
+            jobs.update_job(job["job_id"], status="stopping")
+            return StopRunResponse(
+                ok=True,
+                mode="signal",
+                run_id=run_id,
+                job_id=job["job_id"],
+                message="Stop signaled — agent will exit after the current step.",
+            )
+
+        if run.get("status") != "running":
+            raise HTTPException(
+                status_code=409,
+                detail=f"run is already {run.get('status')!r} (nothing to stop)",
+            )
+        repo.finalize_run(
+            run_id,
+            "stopped",
+            error="stopped: user requested stop (no live job — orphaned after restart)",
+        )
+        return StopRunResponse(
+            ok=True,
+            mode="finalize",
+            run_id=run_id,
+            job_id=None,
+            message="Orphaned run marked stopped (worker was no longer alive).",
+        )
+    finally:
+        repo.engine.dispose()
 
 
 @router.post("/jobs/{job_id}/wake", response_model=JobInfo, dependencies=[Depends(require_auth)])

@@ -73,8 +73,8 @@ outcome's true probability → trade only when the edge clears the threshold.
 - `risk.max_trades` — how many real trades a run may place before stopping. Raise it to let one run
   build several positions.
 - `risk.slippage_pct` — bound on `maxTokensIn`/`minTokensOut`.
-- `market_selection` — `filter` (top-N open markets) or `explicit` (`market_ids: [...]`) to point it
-  at markets it has a view on.
+- `market_selection` — `filter` (categories / keywords / sort / max markets per step) or
+  `explicit` (`market_ids: [...]`) to point it at specific markets.
 
 ## Hands-off: let it run continuously
 

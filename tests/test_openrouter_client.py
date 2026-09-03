@@ -72,6 +72,58 @@ def test_transport_error_becomes_llm_error(monkeypatch):
         _complete(c)
 
 
+def test_json_decode_error_becomes_llm_error(monkeypatch):
+    import json
+
+    c = _client(monkeypatch, raises=json.JSONDecodeError("Expecting value", "", 0))
+    with pytest.raises(LLMError, match="non-JSON"):
+        _complete(c)
+
+
+def test_json_decode_error_retries_once(monkeypatch):
+    import json
+
+    from harness.llm.base import CompletionResult
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    c = OpenRouterClient()
+    calls = {"n": 0}
+
+    def fake_create(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise json.JSONDecodeError("Expecting value", "", 0)
+        msg = type("M", (), {"content": '{"action":"hold","reasoning":"ok"}'})()
+        choice = type("C", (), {"message": msg})()
+        usage = type("U", (), {"model_dump": lambda self: {"total_tokens": 1}})()
+        return type("R", (), {"choices": [choice], "usage": usage, "model": "m"})()
+
+    monkeypatch.setattr(c._client.chat.completions, "create", fake_create)
+    out = _complete(c)
+    assert calls["n"] == 2
+    assert "hold" in out.text
+
+
 def test_auth_error_is_an_llm_error_subclass():
     # Call sites may catch the broad LLMError; auth must still match it.
     assert issubclass(LLMAuthError, LLMError)
+
+
+def test_pin_provider_sets_only_from_model_slug(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    c = OpenRouterClient(pin_provider=True)
+    captured: dict = {}
+
+    def fake_create(*args, **kwargs):
+        captured.update(kwargs)
+        msg = type("M", (), {"content": "ok"})()
+        choice = type("C", (), {"message": msg})()
+        usage = type("U", (), {"model_dump": lambda self: {}})()
+        return type("R", (), {"choices": [choice], "usage": usage, "model": "m"})()
+
+    monkeypatch.setattr(c._client.chat.completions, "create", fake_create)
+    c.complete("s", "u", model_identifier="anthropic/claude-sonnet-5")
+    assert captured["extra_body"]["provider"] == {
+        "only": ["anthropic"],
+        "allow_fallbacks": False,
+    }

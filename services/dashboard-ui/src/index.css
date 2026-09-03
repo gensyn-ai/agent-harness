@@ -547,6 +547,13 @@ button.btn,
 .row-actions {
   display: flex;
   gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.stop-bar {
+  margin-bottom: 16px;
+  border: 1px solid color-mix(in srgb, var(--neg, #b44) 35%, transparent);
+  background: color-mix(in srgb, var(--neg, #b44) 8%, var(--surface));
 }
 .btn-primary {
   color: var(--btn-text);

@@ -51,6 +51,35 @@ def test_rate_limited_wake_fails_but_is_labelled():
     assert "429" in (traj["run"]["error"] or "")
 
 
+def test_transient_llm_error_after_trades_completes_with_retained_fills():
+    # A malformed upstream LLM body must not discard filled trades from earlier steps.
+    from harness.llm.base import LLMError
+
+    cfg = _paper_config()
+    cfg.scaffold.params["max_steps"] = 5
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+
+    def _responses(_system, _user):
+        if not hasattr(_responses, "n"):
+            _responses.n = 0
+        _responses.n += 1
+        if _responses.n == 1:
+            return example_buy_decision(MOCK_MARKET, 0, 5.0)
+        raise LLMError("OpenRouter returned a non-JSON response body")
+
+    llm = MockLLMClient(responses=_responses)
+
+    result = runner.run(cfg, client=client, llm=llm, repo=repo)
+
+    assert result.status == "completed"
+    assert result.trades == 1
+    assert result.error is None
+    traj = repo.get_trajectory(result.run_id)
+    assert traj["run"]["status"] == "completed"
+    assert len(traj["trades"]) == 1
+
+
 def test_paper_run_end_to_end_is_retrievable():
     cfg = _paper_config()
     repo = Repository(make_engine(":memory:"))

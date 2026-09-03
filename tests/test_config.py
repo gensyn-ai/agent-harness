@@ -140,3 +140,76 @@ def test_web_search_defaults_on_and_toggles(tmp_path):
         """,
     )
     assert load_config(p2).model.web_search is False
+
+
+def test_legacy_category_migrates_to_categories(tmp_path):
+    p = _write(
+        tmp_path,
+        """
+        agent: {name: a}
+        model: {provider: openrouter}
+        scaffold: {archetype: single_market_analyst}
+        market_selection: {category: crypto, limit: 15}
+        risk: {max_trade_usdc: 5, max_position_per_market_usdc: 20}
+        """,
+    )
+    ms = load_config(p).market_selection
+    assert ms.categories == ["crypto"]
+    assert ms.limit == 15
+    assert ms.order_by == "liquidity"
+    assert "category" not in ms.model_dump()
+
+
+def test_market_selection_keywords_and_order_by(tmp_path):
+    p = _write(
+        tmp_path,
+        """
+        agent: {name: a}
+        model: {provider: openrouter}
+        scaffold: {archetype: single_market_analyst}
+        market_selection:
+          categories: [crypto, economics]
+          keywords: [ETH, eth, Bitcoin]
+          order_by: closes_soon
+          limit: 25
+        risk: {max_trade_usdc: 5, max_position_per_market_usdc: 20}
+        """,
+    )
+    ms = load_config(p).market_selection
+    assert ms.categories == ["crypto", "economics"]
+    assert ms.keywords == ["ETH", "Bitcoin"]  # case-insensitive dedupe of eth
+    assert ms.order_by == "closes_soon"
+    assert ms.limit == 25
+
+
+def test_bad_category_rejected(tmp_path):
+    p = _write(
+        tmp_path,
+        """
+        agent: {name: a}
+        model: {provider: openrouter}
+        scaffold: {archetype: single_market_analyst}
+        market_selection: {categories: [notacategory]}
+        risk: {max_trade_usdc: 5, max_position_per_market_usdc: 20}
+        """,
+    )
+    with pytest.raises(ConfigError) as exc:
+        load_config(p)
+    assert "categories" in str(exc.value).lower() or "notacategory" in str(exc.value)
+
+
+def test_finance_category_allowed(tmp_path):
+    p = _write(
+        tmp_path,
+        """
+        agent: {name: a}
+        model: {provider: openrouter}
+        scaffold: {archetype: single_market_analyst}
+        market_selection: {categories: [finance, crypto], keywords: [gold], verifiable: true}
+        risk: {max_trade_usdc: 5, max_position_per_market_usdc: 20}
+        """,
+    )
+    ms = load_config(p).market_selection
+    assert ms.categories == ["finance", "crypto"]
+    assert ms.verifiable is True
+    assert ms.keywords == ["gold"]

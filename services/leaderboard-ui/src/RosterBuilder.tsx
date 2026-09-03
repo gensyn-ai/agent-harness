@@ -77,9 +77,11 @@ function buildConfig(f: AgentForm, fleet: FleetForm): Record<string, unknown> {
     market_selection: {
       mode: "filter",
       status: "open",
-      category: null,
-      verifiable: false,
-      limit: 10,
+      categories: [],
+      keywords: [],
+      order_by: "liquidity",
+      verifiable: true,
+      limit: 20,
       market_ids: [],
     },
     risk: {

@@ -1,19 +1,20 @@
 agent:
   name: ui-analyst
-network: testnet
+network: mainnet
 mode: paper
-mainnet_ack: false
+mainnet_ack: true
 wallet: null
 model:
   provider: openrouter
   model_identifier: null
   temperature: 0.2
-  max_tokens: 8000
+  max_tokens: 16000
   api_key_env: OPENROUTER_API_KEY
+  web_search: true
 scaffold:
-  archetype: single_market_analyst
+  archetype: research_value
   params:
-    max_steps: 20
+    max_steps: -1
     edge_threshold: 0.08
 market_selection:
   mode: filter
@@ -23,9 +24,9 @@ market_selection:
   limit: 10
   market_ids: []
 risk:
-  max_trade_usdc: 5.0
+  max_trade_usdc: 1.0
   max_position_per_market_usdc: 20.0
-  max_trades: 3
+  max_trades: 1
   slippage_pct: 2.0
   starting_capital_usdc: 10000.0
 paper:
@@ -37,8 +38,8 @@ logging:
   tags: []
 watch:
   poll_interval_seconds: 60
-  price_move_points: 0.05
-  timer_seconds: 360
+  price_move_points: 0.1
+  timer_seconds: 43200
   evaluate_on_start: true
   max_cycles: null
 memory:

@@ -7,6 +7,12 @@ import { ThemeToggle } from "./components/ThemeToggle";
 import { useAsync } from "./hooks";
 import { clipRows, seriesDomain, useReplay, type ReplayState } from "./replay";
 import type { AgentStatusItem, LeaderboardRow } from "./types";
+import {
+  clipRowsToDomain,
+  TIME_RANGE_LABELS,
+  viewDomain,
+  type TimeRange,
+} from "./zoom";
 
 const SPEEDS = [1, 4, 8, 16];
 
@@ -26,6 +32,7 @@ export function Leaderboard() {
   const comp = useAsync(() => api.competitionStatus(), [], 5000);
   const control = comp.error ? null : comp.data;
   const [metric, setMetric] = useState<Metric>("usd"); // USDC is the primary view; % is secondary
+  const [timeRange, setTimeRange] = useState<TimeRange>("6h");
   const [selected, setSelected] = useState<LeaderboardRow | null>(null);
 
   const full = board.data ?? [];
@@ -33,8 +40,21 @@ export function Leaderboard() {
   const replay = useReplay(domain);
   const replaying = replay.playhead != null;
 
-  // Clip every agent's series to the playhead (and re-rank) during replay; live otherwise.
-  const rows = useMemo(() => clipRows(full, replay.playhead), [full, replay.playhead]);
+  const chartDomain = useMemo(() => {
+    if (replaying && domain) return domain;
+    return viewDomain(domain, timeRange);
+  }, [replaying, domain, timeRange]);
+
+  // Clip to replay playhead, then to the visible time window (zoom is client-side only).
+  const rows = useMemo(() => {
+    let r = clipRows(full, replay.playhead);
+    if (!replaying && chartDomain && timeRange !== "live" && timeRange !== "all") {
+      r = clipRowsToDomain(r, chartDomain);
+    }
+    return r;
+  }, [full, replay.playhead, replaying, chartDomain, timeRange]);
+
+  const zoomedStandings = !replaying && timeRange !== "live" && timeRange !== "all";
 
   // Fixed frame during replay so lines grow within a stable window instead of rescaling.
   const yDomain = useMemo<[number, number] | undefined>(() => {
@@ -72,26 +92,53 @@ export function Leaderboard() {
       <section className="card hero">
         <div className="hero-head">
           <h1>Portfolio value over time</h1>
-          <div className="toggle">
-            <button className={metric === "usd" ? "on" : ""} onClick={() => setMetric("usd")}>
-              USDC
-            </button>
-            <button className={metric === "pct" ? "on" : ""} onClick={() => setMetric("pct")}>
-              % return
-            </button>
+          <div className="hero-controls">
+            <div className="time-range" role="group" aria-label="Time range">
+              {TIME_RANGE_LABELS.map(({ id, label }) => (
+                <button
+                  key={id}
+                  className={timeRange === id && !replaying ? "on" : ""}
+                  disabled={replaying}
+                  title={replaying ? "Exit replay to change time range" : undefined}
+                  onClick={() => setTimeRange(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="toggle">
+              <button className={metric === "usd" ? "on" : ""} onClick={() => setMetric("usd")}>
+                USDC
+              </button>
+              <button className={metric === "pct" ? "on" : ""} onClick={() => setMetric("pct")}>
+                % return
+              </button>
+            </div>
           </div>
         </div>
         <HeroChart
           rows={rows}
           metric={metric}
-          xDomain={replaying && domain ? domain : undefined}
+          xDomain={chartDomain ?? undefined}
           yDomain={yDomain}
         />
+        {zoomedStandings && chartDomain && (
+          <div className="banner small chart-window-note">
+            Standings show values at the end of the selected window (
+            {fmtPlayhead(chartDomain[1])}). Switch to <button className="linkish" onClick={() => setTimeRange("live")}>Live</button> for current ranks.
+          </div>
+        )}
         <ReplayBar replay={replay} />
       </section>
 
       <section className="card">
-        <h2>Standings{replaying ? ` · ${fmtPlayhead(replay.playhead as number)}` : ""}</h2>
+        <h2>
+          Standings
+          {replaying ? ` · ${fmtPlayhead(replay.playhead as number)}` : ""}
+          {zoomedStandings && chartDomain && !replaying
+            ? ` · through ${fmtPlayhead(chartDomain[1])}`
+            : ""}
+        </h2>
         <Standings rows={rows} onSelect={setSelected} />
       </section>
 

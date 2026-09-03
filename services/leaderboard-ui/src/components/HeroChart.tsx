@@ -8,8 +8,9 @@ import {
   YAxis,
 } from "recharts";
 import { avatarLetter } from "../avatars";
-import { clock, pctPoints, usd } from "../fmt";
+import { pctPoints, usd } from "../fmt";
 import type { LeaderboardRow } from "../types";
+import { chartTimeGrid } from "../zoom";
 
 export type Metric = "pct" | "usd";
 
@@ -18,22 +19,27 @@ interface Datum {
   [agent: string]: number;
 }
 
-// Build one datum per distinct timestamp across ALL agents, then carry each agent's last
-// known value FORWARD to every later timestamp. Agents are marked at different times (and the
-// settle/mark daemon skips an unchanged value), so without this a quiet/paper agent's line would
-// stop at its last change and lag behind a busier agent. Carrying forward is faithful — an
-// unchanged portfolio IS a flat line — and makes every line span to the latest common time.
-function buildData(rows: LeaderboardRow[], metric: Metric): Datum[] {
-  const allTs = new Set<number>();
-  for (const r of rows) {
-    for (const p of r.series ?? []) {
-      const t = new Date(p.ts).getTime();
-      if (!Number.isNaN(t)) allTs.add(t);
+// Sample ~50 evenly spaced points per visible window and connect with smooth lines
+// (like the Delphi market probability chart). Buckets use the mean mark in each
+// interval so transient quote flicker doesn't dominate the shape.
+function buildData(rows: LeaderboardRow[], metric: Metric, xDomain?: [number, number]): Datum[] {
+  const [domLo, domHi] = xDomain ?? [null, null];
+  let t0 = domLo ?? Infinity;
+  let t1 = domHi ?? -Infinity;
+  if (domLo == null || domHi == null) {
+    for (const r of rows) {
+      for (const p of r.series ?? []) {
+        const t = new Date(p.ts).getTime();
+        if (Number.isNaN(t)) continue;
+        if (t < t0) t0 = t;
+        if (t > t1) t1 = t;
+      }
     }
   }
-  const ts = [...allTs].sort((a, b) => a - b);
-  if (!ts.length) return [];
-  const data: Datum[] = ts.map((t) => ({ t }));
+  if (!Number.isFinite(t0) || !Number.isFinite(t1) || t0 > t1) return [];
+  const grid = chartTimeGrid(t0, t1);
+  if (grid.length < 2) return grid.map((t) => ({ t }));
+  const data: Datum[] = grid.map((t) => ({ t }));
 
   for (const r of rows) {
     const pts = (r.series ?? [])
@@ -41,12 +47,23 @@ function buildData(rows: LeaderboardRow[], metric: Metric): Datum[] {
       .filter((p) => !Number.isNaN(p.t))
       .sort((a, b) => a.t - b.t);
     if (!pts.length) continue;
-    let pi = 0;
-    let cur: number | undefined;
-    for (let i = 0; i < ts.length; i++) {
-      if (ts[i] < pts[0].t) continue; // before this agent's first point — no line yet
-      while (pi < pts.length && pts[pi].t <= ts[i]) cur = pts[pi++].v;
-      if (cur !== undefined) data[i][r.agent_name] = cur;
+
+    for (let gi = 0; gi < grid.length; gi++) {
+      const end = grid[gi];
+      const start = gi === 0 ? -Infinity : grid[gi - 1];
+      const inBucket = pts.filter((p) => p.t > start && p.t <= end);
+      if (inBucket.length) {
+        const mean = inBucket.reduce((s, p) => s + p.v, 0) / inBucket.length;
+        data[gi][r.agent_name] = mean;
+      } else {
+        // Carry the last known value into quiet buckets (flat portfolio between marks).
+        let last: number | undefined;
+        for (const p of pts) {
+          if (p.t <= end) last = p.v;
+          else break;
+        }
+        if (last !== undefined) data[gi][r.agent_name] = last;
+      }
     }
   }
   return data;
@@ -109,7 +126,23 @@ export function HeroChart({
   xDomain?: [number, number]; // fixed time frame (replay) — lines grow within it
   yDomain?: [number, number]; // fixed value range (replay) — no per-frame y jumps
 }) {
-  const data = buildData(rows, metric);
+  const baseX: [number, number] =
+    xDomain ?? (rows.length && rows[0].series?.length
+      ? (() => {
+          let lo = Infinity;
+          let hi = -Infinity;
+          for (const r of rows) {
+            for (const p of r.series ?? []) {
+              const t = new Date(p.ts).getTime();
+              if (Number.isNaN(t)) continue;
+              if (t < lo) lo = t;
+              if (t > hi) hi = t;
+            }
+          }
+          return lo <= hi ? [lo, hi] : [0, 1];
+        })()
+      : [0, 1]);
+  const data = buildData(rows, metric, baseX);
   const lastT = lastTimes(rows);
   const fmtY = metric === "pct" ? (v: number) => pctPoints(v, 0) : (v: number) => usd(v, 0);
 
@@ -134,18 +167,19 @@ export function HeroChart({
   // Place the last data point (and its tip avatar) at ~90% of the axis so the icon
   // fully fits inside the plot instead of clipping at the right edge. We widen the
   // domain's right side by 1/0.9 of the span; the live tip then lands at x=90%.
-  const baseX: [number, number] =
-    xDomain ?? (data.length ? [data[0].t, data[data.length - 1].t] : [0, 1]);
   const spanX = baseX[1] - baseX[0];
   const effX: [number, number] | ["dataMin", "dataMax"] =
     spanX > 0 ? [baseX[0], baseX[0] + spanX / 0.9] : ["dataMin", "dataMax"];
   // Over a multi-day window, label ticks by date+time, not just clock time.
   const fmtX = (t: number) => {
-    const span = xDomain ? xDomain[1] - xDomain[0] : 0;
     const d = new Date(t);
-    return span > 36 * 3600 * 1000
-      ? d.toLocaleDateString([], { month: "short", day: "numeric" })
-      : clock(d.toISOString());
+    if (spanX <= 3 * 3600_000) {
+      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    }
+    if (spanX <= 36 * 3600_000) {
+      return d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    }
+    return d.toLocaleDateString([], { month: "short", day: "numeric" });
   };
 
   if (!data.length) {
@@ -194,11 +228,13 @@ export function HeroChart({
             dataKey={r.agent_name}
             name={r.display.label}
             stroke={r.display.color}
-            strokeWidth={2}
+            strokeWidth={2.5}
+            strokeLinecap="round"
+            strokeLinejoin="round"
             connectNulls
             isAnimationActive={false}
             dot={makeTip(r.agent_name, r.display.color, r.display.avatar, lastT[r.agent_name])}
-            activeDot={{ r: 4 }}
+            activeDot={{ r: 5, strokeWidth: 0 }}
           />
         ))}
       </LineChart>

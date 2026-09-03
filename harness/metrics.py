@@ -164,18 +164,23 @@ def mark_to_market(
     realized_pnl_usdc: float,
 ) -> EquitySnapshotValue:
     """Mark open positions to current spot. `spot` maps market_address.lower() ->
-    per-outcome spot prices. Positions with no usable price this tick are skipped
-    (the daemon re-quotes held markets so this is rare; a genuinely unpriceable
-    position should be settled, not marked). `cash_usdc` and `realized_pnl_usdc`
-    are inputs so the helper stays pure (callers derive them from the store)."""
+    per-outcome spot prices. When spot is temporarily unavailable, fall back to cost
+    basis so portfolio value does not collapse to cash-only (which saw-tooths the chart).
+    `cash_usdc` and `realized_pnl_usdc` are inputs so the helper stays pure."""
     positions_value = 0.0
     marked_cost = 0.0
     for (mkt, idx), pos in positions.items():
+        cost = float(pos.get("cost_usdc", 0.0))
+        shares = float(pos.get("shares", 0.0))
         prices = spot.get(str(mkt).lower())
-        if not prices or idx < 0 or idx >= len(prices) or prices[idx] is None:
-            continue
-        positions_value += float(pos.get("shares", 0.0)) * float(prices[idx])
-        marked_cost += float(pos.get("cost_usdc", 0.0))
+        if prices and 0 <= idx < len(prices) and prices[idx] is not None:
+            mark = float(prices[idx])
+        else:
+            # Transient quote failures must not drop held positions from the portfolio
+            # (which saw-tooths the chart between cash-only and fully marked).
+            mark = cost / shares if shares > 0 else 0.0
+        positions_value += shares * mark
+        marked_cost += cost
     portfolio_value = cash_usdc + positions_value
     return EquitySnapshotValue(
         portfolio_value_usdc=round(portfolio_value, 6),

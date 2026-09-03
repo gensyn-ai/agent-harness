@@ -19,8 +19,12 @@ services/leaderboard-ui/dist/
 configs/wallets.yaml
 deploy/wallet-keys.env
 
+# Generated competition roster
+configs/leaderboard/
+
 # harness data / exports
 data/
+data/credentials.json   # dashboard-set wallet/API keys (also covered by data/, explicit for safety)
 *.jsonl
 
 *.md

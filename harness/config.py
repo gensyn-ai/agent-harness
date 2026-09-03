@@ -65,13 +65,46 @@ class ScaffoldCfg(_Strict):
         return self
 
 
+# Delphi listMarkets category values observed on testnet/mainnet.
+DELPHI_CATEGORIES = frozenset(
+    {
+        "crypto",
+        "culture",
+        "economics",
+        "finance",
+        "miscellaneous",
+        "politics",
+        "sports",
+    }
+)
+
+
 class MarketSelectionCfg(_Strict):
     mode: Literal["filter", "explicit"] = "filter"
     status: Literal["open"] = "open"
-    category: str | None = None
-    verifiable: bool = False
-    limit: int = Field(10, ge=1, le=50)
+    # Empty = all categories. Multi-select; SDK is queried once per category.
+    categories: list[str] = Field(default_factory=list)
+    # Case-insensitive substrings of market question. When non-empty, ONLY matching
+    # markets are kept (still allowed from outside selected categories via a scan).
+    keywords: list[str] = Field(default_factory=list)
+    order_by: Literal["liquidity", "created", "closes_soon"] = "liquidity"
+    # None = do not filter. True (default) = verifiable settlement only — daily
+    # gold/BTC/price markets are verifiable; legacy non-verifiable markets are excluded.
+    verifiable: bool | None = True
+    limit: int = Field(20, ge=1, le=100)
     market_ids: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_legacy_category(cls, data: Any) -> Any:
+        """Accept legacy `category: str | null` YAML and fold it into `categories`."""
+        if not isinstance(data, dict):
+            return data
+        out = dict(data)
+        legacy = out.pop("category", None)
+        if "categories" not in out and legacy:
+            out["categories"] = [legacy]
+        return out
 
     @model_validator(mode="after")
     def _explicit_needs_ids(self) -> "MarketSelectionCfg":
@@ -79,6 +112,25 @@ class MarketSelectionCfg(_Strict):
             raise ValueError(
                 "market_selection.mode='explicit' requires non-empty market_ids"
             )
+        bad = sorted({c for c in self.categories if c not in DELPHI_CATEGORIES})
+        if bad:
+            raise ValueError(
+                f"unknown market_selection.categories {bad}; "
+                f"allowed: {sorted(DELPHI_CATEGORIES)}"
+            )
+        # Normalize keywords: strip empties, preserve order, drop dupes (case-insensitive).
+        seen: set[str] = set()
+        cleaned: list[str] = []
+        for raw in self.keywords:
+            kw = (raw or "").strip()
+            if not kw:
+                continue
+            key = kw.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            cleaned.append(kw)
+        self.keywords = cleaned
         return self
 
 

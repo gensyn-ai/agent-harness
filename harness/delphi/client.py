@@ -58,6 +58,7 @@ class Market(BaseModel):
     winning_outcome_idx: int | None = None
     resolves_at: str | None = None
     settles_at: str | None = None
+    created_at: str | None = None
     verifiable: bool | None = None
     market_url: str | None = None
     prompt_context: str | None = None
@@ -67,17 +68,21 @@ class Market(BaseModel):
         meta = d.get("metadata") or {}
         model_meta = (meta.get("model") or {}) if isinstance(meta, dict) else {}
         woi = d.get("winningOutcomeIdx")
+        question = None
+        if isinstance(meta, dict):
+            question = meta.get("question") or meta.get("title")
         return cls(
             id=d["id"],
             status=d.get("status"),
             category=d.get("category"),
-            question=meta.get("question") if isinstance(meta, dict) else None,
+            question=question,
             outcomes=list(meta.get("outcomes", [])) if isinstance(meta, dict) else [],
             spot_prices=d.get("spotPrices"),
             implied_probabilities=d.get("spotImpliedProbabilities"),
             winning_outcome_idx=int(woi) if woi not in (None, "") else None,
             resolves_at=d.get("resolvesAt"),
             settles_at=d.get("settlesAt"),
+            created_at=d.get("createdAt"),
             verifiable=d.get("verifiable"),
             market_url=d.get("marketUrl"),
             prompt_context=model_meta.get("prompt_context"),
@@ -173,6 +178,8 @@ class DelphiClientProtocol(Protocol):
         category: str | None = None,
         verifiable: bool | None = None,
         limit: int | None = None,
+        skip: int | None = None,
+        order_by: str | None = None,
         with_prices: bool = True,
     ) -> list[Market]: ...
     def get_market(self, market_id: str, *, with_prices: bool = True) -> Market: ...
@@ -259,6 +266,8 @@ class HttpDelphiClient:
         category: str | None = None,
         verifiable: bool | None = None,
         limit: int | None = None,
+        skip: int | None = None,
+        order_by: str | None = None,
         with_prices: bool = True,
     ) -> list[Market]:
         params: dict[str, Any] = {}
@@ -270,6 +279,11 @@ class HttpDelphiClient:
             params["verifiable"] = "true" if verifiable else "false"
         if limit is not None:
             params["limit"] = limit
+        if skip is not None:
+            params["skip"] = skip
+        # SDK accepts liquidity | created. closes_soon is harness-side only.
+        if order_by in ("liquidity", "created"):
+            params["orderBy"] = order_by
         if with_prices:
             params["prices"] = "1"
         data = self._get("/markets", params)

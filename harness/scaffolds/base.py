@@ -94,17 +94,13 @@ class Scaffold(ABC):
         self.params: dict[str, Any] = dict(config.scaffold.params)
 
     def select_markets(self, client: DelphiClientProtocol) -> list[Market]:
-        """Default market selection: filter via list_markets or explicit ids."""
+        """Watchlist: explicit ids, or filtered/ranked open markets."""
+        from harness.market_selection import select_filter_markets
+
         ms = self.config.market_selection
         if ms.mode == "explicit":
             return [client.get_market(mid, with_prices=True) for mid in ms.market_ids]
-        return client.list_markets(
-            status=ms.status,
-            category=ms.category,
-            verifiable=ms.verifiable,
-            limit=ms.limit,
-            with_prices=True,
-        )
+        return select_filter_markets(client, ms)
 
     @abstractmethod
     def build_prompt(self, observation: dict[str, Any]) -> Prompt: ...

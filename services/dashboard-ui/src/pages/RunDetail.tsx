@@ -18,6 +18,9 @@ export function RunDetail() {
     undefined,
     `run-metrics:${id}`,
   );
+  const jobs = useAsync(() => api.jobs(), [], 3000, "jobs");
+  const [stopping, setStopping] = useState(false);
+  const [stopErr, setStopErr] = useState<string | null>(null);
 
   if (!id) return <ErrorBox message="missing run id" />;
   if (traj.error) return <ErrorBox message={traj.error} />;
@@ -25,16 +28,59 @@ export function RunDetail() {
 
   const run = traj.data.run;
   const m = metrics.data;
+  const job = (jobs.data ?? []).find(
+    (j) =>
+      !j.finished_at &&
+      (j.run_id === run.run_id ||
+        (j.run_ids ?? []).includes(run.run_id) ||
+        (run.status === "running" && j.label === run.agent_name)),
+  );
+  const canStop = run.status === "running" || Boolean(job);
+
+  async function stopAgent() {
+    setStopErr(null);
+    setStopping(true);
+    try {
+      await api.runStop(run.run_id);
+      jobs.reload();
+      traj.reload();
+    } catch (e) {
+      setStopErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setStopping(false);
+    }
+  }
 
   return (
     <div>
-      <h1>{run.agent_name}</h1>
-      <p className="subtitle">
-        {run.archetype} · {modeBadge(run.mode)} · {statusBadge(run.status)} ·{" "}
-        {run.model_identifier} · <span className="mono">{run.run_id.slice(0, 12)}…</span> ·{" "}
-        {ts(run.started_at)}
-      </p>
+      <div className="toolbar" style={{ alignItems: "flex-start", marginBottom: 8 }}>
+        <div style={{ flex: 1 }}>
+          <h1 style={{ marginBottom: 4 }}>{run.agent_name}</h1>
+          <p className="subtitle" style={{ marginBottom: 0 }}>
+            {run.archetype} · {modeBadge(run.mode)} · {statusBadge(run.status)} ·{" "}
+            {run.model_identifier} · <span className="mono">{run.run_id.slice(0, 12)}…</span> ·{" "}
+            {ts(run.started_at)}
+          </p>
+        </div>
+        {canStop ? (
+          <button
+            className="btn btn-danger"
+            disabled={stopping || job?.status === "stopping"}
+            title={
+              job
+                ? "Stop this agent after the current step finishes"
+                : "Clear this orphaned run (no live worker after restart)"
+            }
+            onClick={() => void stopAgent()}
+          >
+            {stopping || job?.status === "stopping" ? "Stopping…" : "Stop agent"}
+          </button>
+        ) : null}
+      </div>
+      {stopErr ? <ErrorBox message={stopErr} /> : null}
       {run.error ? <ErrorBox message={run.error} /> : null}
+
+      <AgentConfigSummary run={run} />
 
       <h2>Metrics</h2>
       {metrics.error ? <ErrorBox message={metrics.error} /> : null}
@@ -100,6 +146,98 @@ export function RunDetail() {
   );
 }
 
+function asRecord(v: unknown): Record<string, unknown> | null {
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
+
+function strList(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return v.filter((x): x is string => typeof x === "string" && x.trim().length > 0);
+}
+
+function fmtVerifiable(v: unknown): string {
+  if (v === true) return "verifiable only";
+  if (v === false) return "non-verifiable only (legacy)";
+  if (v === null || v === undefined) return "all markets";
+  return String(v);
+}
+
+function fmtOrderBy(v: unknown): string {
+  if (v === "created") return "most recent";
+  if (v === "closes_soon") return "closing soon";
+  if (v === "liquidity") return "high liquidity";
+  return typeof v === "string" ? v : "high liquidity";
+}
+
+/** Surface the launch config so Live → open shows what the agent was told to trade. */
+function AgentConfigSummary({ run }: { run: Trajectory["run"] }) {
+  const cfg = asRecord(run.config_json);
+  const ms = asRecord(cfg?.market_selection) ?? {};
+  const scaffold = asRecord(cfg?.scaffold) ?? {};
+  const params = asRecord(scaffold.params) ?? {};
+  const risk = asRecord(cfg?.risk) ?? {};
+  const model = asRecord(cfg?.model) ?? {};
+
+  const categories = strList(ms.categories);
+  // Legacy single category
+  if (!categories.length && typeof ms.category === "string" && ms.category) {
+    categories.push(ms.category);
+  }
+  const keywords = strList(ms.keywords);
+  const archetype =
+    (typeof scaffold.archetype === "string" && scaffold.archetype) || run.archetype || "—";
+  const edge = typeof params.edge_threshold === "number" ? params.edge_threshold : null;
+  const maxTrade = typeof risk.max_trade_usdc === "number" ? risk.max_trade_usdc : null;
+  const maxTrades = typeof risk.max_trades === "number" ? risk.max_trades : null;
+  const limit = typeof ms.limit === "number" ? ms.limit : null;
+  const webSearch = model.web_search !== false;
+
+  return (
+    <>
+      <h2>Configuration</h2>
+      <div className="card">
+        <dl className="kv">
+          <dt>Archetype</dt>
+          <dd>
+            <span className="mono">{archetype}</span>
+          </dd>
+          <dt>Model</dt>
+          <dd>
+            <span className="mono">{run.model_identifier || "—"}</span>
+            {webSearch ? " · web search on" : " · web search off"}
+          </dd>
+          <dt>Categories</dt>
+          <dd>{categories.length ? categories.join(", ") : "all categories"}</dd>
+          <dt>Keywords</dt>
+          <dd>
+            {keywords.length ? (
+              keywords.join(", ")
+            ) : (
+              <span className="muted">none (no keyword filter)</span>
+            )}
+          </dd>
+          <dt>Prioritize by</dt>
+          <dd>{fmtOrderBy(ms.order_by)}</dd>
+          <dt>Settlement</dt>
+          <dd>{fmtVerifiable(ms.verifiable)}</dd>
+          <dt>Max markets / step</dt>
+          <dd>{limit ?? "—"}</dd>
+          <dt>Edge threshold</dt>
+          <dd>{edge ?? "—"}</dd>
+          <dt>Max trade</dt>
+          <dd>{maxTrade != null ? `$${maxTrade}` : "—"}</dd>
+          <dt>Max trades</dt>
+          <dd>{maxTrades == null ? "—" : maxTrades < 0 ? "unlimited" : maxTrades}</dd>
+          <dt>Network / mode</dt>
+          <dd>
+            {typeof cfg?.network === "string" ? cfg.network : "—"} · {run.mode}
+          </dd>
+        </dl>
+      </div>
+    </>
+  );
+}
+
 function TradesTable({ trades }: { trades: TrajTrade[] }) {
   return (
     <table>
@@ -116,8 +254,7 @@ function TradesTable({ trades }: { trades: TrajTrade[] }) {
       </thead>
       <tbody>
         {trades.map((t, i) => {
-          const realized =
-            t.market_settled ? (t.payout_usdc ?? 0) - (t.fill_usdc ?? 0) : null;
+          const realized = t.market_settled ? (t.payout_usdc ?? 0) - (t.fill_usdc ?? 0) : null;
           return (
             <tr key={t.trade_id ?? i}>
               <td title={t.market_address}>{t.market_question || shortAddr(t.market_address)}</td>

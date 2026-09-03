@@ -194,8 +194,62 @@ h3 {
 .hero-head {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
+  gap: 12px;
   margin-bottom: 10px;
+}
+.hero-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+/* time-range zoom (client-side only — safe while competition runs) */
+.time-range {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+}
+.time-range button {
+  font-family: var(--font-ui);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: var(--ls-label);
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  border: none;
+  box-shadow: var(--shadow-outset);
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.time-range button + button {
+  margin-left: 4px;
+}
+.time-range button.on {
+  color: var(--btn-text);
+  background: var(--btn-bg);
+}
+.time-range button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.time-range button:active:not(:disabled) {
+  box-shadow: var(--shadow-pressed);
+}
+.chart-window-note {
+  margin-top: 8px;
+  margin-bottom: 0;
+}
+.linkish {
+  font: inherit;
+  color: var(--text);
+  background: none;
+  border: none;
+  padding: 0;
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 .recharts-cartesian-grid line {
