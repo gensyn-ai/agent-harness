@@ -354,6 +354,9 @@ def run(
                 trade_row: Optional[dict[str, Any]] = None
 
                 if decision.action == "hold":
+                    # Hold = no trade this step. Keep looping until max_trades / max_steps /
+                    # stop — ending the whole wake on the first hold made continuous agents
+                    # look dead after one cautious LLM reply.
                     action_result = {"status": "hold"}
                     repo.write_step(
                         run_id,
@@ -368,8 +371,8 @@ def run(
                         latency_ms=latency_ms,
                     )
                     _write_snapshot(repo, run_id, portfolio, markets, realized_pnl_usdc=realized_to_date)
-                    notes.append(f"step {step_idx}: hold — stopping")
-                    break
+                    notes.append(f"step {step_idx}: hold — continuing")
+                    continue
 
                 if decision.action != "buy":
                     action_result = {

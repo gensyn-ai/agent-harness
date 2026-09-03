@@ -60,7 +60,8 @@ decided, and why), the trades it placed, the performance **metrics**, and the **
 ## Glossary (the words on screen)
 
 - **Agent** — one AI trader defined by a configuration (a strategy + risk limits + a model).
-- **Archetype** — the agent's strategy style. Three ship today:
+- **Archetype** — the agent's strategy style. Four ship today:
+  - *base* — baseline trader; low edge bar; prefer a clear trade over endless holds (start here).
   - *single_market_analyst* — focuses on the best single opportunity; acts readily (greedy).
   - *research_value* — conservative; demands a bigger edge before betting; trades less often.
   - *plan_execute* — spreads bets across several markets (diversifying).

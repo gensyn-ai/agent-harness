@@ -82,9 +82,10 @@ def test_transient_llm_error_after_trades_completes_with_retained_fills():
 
 def test_paper_run_end_to_end_is_retrievable():
     cfg = _paper_config()
+    cfg.scaffold.params["max_steps"] = 2  # buy then hold; hold continues but steps cap ends
     repo = Repository(make_engine(":memory:"))
     client = MockDelphiClient()
-    # step 0: buy outcome 0 of the first mock market; step 1: hold -> stop.
+    # step 0: buy; step 1: hold (no longer terminates the run by itself).
     llm = MockLLMClient(
         responses=[
             example_buy_decision(MOCK_MARKET, 0, 5.0),
@@ -127,6 +128,7 @@ def test_paper_run_writes_equity_snapshots_and_baseline():
     # Each step writes a mark-to-market EquitySnapshot, and the run records the
     # configured starting capital so % return is comparable across agents.
     cfg = _paper_config()
+    cfg.scaffold.params["max_steps"] = 2  # buy then hold (hold no longer ends the run)
     cfg.risk.starting_capital_usdc = 10_000.0
     repo = Repository(make_engine(":memory:"))
     client = MockDelphiClient()

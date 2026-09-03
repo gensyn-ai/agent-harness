@@ -46,8 +46,8 @@ interface FormState {
 }
 
 const DEFAULTS: FormState = {
-  name: "ui-analyst",
-  archetype: "single_market_analyst",
+  name: "baseline",
+  archetype: "base",
   model: "",
   network: "testnet",
   mode: "paper",
@@ -60,7 +60,7 @@ const DEFAULTS: FormState = {
   temperature: 0.2,
   maxTokens: 16000,
   maxSteps: -1,
-  edgeThreshold: 0.08,
+  edgeThreshold: 0.03,
   categories: [],
   keywordsText: "",
   orderBy: "liquidity",
@@ -68,7 +68,7 @@ const DEFAULTS: FormState = {
   limit: 20,
   maxTradeUsdc: 5,
   maxPosUsdc: 20,
-  maxTrades: 3,
+  maxTrades: 10,
   slippage: 2,
   startingCash: 1000,
 };

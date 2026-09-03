@@ -11,6 +11,7 @@
  * Write routes: /trade/buy /trade/sell /redeem /liquidate  (guarded by ALLOW_TRADES)
  */
 import Fastify from "fastify";
+import type { MarketStatus } from "@gensyn-ai/gensyn-delphi-sdk";
 import {
   client,
   NETWORK,
@@ -26,6 +27,7 @@ import {
   applySlippageDown,
 } from "./units.js";
 import { tradeGateError } from "./tradegate.js";
+import { isRateLimited, upstream } from "./throttle.js";
 
 const PORT = Number(process.env.SERVICE_PORT ?? 8787);
 const HOST = "127.0.0.1";
@@ -33,6 +35,24 @@ const TRADES_GLOBALLY_ALLOWED = process.env.ALLOW_TRADES === "1";
 // Real-money trades are fail-closed: even with ALLOW_TRADES=1, a mainnet /trade is
 // rejected unless ALLOW_MAINNET=1 is also set. A separate, deliberate opt-in.
 const MAINNET_TRADES_ALLOWED = process.env.ALLOW_MAINNET === "1";
+
+const MARKET_STATUSES = new Set<string>([
+  "open",
+  "awaiting_settlement",
+  "settled",
+  "expired",
+  "failed",
+]);
+
+function parseMarketStatus(raw: string | undefined): MarketStatus | undefined {
+  if (raw === undefined || raw === "") return undefined;
+  if (!MARKET_STATUSES.has(raw)) {
+    const err = new Error(`invalid market status: ${raw}`) as Error & { statusCode?: number };
+    err.statusCode = 400;
+    throw err;
+  }
+  return raw as MarketStatus;
+}
 
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "info" } });
 
@@ -48,6 +68,9 @@ const KNOWN_CODES = [
 
 function classifyError(err: unknown): { status: number; code: string; message: string } {
   const message = err instanceof Error ? err.message : String(err);
+  if (isRateLimited(err)) {
+    return { status: 429, code: "rate_limited", message };
+  }
   for (const code of KNOWN_CODES) {
     if (message.includes(code)) {
       return { status: 400, code, message };
@@ -100,15 +123,17 @@ interface MarketsQuery {
 app.get<{ Querystring: MarketsQuery }>("/markets", async (req, reply) => {
   try {
     const q = req.query;
-    const { markets } = await client.listMarkets({
-      status: q.status,
-      category: q.category,
-      verifiable: q.verifiable === undefined ? undefined : q.verifiable === "true",
-      limit: q.limit === undefined ? undefined : Number(q.limit),
-      skip: q.skip === undefined ? undefined : Number(q.skip),
-      orderBy: q.orderBy,
-      pricesAndImpliedProbabilities: q.prices === "1" || q.prices === "true",
-    });
+    const { markets } = await upstream.run(() =>
+      client.listMarkets({
+        status: parseMarketStatus(q.status),
+        category: q.category,
+        verifiable: q.verifiable === undefined ? undefined : q.verifiable === "true",
+        limit: q.limit === undefined ? undefined : Number(q.limit),
+        skip: q.skip === undefined ? undefined : Number(q.skip),
+        orderBy: q.orderBy,
+        pricesAndImpliedProbabilities: q.prices === "1" || q.prices === "true",
+      }),
+    );
     return reply.send({ markets: markets ?? [] });
   } catch (err) {
     return sendError(reply, err);
@@ -120,10 +145,17 @@ app.get<{ Params: { id: string }; Querystring: { prices?: string } }>(
   async (req, reply) => {
     try {
       const withPrices = req.query.prices === "1" || req.query.prices === "true";
-      const market = await client.getMarket({
-        id: req.params.id,
-        pricesAndImpliedProbabilities: withPrices,
-      });
+      const cached = upstream.getCachedMarket<unknown>(req.params.id, withPrices);
+      if (cached !== undefined) {
+        return reply.send(cached);
+      }
+      const market = await upstream.run(() =>
+        client.getMarket({
+          id: req.params.id,
+          pricesAndImpliedProbabilities: withPrices,
+        }),
+      );
+      upstream.setCachedMarket(req.params.id, withPrices, market);
       return reply.send(market);
     } catch (err) {
       return sendError(reply, err);
@@ -135,10 +167,23 @@ app.get<{ Params: { id: string }; Querystring: { outcomes?: string } }>(
   "/markets/:id/prices",
   async (req, reply) => {
     try {
-      const market = await client.getMarket({
-        id: req.params.id,
-        pricesAndImpliedProbabilities: true,
-      });
+      const cached = upstream.getCachedMarket<{
+        id?: string;
+        spotPrices?: number[];
+        spotImpliedProbabilities?: number[];
+        metadata?: { outcomes?: string[] };
+      }>(req.params.id, true);
+      const market =
+        cached ??
+        (await upstream.run(() =>
+          client.getMarket({
+            id: req.params.id,
+            pricesAndImpliedProbabilities: true,
+          }),
+        ));
+      if (!cached) {
+        upstream.setCachedMarket(req.params.id, true, market);
+      }
       return reply.send({
         marketAddress: market.id,
         spotPrices: market.spotPrices ?? [],
