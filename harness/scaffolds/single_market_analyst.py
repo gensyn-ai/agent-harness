@@ -2,6 +2,7 @@ import json
 from typing import Any
 
 from harness.scaffolds.base import (
+    DECISION_JSON_CONTRACT,
     Prompt,
     Scaffold,
     register,
@@ -13,33 +14,26 @@ from harness.scaffolds.base import (
 
 observe -> reason -> trade -> log. Estimate the true probability of each outcome,
 compare to the market-implied probability, and buy the outcome when the edge
-clears `edge_threshold`; otherwise hold. At most one trade per step.
+clears `edge_threshold`; sell held positions when the edge flips; otherwise hold.
+At most one trade per step.
 """
 
-SYSTEM_PROMPT = """You are a disciplined prediction-market analyst running on the Delphi testnet.
+SYSTEM_PROMPT = f"""You are a disciplined prediction-market analyst running on the Delphi testnet.
 Your job is value betting: estimate the TRUE probability of each market outcome, compare it to
-the market-IMPLIED probability, and only trade when you have a real edge.
+the market-IMPLIED probability, and only trade when you have a real edge. Re-evaluate open
+positions and SELL when the edge that justified the buy is gone (odds moved against you).
+You may not short — only exit shares you already hold.
 
 Rules:
 - For each outcome, estimate its true probability (0..1).
 - Compute edge = your_estimate - implied_probability for each outcome.
 - If the best edge across outcomes is >= the edge_threshold, BUY that outcome.
-  Otherwise HOLD.
+- If you hold an outcome whose edge has turned negative / thesis broken, SELL it.
+- Otherwise HOLD.
 - Never exceed the stated budget or max trade size. Size positions sensibly within limits.
-- You may BUY only (no shorting). One action per step.
+- One action per step.
 
-Respond with ONLY a single JSON object, no prose and no code fences:
-{
-  "reasoning": "<concise: your probability estimates and the edge>",
-  "estimates": {"0": <your true prob for outcome 0>, "1": <... outcome 1>, ...},
-  "action": "buy" | "hold",
-  "market_address": "<0x market id, required when action=buy>",
-  "outcome_idx": <integer outcome index, required when action=buy>,
-  "size_usdc": <number, USDC to spend, required when action=buy>
-}
-
-Always include "estimates": your numeric true-probability (0..1) for EACH outcome of the
-market you are deciding on, keyed by outcome index. This is recorded to score your calibration."""
+{DECISION_JSON_CONTRACT}"""
 
 
 @register("single_market_analyst")
@@ -110,6 +104,24 @@ def example_buy_decision(
     decision: dict[str, Any] = {
         "reasoning": "estimated edge above threshold",
         "action": "buy",
+        "market_address": market_address,
+        "outcome_idx": outcome_idx,
+        "size_usdc": size_usdc,
+    }
+    if estimates is not None:
+        decision["estimates"] = estimates
+    return json.dumps(decision)
+
+
+def example_sell_decision(
+    market_address: str,
+    outcome_idx: int,
+    size_usdc: float,
+    estimates: dict[int, float] | None = None,
+) -> str:
+    decision: dict[str, Any] = {
+        "reasoning": "edge gone; exiting position",
+        "action": "sell",
         "market_address": market_address,
         "outcome_idx": outcome_idx,
         "size_usdc": size_usdc,

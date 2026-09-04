@@ -50,3 +50,28 @@ def test_unlimited_max_trades_never_caps_on_count():
 def test_rejects_zero_budget():
     rr = risk.enforce(_buy(5), _cfg(), available_usdc=0.0, current_position_usdc=0, trades_done=0)
     assert not rr.approved
+
+
+def _sell(size):
+    return Decision(action="sell", market_address="0x1", outcome_idx=0, size_usdc=size)
+
+
+def test_sell_caps_to_position_mark():
+    rr = risk.enforce_sell(
+        _sell(50), _cfg(), held_shares=10.0, position_mark_usdc=4.0, trades_done=0
+    )
+    assert rr.approved and rr.size_usdc == 4.0  # mark, not max_trade (5)
+
+
+def test_sell_rejects_with_no_position():
+    rr = risk.enforce_sell(
+        _sell(5), _cfg(), held_shares=0.0, position_mark_usdc=0.0, trades_done=0
+    )
+    assert not rr.approved and "position" in (rr.reason or "")
+
+
+def test_sell_respects_max_trades():
+    rr = risk.enforce_sell(
+        _sell(5), _cfg(), held_shares=10.0, position_mark_usdc=4.0, trades_done=3
+    )
+    assert not rr.approved and "max_trades" in (rr.reason or "")

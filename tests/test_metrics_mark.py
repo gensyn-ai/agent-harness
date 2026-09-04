@@ -30,15 +30,25 @@ def test_open_positions_aggregates_filled_unsettled_buys():
     assert pos[("0xn", 1)] == {"shares": 4.0, "cost_usdc": 2.0}
 
 
-def test_open_positions_excludes_settled_rejected_and_sells():
+def test_open_positions_excludes_settled_rejected_and_nets_sells():
     trades = [
         _trade(1, 0, 10.0, 6.0, settled=True),   # realized already
         _trade(2, 0, 10.0, 6.0, status="rejected"),
-        _trade(3, 0, 10.0, 6.0, side="sell"),
+        _trade(3, 0, 10.0, 6.0, side="sell"),    # sell with no open buy left → no-op
         _trade(4, 1, 3.0, 2.0),                   # the only open one
     ]
     pos = open_positions_from_trades(trades)
     assert list(pos.keys()) == [("0xm", 1)]
+
+
+def test_open_positions_nets_partial_sell():
+    trades = [
+        _trade(1, 0, 10.0, 6.0),
+        _trade(2, 0, 4.0, 2.0, side="sell"),  # exit 4 of 10
+    ]
+    pos = open_positions_from_trades(trades)
+    assert abs(pos[("0xm", 0)]["shares"] - 6.0) < 1e-9
+    assert abs(pos[("0xm", 0)]["cost_usdc"] - 3.6) < 1e-9  # 60% of cost remains
 
 
 def test_mark_to_market_values_and_unrealized():

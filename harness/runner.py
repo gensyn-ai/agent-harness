@@ -15,7 +15,7 @@ from harness.delphi.client import (
     HttpDelphiClient,
     Market,
 )
-from harness.executor import Fill, LiveExecutor, PaperExecutor, VirtualPortfolio
+from harness.executor import Fill, LiveExecutor, PaperExecutor, VirtualPortfolio, spot_price
 from harness.llm.base import Decision, LLMAuthError, LLMClient, LLMError, LLMRateLimitError
 from harness.metrics import (
     mark_to_market,
@@ -380,10 +380,10 @@ def run(
                     notes.append(f"step {step_idx}: hold — continuing")
                     continue
 
-                if decision.action != "buy":
+                if decision.action not in ("buy", "sell"):
                     action_result = {
                         "status": "rejected",
-                        "reason": f"action '{decision.action}' not supported yet (buy/hold only)",
+                        "reason": f"action '{decision.action}' not supported (buy/sell/hold)",
                     }
                     repo.write_step(
                         run_id,
@@ -408,6 +408,93 @@ def run(
                         "status": "rejected",
                         "reason": "model chose a market not in the observed set",
                     }
+                elif decision.action == "sell":
+                    held_shares = portfolio.position_shares(
+                        market.id, decision.outcome_idx or 0
+                    )
+                    spot = spot_price(market, decision.outcome_idx or 0) or 0.0
+                    mark = held_shares * spot if spot > 0 else 0.0
+                    rr = risk.enforce_sell(
+                        decision,
+                        config,
+                        held_shares=held_shares,
+                        position_mark_usdc=mark,
+                        trades_done=trades_done,
+                    )
+                    if not rr.approved:
+                        action_result = {"status": "rejected", "reason": rr.reason}
+                        trade_row = {
+                            "market_address": market.id,
+                            "market_question": market.question,
+                            "outcome_idx": decision.outcome_idx,
+                            "outcome_label": _outcome_label(market, decision.outcome_idx),
+                            "market_url": market.market_url,
+                            "side": "sell",
+                            "shares": 0.0,
+                            "quoted_usdc": None,
+                            "fill_usdc": None,
+                            "slippage_pct": config.risk.slippage_pct,
+                            "mode": config.mode,
+                            "simulated": config.mode == "paper",
+                            "tx_hash": None,
+                            "status": "rejected",
+                            "error": rr.reason,
+                        }
+                    else:
+                        fill = _execute_sell(
+                            executor, client, market, decision.outcome_idx, rr
+                        )
+                        tx_hash = fill.tx_hash
+                        action_result = {
+                            "status": "filled" if fill.ok else "failed",
+                            "shares": fill.shares,
+                            "fill_usdc": fill.fill_usdc,
+                            "quoted_usdc": fill.quoted_usdc,
+                            "cost_basis_usdc": fill.cost_basis_usdc,
+                            "tx_hash": fill.tx_hash,
+                            "approval_tx_hash": fill.approval_tx_hash,
+                            "error": fill.error,
+                            "approved_size_usdc": rr.size_usdc,
+                        }
+                        trade_row = {
+                            "market_address": market.id,
+                            "market_question": market.question,
+                            "outcome_idx": decision.outcome_idx,
+                            "outcome_label": _outcome_label(market, decision.outcome_idx),
+                            "market_url": market.market_url,
+                            "side": "sell",
+                            "shares": fill.shares,
+                            "quoted_usdc": fill.quoted_usdc,
+                            "fill_usdc": fill.fill_usdc,
+                            "slippage_pct": rr.slippage_pct,
+                            "mode": config.mode,
+                            "simulated": fill.simulated,
+                            "tx_hash": fill.tx_hash,
+                            "status": "filled" if fill.ok else "failed",
+                            "error": fill.error,
+                        }
+                        if fill.ok:
+                            # Realize exit P&L immediately: fill=proceeds, payout=cost basis.
+                            cost = float(fill.cost_basis_usdc or 0.0)
+                            trade_row["market_settled"] = True
+                            trade_row["winning_outcome_idx"] = None
+                            trade_row["won"] = fill.fill_usdc >= cost
+                            trade_row["payout_usdc"] = round(cost, 6)
+                            realized_to_date = round(
+                                realized_to_date + (fill.fill_usdc - cost), 6
+                            )
+                            trades_done += 1
+                            label = _outcome_label(market, decision.outcome_idx)
+                            mkt_desc = f'"{market.question}"' if market.question else market.id
+                            oc_desc = f"outcome {decision.outcome_idx}" + (
+                                f' "{label}"' if label else ""
+                            )
+                            notes.append(
+                                f"step {step_idx}: sold {fill.shares:.4f} sh of "
+                                f"{mkt_desc} {oc_desc} for "
+                                f"{fill.fill_usdc:.4f} USDC"
+                                + (f" tx={fill.tx_hash}" if fill.tx_hash else " (paper)")
+                            )
                 else:
                     current_pos_usdc = portfolio.market_invested(market.id)
                     rr = risk.enforce(
@@ -725,5 +812,18 @@ def _execute_buy(
 ) -> Fill:
     try:
         return executor.buy(client, market, outcome_idx, rr.size_usdc, rr.slippage_pct)
+    except DelphiError as e:
+        return Fill(False, error=f"{e.code}: {e.message}", simulated=executor.mode == "paper")
+
+
+def _execute_sell(
+    executor: PaperExecutor | LiveExecutor,
+    client: DelphiClientProtocol,
+    market: Market,
+    outcome_idx: int,
+    rr: "risk.RiskResult",
+) -> Fill:
+    try:
+        return executor.sell(client, market, outcome_idx, rr.size_usdc, rr.slippage_pct)
     except DelphiError as e:
         return Fill(False, error=f"{e.code}: {e.message}", simulated=executor.mode == "paper")

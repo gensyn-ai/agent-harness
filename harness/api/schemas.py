@@ -74,7 +74,8 @@ def _activity_summary(action_type: str, p: dict[str, Any], r: dict[str, Any]) ->
             bits.append(f"{float(r['fill_usdc']):.2f} USDC")
         if p.get("outcome_idx") is not None:
             bits.append(f"outcome {p['outcome_idx']}")
-        return "BUY " + " · ".join(bits) if bits else "BUY filled"
+        verb = "SELL" if action_type == "sell" else "BUY"
+        return f"{verb} " + " · ".join(bits) if bits else f"{verb} filled"
     if status in ("rejected", "failed"):
         why = r.get("reason") or r.get("error") or ""
         head = f"{action_type} {status}"

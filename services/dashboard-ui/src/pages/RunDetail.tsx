@@ -293,17 +293,27 @@ function TradesTable({ trades }: { trades: TrajTrade[] }) {
       </thead>
       <tbody>
         {trades.map((t, i) => {
-          const realized = t.market_settled ? (t.payout_usdc ?? 0) - (t.fill_usdc ?? 0) : null;
+          let realized: number | null = null;
+          if (t.market_settled) {
+            const fill = t.fill_usdc ?? 0;
+            const payout = t.payout_usdc ?? 0;
+            // Buys: payout − cost. Sells: proceeds (fill) − cost basis (payout).
+            realized = t.side === "sell" ? fill - payout : payout - fill;
+          }
           return (
             <tr key={t.trade_id ?? i}>
               <td title={t.market_address}>{t.market_question || shortAddr(t.market_address)}</td>
               <td>{t.outcome_label ? `${t.outcome_idx} · ${t.outcome_label}` : t.outcome_idx}</td>
               <td className="num">{num(t.shares, 4)}</td>
               <td className="num">{usd(t.fill_usdc)}</td>
-              <td>{t.status}</td>
+              <td>
+                {t.side === "sell" ? "sell" : "buy"} · {t.status}
+              </td>
               <td>
                 {t.market_settled ? (
-                  t.won ? (
+                  t.won == null ? (
+                    <span className="muted">exited</span>
+                  ) : t.won ? (
                     <span className="pos">won</span>
                   ) : (
                     <span className="neg">lost</span>

@@ -129,7 +129,7 @@ have sensible defaults, so a beginner can ignore them.
 
 - **Max steps** (on screen: "**Max Steps (-1 = Infinite)**") — how many times the agent repeats
   its think-and-act loop **in a single run** (default 20). Each step is one full cycle: look at the
-  markets, ask the AI model for a decision, then buy or hold. So Max steps is the most "thinking
+  markets, ask the AI model for a decision, then buy, sell, or hold. So Max steps is the most "thinking
   turns" (and AI calls) one run is allowed — the agent may trade, hold, or re-examine across these
   steps, and the run ends once they're used up. It is **not** the number of trades (a step can
   decide to hold and trade nothing) — that's **max_trades**. Set it to **-1 for no cap**: a one-shot

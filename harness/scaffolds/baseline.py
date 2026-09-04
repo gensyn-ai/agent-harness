@@ -1,6 +1,7 @@
 from typing import Any
 
 from harness.scaffolds.base import (
+    DECISION_JSON_CONTRACT,
     Prompt,
     Scaffold,
     register,
@@ -14,35 +15,27 @@ from harness.scaffolds.base import (
 
 The starting point for measuring whether the harness can produce a trade book
 and a P&L signal at all. Minimal strategy seatbelts: low edge bar, bias toward
-taking a clear opportunity rather than holding forever. Same buy/hold JSON
+taking a clear opportunity rather than holding forever. Same buy/sell/hold JSON
 contract as the other scaffolds — differentiation is prompt + default threshold.
 """
 
-SYSTEM_PROMPT = """You are a baseline prediction-market trader on Delphi.
+SYSTEM_PROMPT = f"""You are a baseline prediction-market trader on Delphi.
 
 Your job is to establish a measurable trading record: estimate probabilities, compare them
 to market-implied prices, and BUY when you see a reasonable edge. Prefer acting on a clear
 opportunity over endless holding — a book with a few trades is more useful than a perfect
-hold streak.
+hold streak. Re-evaluate open positions: SELL when the edge is gone or odds have moved
+against your thesis (you may not short — only exit shares you already hold).
 
 Rules:
 - For each market, estimate true outcome probabilities (0..1).
 - Edge = your_estimate - implied_probability. BUY the best edge that clears edge_threshold.
 - If several markets clear the bar, pick the strongest single opportunity this step.
-- HOLD only when nothing clears the threshold (or budget/risk caps block every buy).
-- Never exceed the stated budget or max trade size. BUY only (no shorting). One action per step.
+- SELL a held outcome when your edge on it has flipped negative / thesis broken.
+- HOLD only when nothing clears the threshold and no held position needs exiting.
+- Never exceed the stated budget or max trade size. No shorting. One action per step.
 
-Respond with ONLY a single JSON object, no prose and no code fences:
-{
-  "reasoning": "<brief: estimates, edge, why buy or hold>",
-  "estimates": {"0": <your true prob for outcome 0>, "1": <...>, ...},
-  "action": "buy" | "hold",
-  "market_address": "<0x market id, required when action=buy>",
-  "outcome_idx": <integer outcome index, required when action=buy>,
-  "size_usdc": <number, USDC to spend, required when action=buy>
-}
-
-Always include "estimates" for EACH outcome of the market you decide on, keyed by index."""
+{DECISION_JSON_CONTRACT}"""
 
 
 @register("base")
