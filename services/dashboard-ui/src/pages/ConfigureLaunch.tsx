@@ -6,13 +6,14 @@ import { useAsync } from "../hooks";
 import type { JobInfo, ValidateResponse } from "../types";
 
 const DELPHI_CATEGORIES = [
-  "crypto",
-  "culture",
-  "economics",
-  "finance",
-  "miscellaneous",
-  "politics",
-  "sports",
+  { slug: "crypto", label: "Crypto/Web3" },
+  { slug: "culture", label: "Culture" },
+  { slug: "economics", label: "Economics" },
+  { slug: "finance", label: "Finance" },
+  { slug: "miscellaneous", label: "Miscellaneous" },
+  { slug: "politics", label: "Politics" },
+  { slug: "sports", label: "Sports" },
+  { slug: "tech", label: "Tech" },
 ] as const;
 
 type OrderBy = "liquidity" | "created" | "closes_soon";
@@ -549,11 +550,11 @@ export function ConfigureLaunch() {
               style={{ display: "flex", flexWrap: "wrap", gap: "10px 14px", marginTop: 6 }}
               title="Leave all unchecked to search all categories."
             >
-              {DELPHI_CATEGORIES.map((cat) => {
-                const checked = f.categories.includes(cat);
+              {DELPHI_CATEGORIES.map(({ slug, label }) => {
+                const checked = f.categories.includes(slug);
                 return (
                   <label
-                    key={cat}
+                    key={slug}
                     style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 400 }}
                   >
                     <input
@@ -564,19 +565,19 @@ export function ConfigureLaunch() {
                         set(
                           "categories",
                           checked
-                            ? f.categories.filter((c) => c !== cat)
-                            : [...f.categories, cat],
+                            ? f.categories.filter((c) => c !== slug)
+                            : [...f.categories, slug],
                         );
                       }}
                     />
-                    {cat}
+                    {label}
                   </label>
                 );
               })}
             </div>
             <span className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-              Leave all unchecked to search every category. Daily gold/silver markets live
-              under <b>finance</b>; crypto price markets under <b>crypto</b>.
+              Leave all unchecked to search every category. Matches Delphi: Crypto/Web3,
+              Culture, Economics, Finance, Miscellaneous, Politics, Sports, Tech.
             </span>
           </div>
           <div className="field" style={{ gridColumn: "1 / -1" }}>

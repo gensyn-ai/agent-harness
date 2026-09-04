@@ -113,8 +113,8 @@ decided, and why), the trades it placed, the performance **metrics**, and the **
 - **slippage_pct** — allowed slippage on the fill price.
 - **market_selection** — which markets the agent looks at: a *filter* (categories, keywords,
   sort order, max markets per step) or an *explicit* list of market IDs.
-  - **categories** — leave empty for all Delphi categories, or pick among crypto / culture /
-    economics / finance / miscellaneous / politics / sports.
+  - **categories** — leave empty for all Delphi categories, or pick among Crypto/Web3
+    (`crypto`), Culture, Economics, Finance, Miscellaneous, Politics, Sports, Tech.
   - **keywords** — optional but strict; if set, ONLY markets whose question matches a keyword
     are shown (matches outside selected categories are still allowed).
   - **order_by** — prioritize by high liquidity, most recently created, or closing soon.

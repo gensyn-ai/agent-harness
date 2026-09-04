@@ -24,7 +24,8 @@ scaffold:
 market_selection:
   mode: "filter"                           # filter | explicit
   status: "open"
-  categories: []                           # empty = all; crypto|culture|economics|finance|politics|sports|miscellaneous
+  categories: []                           # empty = all; crypto|culture|economics|finance|miscellaneous|politics|sports|tech
+                                           # (UI: Crypto/Web3, Culture, Economics, Finance, Miscellaneous, Politics, Sports, Tech)
   keywords: []                             # if set, ONLY question matches are shown (hard filter)
   order_by: "liquidity"                    # liquidity | created | closes_soon
   verifiable: true                         # true = verifiable only (default); false = legacy only; null = both

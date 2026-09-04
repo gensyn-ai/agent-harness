@@ -69,7 +69,8 @@ class ScaffoldCfg(_Strict):
         return self
 
 
-# Delphi listMarkets category values observed on testnet/mainnet.
+# Delphi listMarkets category slugs (API values). UI labels differ slightly —
+# e.g. "crypto" displays as "Crypto/Web3" on Delphi.
 DELPHI_CATEGORIES = frozenset(
     {
         "crypto",
@@ -79,8 +80,21 @@ DELPHI_CATEGORIES = frozenset(
         "miscellaneous",
         "politics",
         "sports",
+        "tech",
     }
 )
+
+# Display names matching the Delphi app category chips.
+DELPHI_CATEGORY_LABELS: dict[str, str] = {
+    "crypto": "Crypto/Web3",
+    "culture": "Culture",
+    "economics": "Economics",
+    "finance": "Finance",
+    "miscellaneous": "Miscellaneous",
+    "politics": "Politics",
+    "sports": "Sports",
+    "tech": "Tech",
+}
 
 
 class MarketSelectionCfg(_Strict):

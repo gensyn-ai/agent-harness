@@ -252,7 +252,25 @@ function AgentConfigSummary({ run }: { run: Trajectory["run"] }) {
               : " · web search off"}
           </dd>
           <dt>Categories</dt>
-          <dd>{categories.length ? categories.join(", ") : "all categories"}</dd>
+          <dd>
+            {categories.length
+              ? categories
+                  .map((c) => {
+                    const labels: Record<string, string> = {
+                      crypto: "Crypto/Web3",
+                      culture: "Culture",
+                      economics: "Economics",
+                      finance: "Finance",
+                      miscellaneous: "Miscellaneous",
+                      politics: "Politics",
+                      sports: "Sports",
+                      tech: "Tech",
+                    };
+                    return labels[c] ?? c;
+                  })
+                  .join(", ")
+              : "all categories"}
+          </dd>
           <dt>Keywords</dt>
           <dd>
             {keywords.length ? (

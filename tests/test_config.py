@@ -267,18 +267,18 @@ def test_bad_category_rejected(tmp_path):
     assert "categories" in str(exc.value).lower() or "notacategory" in str(exc.value)
 
 
-def test_finance_category_allowed(tmp_path):
+def test_finance_and_tech_categories_allowed(tmp_path):
     p = _write(
         tmp_path,
         """
         agent: {name: a}
         model: {provider: openrouter}
         scaffold: {archetype: single_market_analyst}
-        market_selection: {categories: [finance, crypto], keywords: [gold], verifiable: true}
+        market_selection: {categories: [finance, crypto, tech], keywords: [gold], verifiable: true}
         risk: {max_trade_usdc: 5, max_position_per_market_usdc: 20}
         """,
     )
     ms = load_config(p).market_selection
-    assert ms.categories == ["finance", "crypto"]
+    assert ms.categories == ["finance", "crypto", "tech"]
     assert ms.verifiable is True
     assert ms.keywords == ["gold"]
