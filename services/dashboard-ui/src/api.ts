@@ -17,6 +17,7 @@ import type {
   LibraryListResponse,
   NetworksInfo,
   PreflightResult,
+  PositionBooks,
   RunMetrics,
   RunSummary,
   SaveConfigResponse,
@@ -98,6 +99,8 @@ export const api = {
       { method: "POST" },
     ),
   wallet: () => http<WalletInfo>("/live/wallet"),
+  liveBooks: (network: "mainnet" | "testnet") =>
+    http<PositionBooks>(`/live/books${qs({ network })}`),
   liveRuns: () => http<RunSummary[]>("/live/runs"),
   redeem: (marketAddress: string) =>
     http<RedeemActionResult>("/live/redeem", {

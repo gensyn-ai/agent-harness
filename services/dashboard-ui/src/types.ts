@@ -15,6 +15,48 @@ export type WalletInfo = S["WalletInfo"];
 export type WalletPosition = S["WalletPosition"];
 export type RedeemActionResult = S["RedeemActionResult"];
 export type LiquidateActionResult = S["LiquidateActionResult"];
+
+/** Hand-typed until OpenAPI regen picks up GET /api/live/books. */
+export interface BookPosition {
+  market_address: string;
+  outcome_idx: number;
+  outcome_label?: string | null;
+  shares: number;
+  value_usdc?: number | null;
+  cost_usdc?: number | null;
+  market_status?: string | null;
+  market_question?: string | null;
+  market_url?: string | null;
+  redeemable: boolean;
+  liquidatable: boolean;
+  won?: boolean | null;
+  source: "chain" | "store" | string;
+  mode: "live" | "paper" | string;
+  agent_name?: string | null;
+  run_ids: string[];
+}
+
+export interface AgentBookSummary {
+  name: string;
+  live_count: number;
+  paper_count: number;
+  live_value: number;
+  paper_value: number;
+}
+
+export interface PositionBooks {
+  network: string;
+  sidecar_network?: string | null;
+  sync_status: "on_chain" | "history_only" | string;
+  fetched_at: string;
+  wallet_address?: string | null;
+  eth?: number | null;
+  token?: number | null;
+  live: BookPosition[];
+  paper: BookPosition[];
+  agents: AgentBookSummary[];
+}
+
 export type JobInfo = S["JobInfo"];
 export type ValidateResponse = S["ValidateResponse"];
 export type ArchetypesResponse = S["ArchetypesResponse"];

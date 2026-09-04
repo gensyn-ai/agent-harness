@@ -11,7 +11,7 @@
  * Write routes: /trade/buy /trade/sell /redeem /liquidate  (guarded by ALLOW_TRADES)
  */
 import Fastify from "fastify";
-import type { MarketStatus } from "@gensyn-ai/gensyn-delphi-sdk";
+import type { MarketStatus, Position } from "@gensyn-ai/gensyn-delphi-sdk";
 import {
   client,
   NETWORK,
@@ -196,11 +196,37 @@ app.get<{ Params: { id: string }; Querystring: { outcomes?: string } }>(
   },
 );
 
+/**
+ * Delphi `listPositions` defaults to limit=50 and hard-caps at 100 per page.
+ * Zero-share (fully exited) rows still consume slots, so a single page misses
+ * live holdings that sort later (e.g. by market address). Page through skip
+ * until a short page; prefer active lots only so zero-share history doesn't
+ * crowd out the first pages.
+ */
+const POSITIONS_PAGE_SIZE = 100;
+
+async function listAllPositions(wallet: string): Promise<Position[]> {
+  const all: Position[] = [];
+  for (let skip = 0; ; skip += POSITIONS_PAGE_SIZE) {
+    const { positions } = await client.listPositions({
+      wallet,
+      skip,
+      limit: POSITIONS_PAGE_SIZE,
+      redeemedOrLiquidated: false,
+    });
+    const page = positions ?? [];
+    all.push(...page);
+    if (page.length < POSITIONS_PAGE_SIZE) break;
+  }
+  return all;
+}
+
 app.get<{ Querystring: { wallet?: string } }>("/positions", async (req, reply) => {
   try {
     const wallet = req.query.wallet ?? (await getWalletAddress());
-    const { positions } = await client.listPositions({ wallet });
-    const nonZero = (positions ?? []).filter((p) => BigInt(p.shares ?? "0") > 0n);
+    const positions = await listAllPositions(wallet);
+    // Defense in depth: API may still return zero-share rows even with the filter.
+    const nonZero = positions.filter((p) => BigInt(p.shares ?? "0") > 0n);
     return reply.send({
       wallet,
       positions: nonZero.map((p) => ({
