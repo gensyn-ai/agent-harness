@@ -1,3 +1,5 @@
+import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
@@ -9,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from harness.api import credentials
 from harness.api.deps import build_settings
 from harness.api.routers import control, guide, live, read
+from harness.api.settle_loop import SettleLoop
 from harness.store.repository import Repository
 
 """
@@ -28,6 +31,15 @@ def _default_dist_dir() -> Optional[str]:
     return str(candidate) if candidate.is_dir() else None
 
 
+def _settle_loop_enabled(explicit: Optional[bool]) -> bool:
+    """Background settle while the API is up. Off via enable_settle_loop=False or
+    DASHBOARD_SETTLE_LOOP=0 (tests set the env so TestClient lifespan stays quiet)."""
+    if explicit is not None:
+        return explicit
+    raw = os.environ.get("DASHBOARD_SETTLE_LOOP", "1").strip().lower()
+    return raw not in ("0", "false", "no", "off")
+
+
 def create_app(
     *,
     db_path: str = "./data/batch.db",
@@ -36,6 +48,7 @@ def create_app(
     auth_token: Optional[str] = None,
     cors_origins: Optional[list[str]] = None,
     dist_dir: Optional[str] = None,
+    enable_settle_loop: Optional[bool] = None,
 ) -> FastAPI:
     settings = build_settings(
         db_path=db_path,
@@ -54,8 +67,32 @@ def create_app(
     # Create the trajectory schema once, before serving. 
     Repository.from_sqlite(settings.db_path).engine.dispose()
 
-    app = FastAPI(title="Gensyn Delphi Agent Dashboard", version=API_VERSION)
+    start_settle = _settle_loop_enabled(enable_settle_loop)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        loop: Optional[SettleLoop] = None
+        if start_settle:
+            loop = SettleLoop(
+                db_path=settings.db_path,
+                sidecar_base_url=settings.sidecar_base_url,
+            )
+            app.state.settle_loop = loop
+            loop.start()
+        try:
+            yield
+        finally:
+            if loop is not None:
+                loop.stop()
+            app.state.settle_loop = None
+
+    app = FastAPI(
+        title="Gensyn Delphi Agent Dashboard",
+        version=API_VERSION,
+        lifespan=lifespan,
+    )
     app.state.settings = settings
+    app.state.settle_loop = None
 
     app.add_middleware(
         CORSMiddleware,

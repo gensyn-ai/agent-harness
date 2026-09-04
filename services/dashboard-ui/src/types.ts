@@ -65,6 +65,8 @@ export interface TrajStep {
   action_result_json?: Record<string, unknown> | null;
   observation_json?: Record<string, unknown> | null;
   llm_response_raw?: string | null;
+  /** Token usage + optional web_citations / web_search_unsupported from OpenRouter. */
+  llm_usage_json?: Record<string, unknown> | null;
   latency_ms?: number | null;
   timestamp?: string;
 }

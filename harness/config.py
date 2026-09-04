@@ -31,7 +31,11 @@ class ModelCfg(_Strict):
     temperature: float = 0.2
     max_tokens: int = Field(16000, ge=1)  # reasoning models burn many tokens before the JSON answer
     api_key_env: str = "OPENROUTER_API_KEY"
-    web_search: bool = True # Let the model reach for web search when an outcome hinges on recent news.
+    web_search: bool = True  # Let the model reach for web search when an outcome hinges on recent news.
+    # OpenRouter openrouter:web_search caps (cost/context seatbelt). Defaults match the
+    # historical hardcoded values; raise them in Configure / YAML for deeper research.
+    web_search_max_results: int = Field(5, ge=1, le=25)
+    web_search_max_total_results: int = Field(10, ge=1, le=100)
 
     def resolve_model_identifier(self, env: dict[str, str] | None = None) -> str:
         """Effective model = model_identifier or env[OPENROUTER_MODEL].

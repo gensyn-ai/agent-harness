@@ -82,6 +82,36 @@ def test_web_search_injects_server_tool(monkeypatch):
     assert params["max_total_results"] == WEB_SEARCH_MAX_TOTAL_RESULTS
 
 
+def test_web_search_respects_per_call_caps(monkeypatch):
+    c, calls = _client(monkeypatch, [_Resp()])
+    c.complete(
+        "s",
+        "u",
+        model_identifier="m",
+        web_search=True,
+        web_search_max_results=12,
+        web_search_max_total_results=30,
+    )
+    params = calls[0]["extra_body"]["tools"][0]["parameters"]
+    assert params["max_results"] == 12
+    assert params["max_total_results"] == 30
+
+
+def test_web_search_bumps_total_below_per_search(monkeypatch):
+    c, calls = _client(monkeypatch, [_Resp()])
+    c.complete(
+        "s",
+        "u",
+        model_identifier="m",
+        web_search=True,
+        web_search_max_results=10,
+        web_search_max_total_results=3,
+    )
+    params = calls[0]["extra_body"]["tools"][0]["parameters"]
+    assert params["max_results"] == 10
+    assert params["max_total_results"] == 10  # raised to match per-search
+
+
 def test_no_tool_when_web_search_off(monkeypatch):
     c, calls = _client(monkeypatch, [_Resp()])
     c.complete("s", "u", model_identifier="m")  # default web_search=False

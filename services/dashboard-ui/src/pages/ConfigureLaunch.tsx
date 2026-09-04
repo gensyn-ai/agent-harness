@@ -27,6 +27,10 @@ interface FormState {
   cadence: string;       // "one-shot" | "continuous"
   memory: boolean;       // learn from settled trades (reflection)
   webSearch: boolean;    // let the model use web search when recent news is relevant
+  /** Results per OpenRouter web_search call (1–25). */
+  webSearchMaxResults: number;
+  /** Cumulative results across all searches in one LLM request (1–100). */
+  webSearchMaxTotalResults: number;
   timerSeconds: number;  // continuous: heartbeat re-evaluation
   priceMovePoints: number; // continuous: re-evaluate when a watched price moves this much
   temperature: number;
@@ -55,6 +59,8 @@ const DEFAULTS: FormState = {
   cadence: "one-shot",
   memory: true,
   webSearch: true,
+  webSearchMaxResults: 5,
+  webSearchMaxTotalResults: 10,
   timerSeconds: 3600,
   priceMovePoints: 0.05,
   temperature: 0.2,
@@ -103,6 +109,8 @@ function buildConfig(f: FormState): Record<string, unknown> {
       max_tokens: f.maxTokens,
       api_key_env: "OPENROUTER_API_KEY",
       web_search: f.webSearch,
+      web_search_max_results: f.webSearchMaxResults,
+      web_search_max_total_results: f.webSearchMaxTotalResults,
     },
     scaffold: {
       archetype: f.archetype,
@@ -228,6 +236,11 @@ function formFromConfig(c: any): FormState {
     cadence: "one-shot",
     memory: mem?.enabled !== false,
     webSearch: m?.web_search !== false,
+    webSearchMaxResults: asNum(m?.web_search_max_results, DEFAULTS.webSearchMaxResults),
+    webSearchMaxTotalResults: asNum(
+      m?.web_search_max_total_results,
+      DEFAULTS.webSearchMaxTotalResults,
+    ),
     timerSeconds: asNum(w?.timer_seconds, DEFAULTS.timerSeconds),
     priceMovePoints: asNum(w?.price_move_points, DEFAULTS.priceMovePoints),
     temperature: asNum(m?.temperature, DEFAULTS.temperature),
@@ -636,6 +649,30 @@ export function ConfigureLaunch() {
                 <option value="off">off — decide from market data only</option>
               </select>
             </div>
+            {f.webSearch ? (
+              <>
+                <div className="field">
+                  <label>Web search: results per search (1–25)</label>
+                  <NumberField
+                    value={f.webSearchMaxResults}
+                    title="OpenRouter max_results — how many hits each search call may return (default 5)."
+                    onChange={(n) =>
+                      set("webSearchMaxResults", Math.max(1, Math.min(25, Math.round(n))))
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label>Web search: max total results / request (1–100)</label>
+                  <NumberField
+                    value={f.webSearchMaxTotalResults}
+                    title="OpenRouter max_total_results — cumulative hits across all searches in one LLM call (default 10). Raise for deeper research; costs more."
+                    onChange={(n) =>
+                      set("webSearchMaxTotalResults", Math.max(1, Math.min(100, Math.round(n))))
+                    }
+                  />
+                </div>
+              </>
+            ) : null}
             {f.cadence === "continuous" ? (
               <>
                 <div className="field">

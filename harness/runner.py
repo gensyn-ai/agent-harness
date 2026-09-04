@@ -98,6 +98,8 @@ def _think(
     temperature: float,
     max_tokens: int,
     web_search: bool = False,
+    web_search_max_results: int | None = None,
+    web_search_max_total_results: int | None = None,
 ) -> tuple[Decision, str, dict[str, Any], bool, Optional[str]]:
     """LLM call + parse, with one validate-and-retry, then fall back to hold.
     """
@@ -110,6 +112,8 @@ def _think(
             temperature=temperature,
             max_tokens=max_tokens,
             web_search=use_web_search,
+            web_search_max_results=web_search_max_results,
+            web_search_max_total_results=web_search_max_total_results,
         )
 
     result = call(user, use_web_search=web_search)
@@ -324,6 +328,8 @@ def run(
                         temperature=config.model.temperature,
                         max_tokens=config.model.max_tokens,
                         web_search=config.model.web_search,
+                        web_search_max_results=config.model.web_search_max_results,
+                        web_search_max_total_results=config.model.web_search_max_total_results,
                     )
                 except LLMAuthError:
                     raise

@@ -128,7 +128,10 @@ def test_web_search_defaults_on_and_toggles(tmp_path):
         risk: {max_trade_usdc: 5, max_position_per_market_usdc: 20}
         """,
     )
-    assert load_config(p).model.web_search is True
+    cfg = load_config(p)
+    assert cfg.model.web_search is True
+    assert cfg.model.web_search_max_results == 5
+    assert cfg.model.web_search_max_total_results == 10
     # Explicitly disableable from YAML.
     p2 = _write(
         tmp_path,
@@ -140,6 +143,39 @@ def test_web_search_defaults_on_and_toggles(tmp_path):
         """,
     )
     assert load_config(p2).model.web_search is False
+
+
+def test_web_search_result_caps_configurable(tmp_path):
+    p = _write(
+        tmp_path,
+        """
+        agent: {name: a}
+        model:
+          provider: openrouter
+          web_search_max_results: 15
+          web_search_max_total_results: 40
+        scaffold: {archetype: single_market_analyst}
+        risk: {max_trade_usdc: 5, max_position_per_market_usdc: 20}
+        """,
+    )
+    cfg = load_config(p)
+    assert cfg.model.web_search_max_results == 15
+    assert cfg.model.web_search_max_total_results == 40
+
+
+def test_web_search_result_caps_reject_out_of_range(tmp_path):
+    with pytest.raises(ConfigError):
+        load_config(
+            _write(
+                tmp_path,
+                """
+                agent: {name: a}
+                model: {provider: openrouter, web_search_max_results: 99}
+                scaffold: {archetype: single_market_analyst}
+                risk: {max_trade_usdc: 5, max_position_per_market_usdc: 20}
+                """,
+            )
+        )
 
 
 def test_legacy_category_migrates_to_categories(tmp_path):

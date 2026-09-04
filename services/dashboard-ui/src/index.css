@@ -714,6 +714,20 @@ pre.code {
 .chart-wrap {
   margin-top: 4px;
 }
+
+/* Recharts defaults tooltip item text to near-black — force theme contrast. */
+.recharts-default-tooltip {
+  background: var(--surface-elev) !important;
+  border: 1px solid var(--border) !important;
+  color: var(--text) !important;
+}
+.recharts-default-tooltip .recharts-tooltip-label,
+.recharts-default-tooltip .recharts-tooltip-item,
+.recharts-default-tooltip .recharts-tooltip-item-name,
+.recharts-default-tooltip .recharts-tooltip-item-value,
+.recharts-default-tooltip .recharts-tooltip-item-separator {
+  color: var(--text) !important;
+}
 .spacer {
   flex: 1;
 }
