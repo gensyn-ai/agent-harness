@@ -8,7 +8,7 @@ import yaml
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import ValidationError
 
-from harness import batch, daemon, runner, watcher
+from harness import batch, daemon, reflection, runner, watcher
 from harness.api import credentials, jobs, sidecar
 from harness.api.deps import Settings, get_settings, require_auth
 from harness.api.schemas import (
@@ -38,6 +38,7 @@ from harness.api.schemas import (
     SidecarStatus,
     StopAllResponse,
     StopRunResponse,
+    SettleResponse,
     ValidateRequest,
     ValidateResponse,
     WatchStatus,
@@ -491,6 +492,48 @@ def stop_all_runs(settings: Settings = Depends(get_settings)) -> StopAllResponse
         finalized_runs=finalized,
         message=(
             f"Signaled {signaled} live job(s); finalized {finalized} orphaned run(s)."
+        ),
+    )
+
+
+@router.post(
+    "/settle",
+    response_model=SettleResponse,
+    dependencies=[Depends(require_auth)],
+)
+def settle_resolved_trades(
+    agent_name: str | None = None,
+    settings: Settings = Depends(get_settings),
+) -> SettleResponse:
+    """Backfill settlement on filled trades whose markets have resolved on Delphi.
+
+    Optional `agent_name` limits the pass to one agent; otherwise every agent in the DB
+    is checked. Safe to call repeatedly (idempotent — already-settled trades are skipped).
+    """
+    _require_sidecar_up(settings)
+    client = HttpDelphiClient(base_url=settings.sidecar_base_url)
+    repo = Repository.from_sqlite(settings.db_path)
+    try:
+        if agent_name:
+            n = len(reflection.settle_trades(repo, client, agent_name))
+            by_agent = {agent_name: n} if n else {}
+        else:
+            by_agent = reflection.settle_all_agents(repo, client)
+        total = sum(by_agent.values())
+    except DelphiError as e:
+        raise HTTPException(status_code=502, detail=f"[{e.code}] {e.message}") from e
+    finally:
+        client.close()
+        repo.engine.dispose()
+
+    return SettleResponse(
+        ok=True,
+        settled_by_agent=by_agent,
+        total_settled=total,
+        message=(
+            f"Settled {total} trade(s) across {len(by_agent)} agent(s)."
+            if total
+            else "No newly resolved trades (markets still open, or already settled)."
         ),
     )
 

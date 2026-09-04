@@ -184,7 +184,7 @@ def test_no_journal_keeps_prompt_clean(tmp_path):
 def test_run_reflects_then_injects_journal(tmp_path):
     cfg = _cfg(tmp_path)
     cfg.logging.export_jsonl = False
-    cfg.scaffold.params["max_steps"] = 2
+    cfg.scaffold.params["max_steps"] = 1  # one decision after reflection (hold continues, so 2 would call LLM twice)
     repo = Repository(make_engine(":memory:"))
     client = MockDelphiClient()
     _seed_filled_trade(repo, cfg, outcome_idx=0, shares=10.0, fill_usdc=4.0)

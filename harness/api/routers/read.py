@@ -2,9 +2,11 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from harness import reflection
 from harness.aggregation import ConfigSummary, summarize_by_config
 from harness.api.deps import Settings, get_repo, get_settings
 from harness.api.schemas import ActivityEvent, HealthInfo, RunSummary
+from harness.delphi.client import DelphiError, HttpDelphiClient
 from harness.metrics import RunMetrics, compute_run_metrics
 from harness.store.repository import Repository
 
@@ -13,6 +15,24 @@ Read-only views, served PURELY from the SQLite store
 """
 
 router = APIRouter(tags=["read"])
+
+
+def _best_effort_settle_agent(repo: Repository, settings: Settings, agent_name: str) -> int:
+    """Pull winning outcomes from Delphi for this agent's pending fills.
+
+    Settlement is async on-chain; the runner only settles at the start of a *new*
+    wake when memory is on. Dashboard one-shots never wake again, so opening a run
+    must refresh settlement or stats stay stuck at "0 settled / N filled".
+    """
+    if not agent_name:
+        return 0
+    client = HttpDelphiClient(base_url=settings.sidecar_base_url)
+    try:
+        return len(reflection.settle_trades(repo, client, agent_name))
+    except DelphiError:
+        return 0  # sidecar down — leave pending; UI still loads store data
+    finally:
+        client.close()
 
 
 @router.get("/health", response_model=HealthInfo)
@@ -50,17 +70,35 @@ def activity(
 
 
 @router.get("/runs/{run_id}")
-def trajectory(run_id: str, repo: Repository = Depends(get_repo)) -> dict:
+def trajectory(
+    run_id: str,
+    repo: Repository = Depends(get_repo),
+    settings: Settings = Depends(get_settings),
+) -> dict:
     """Full trajectory (run + steps + trades) for the decision drill-down."""
     try:
-        return repo.get_trajectory(run_id)
+        traj = repo.get_trajectory(run_id)
     except KeyError:
-        raise HTTPException(status_code=404, detail=f"no such run: {run_id}")
+        raise HTTPException(status_code=404, detail=f"no such run: {run_id}") from None
+    agent = (traj.get("run") or {}).get("agent_name") or ""
+    if _best_effort_settle_agent(repo, settings, agent):
+        traj = repo.get_trajectory(run_id)  # re-read so trades show settled
+    return traj
 
 
 @router.get("/runs/{run_id}/metrics", response_model=RunMetrics)
-def run_metrics(run_id: str, repo: Repository = Depends(get_repo)) -> RunMetrics:
+def run_metrics(
+    run_id: str,
+    repo: Repository = Depends(get_repo),
+    settings: Settings = Depends(get_settings),
+) -> RunMetrics:
+    try:
+        traj = repo.get_trajectory(run_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"no such run: {run_id}") from None
+    agent = (traj.get("run") or {}).get("agent_name") or ""
+    _best_effort_settle_agent(repo, settings, agent)
     try:
         return compute_run_metrics(repo, run_id)
     except KeyError:
-        raise HTTPException(status_code=404, detail=f"no such run: {run_id}")
+        raise HTTPException(status_code=404, detail=f"no such run: {run_id}") from None

@@ -291,6 +291,15 @@ class StopAllResponse(BaseModel):
     message: str
 
 
+class SettleResponse(BaseModel):
+    """Backfill won/lost on filled trades whose markets have resolved on-chain."""
+
+    ok: bool
+    settled_by_agent: dict[str, int]
+    total_settled: int
+    message: str
+
+
 class WatchStatus(BaseModel):
     running: bool
     pid: Optional[int] = None

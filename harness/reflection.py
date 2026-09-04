@@ -69,14 +69,20 @@ def settle_trades(
     ones that resolved this pass (with `won`/`payout_usdc` populated in-memory)."""
     pending = repo.get_agent_trades(agent_name, status="filled", settled=False)
     newly: list[Trade] = []
+    # Cache per market — many trades share a few markets; avoid N identical get_market calls.
+    market_cache: dict[str, int | None] = {}
     for t in pending:
-        try:
-            market = client.get_market(t.market_address)
-        except DelphiError:
-            continue  # market not readable yet — re-check next pass
-        widx = market.winning_outcome_idx
+        mid = (t.market_address or "").lower()
+        if mid not in market_cache:
+            try:
+                # Prices unused for settlement — skip the expensive priced fetch.
+                market = client.get_market(t.market_address, with_prices=False)
+                market_cache[mid] = market.winning_outcome_idx
+            except DelphiError:
+                market_cache[mid] = None  # re-check next pass
+        widx = market_cache[mid]
         if widx is None:
-            continue  # not resolved yet
+            continue  # not resolved yet (or unreadable)
         won = t.outcome_idx == widx
         payout = round((t.shares or 0.0) * _WINNING_SHARE_USDC if won else 0.0, 6)
         repo.update_trade_settlement(
@@ -90,6 +96,17 @@ def settle_trades(
         t.market_settled, t.winning_outcome_idx, t.won, t.payout_usdc = True, widx, won, payout
         newly.append(t)
     return newly
+
+
+def settle_all_agents(repo: Repository, client: DelphiClientProtocol) -> dict[str, int]:
+    """Settle pending filled trades for every known agent. Returns agent -> newly settled count."""
+    agents = sorted({r.agent_name for r in repo.list_runs() if r.agent_name})
+    out: dict[str, int] = {}
+    for name in agents:
+        n = len(settle_trades(repo, client, name))
+        if n:
+            out[name] = n
+    return out
 
 
 # Reflection

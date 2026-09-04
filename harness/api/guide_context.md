@@ -172,6 +172,9 @@ Paper-on-mainnet is safe — it reads real market data but never places an order
 4. **See live wallet positions or place a real trade.** On **Live**, make sure the
    **sidecar** is started (status healthy) and the right network is selected.
 5. **Redeem a settled position.** On **Live**, find the position in your wallet and use the
+   Redeem button after the market resolves. Opening a run detail also **refreshes settlement**
+   from Delphi (won/lost / realized P&L) for that agent's fills — markets that are still open
+   stay pending until they resolve on-chain.
    redeem action once its market has resolved.
 6. **Understand a red "mainnet" chip.** You're connected to the real-money chain. Switch to
    testnet on **Live** if you only meant to practice.
