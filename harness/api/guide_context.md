@@ -105,9 +105,11 @@ decided, and why), the trades it placed, the performance **metrics**, and the **
 - **edge_threshold** — minimum edge to act (see glossary).
 - **max_trade_usdc** — the most USDC a single trade may use.
 - **max_position_per_market_usdc** — the most total USDC held in one market.
-- **max_trades** (on screen: "**Max Trades (-1 = Unlimited)**") — the run stops after this many
-  real trades. Set it to **-1 for unlimited** — the agent is never stopped by trade count, so a
-  continuous (watch) agent can keep trading indefinitely. (`0` means it may not trade at all.)
+- **max_buys** (on screen: "**Max buys (−1 = unlimited)**") — cap on filled **buys** (new
+  exposure). Sells do not count against this. Set **-1 for unlimited**. (`0` means no buys.)
+- **max_sells** (on screen: "**Max sells (−1 = unlimited)**") — cap on filled **sells** (exits).
+  Defaults to **-1 (unlimited)** so exiting a bad position never eats the buy budget.
+  Legacy YAML `max_trades` is accepted as an alias for `max_buys`.
 - **slippage_pct** — allowed slippage on the fill price.
 - **market_selection** — which markets the agent looks at: a *filter* (categories, keywords,
   sort order, max markets per step) or an *explicit* list of market IDs.
@@ -132,7 +134,8 @@ have sensible defaults, so a beginner can ignore them.
   markets, ask the AI model for a decision, then buy, sell, or hold. So Max steps is the most "thinking
   turns" (and AI calls) one run is allowed — the agent may trade, hold, or re-examine across these
   steps, and the run ends once they're used up. It is **not** the number of trades (a step can
-  decide to hold and trade nothing) — that's **max_trades**. Set it to **-1 for no cap**: a one-shot
+  decide to hold and trade nothing) — that's **max_buys** / **max_sells**. Set buys to **-1 for no
+  cap**: a one-shot
   run then keeps looping with no step limit, and a continuous (watch) agent runs indefinitely each
   time it wakes. For a one-shot run this is otherwise the hard ceiling on its length; for a
   continuous (watch) agent it caps the work done **each time it wakes**, and the agent then wakes

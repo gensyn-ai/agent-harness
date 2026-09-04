@@ -198,9 +198,10 @@ def test_paper_run_holds_when_model_holds():
     assert len(traj["trades"]) == 0
 
 
-def test_paper_run_respects_max_trades():
+def test_paper_run_respects_max_buys():
     cfg = _paper_config()
-    cfg.risk.max_trades = 1
+    cfg.risk.max_buys = 1
+    cfg.risk.max_sells = -1
     cfg.scaffold.params["max_steps"] = 5
     repo = Repository(make_engine(":memory:"))
     client = MockDelphiClient()
@@ -216,6 +217,29 @@ def test_paper_run_respects_max_trades():
     traj = repo.get_trajectory(result.run_id)
     filled = [t for t in traj["trades"] if t["status"] == "filled"]
     assert len(filled) == 1
+
+
+def test_sell_still_allowed_after_max_buys():
+    from harness.scaffolds.single_market_analyst import example_sell_decision
+
+    cfg = _paper_config()
+    cfg.risk.max_buys = 1
+    cfg.risk.max_sells = -1
+    cfg.scaffold.params["max_steps"] = 4
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+    llm = MockLLMClient(
+        responses=[
+            example_buy_decision(MOCK_MARKET, 0, 5.0),
+            example_sell_decision(MOCK_MARKET, 0, 50.0),
+            '{"action":"hold","reasoning":"flat"}',
+        ]
+    )
+    result = runner.run(cfg, client=client, llm=llm, repo=repo)
+    assert result.trades == 2  # 1 buy + 1 sell
+    traj = repo.get_trajectory(result.run_id)
+    sides = [t["side"] for t in traj["trades"] if t["status"] == "filled"]
+    assert sides == ["buy", "sell"]
 
 
 def test_sell_without_position_is_rejected():
@@ -247,7 +271,8 @@ def test_buy_then_sell_realizes_exit_pnl():
 
     cfg = _paper_config()
     cfg.scaffold.params["max_steps"] = 3
-    cfg.risk.max_trades = 5
+    cfg.risk.max_buys = 5
+    cfg.risk.max_sells = -1
     repo = Repository(make_engine(":memory:"))
     client = MockDelphiClient()
     llm = MockLLMClient(

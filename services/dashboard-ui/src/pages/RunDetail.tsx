@@ -219,7 +219,13 @@ function AgentConfigSummary({ run }: { run: Trajectory["run"] }) {
     (typeof scaffold.archetype === "string" && scaffold.archetype) || run.archetype || "—";
   const edge = typeof params.edge_threshold === "number" ? params.edge_threshold : null;
   const maxTrade = typeof risk.max_trade_usdc === "number" ? risk.max_trade_usdc : null;
-  const maxTrades = typeof risk.max_trades === "number" ? risk.max_trades : null;
+  const maxBuys =
+    typeof risk.max_buys === "number"
+      ? risk.max_buys
+      : typeof risk.max_trades === "number"
+        ? risk.max_trades
+        : null;
+  const maxSells = typeof risk.max_sells === "number" ? risk.max_sells : null;
   const limit = typeof ms.limit === "number" ? ms.limit : null;
   const webSearch = model.web_search !== false;
   const searchMaxResults =
@@ -265,8 +271,10 @@ function AgentConfigSummary({ run }: { run: Trajectory["run"] }) {
           <dd>{edge ?? "—"}</dd>
           <dt>Max trade</dt>
           <dd>{maxTrade != null ? `$${maxTrade}` : "—"}</dd>
-          <dt>Max trades</dt>
-          <dd>{maxTrades == null ? "—" : maxTrades < 0 ? "unlimited" : maxTrades}</dd>
+          <dt>Max buys</dt>
+          <dd>{maxBuys == null ? "—" : maxBuys < 0 ? "unlimited" : maxBuys}</dd>
+          <dt>Max sells</dt>
+          <dd>{maxSells == null ? "—" : maxSells < 0 ? "unlimited" : maxSells}</dd>
           <dt>Network / mode</dt>
           <dd>
             {typeof cfg?.network === "string" ? cfg.network : "—"} · {run.mode}

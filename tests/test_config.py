@@ -117,6 +117,39 @@ def test_explicit_model_identifier_wins():
     assert pinned.resolve_model_identifier({"OPENROUTER_MODEL": "x/y"}) == "anthropic/claude-sonnet-4.5"
 
 
+def test_legacy_max_trades_aliases_to_max_buys(tmp_path):
+    p = _write(
+        tmp_path,
+        """
+        agent: {name: a}
+        model: {provider: openrouter}
+        scaffold: {archetype: single_market_analyst}
+        risk: {max_trade_usdc: 5, max_position_per_market_usdc: 20, max_trades: 7}
+        """,
+    )
+    cfg = load_config(p)
+    assert cfg.risk.max_buys == 7
+    assert cfg.risk.max_sells == -1  # default unlimited exits
+
+
+def test_max_buys_wins_over_legacy_max_trades(tmp_path):
+    p = _write(
+        tmp_path,
+        """
+        agent: {name: a}
+        model: {provider: openrouter}
+        scaffold: {archetype: single_market_analyst}
+        risk:
+          max_trade_usdc: 5
+          max_position_per_market_usdc: 20
+          max_buys: 4
+          max_trades: 99
+        """,
+    )
+    cfg = load_config(p)
+    assert cfg.risk.max_buys == 4
+
+
 def test_web_search_defaults_on_and_toggles(tmp_path):
     # Omitted -> on by default.
     p = _write(

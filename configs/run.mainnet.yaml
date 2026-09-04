@@ -37,7 +37,8 @@ market_selection:
 risk:
   max_trade_usdc: 1.0          # tiny first real-money trade (<= 5 avoids the advisory warning)
   max_position_per_market_usdc: 2.0
-  max_trades: 1                # exactly one real trade
+  max_buys: 1                  # exactly one real buy
+  max_sells: -1
   slippage_pct: 2.0
 
 paper:

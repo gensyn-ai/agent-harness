@@ -34,7 +34,8 @@ market_selection:
 risk:
   max_trade_usdc: 5.0
   max_position_per_market_usdc: 20.0
-  max_trades: 3
+  max_buys: 3                  # filled buys (new exposure); -1 = unlimited
+  max_sells: -1                # filled sells (exits); -1 = unlimited (default)
   slippage_pct: 2.0
 
 paper:

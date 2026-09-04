@@ -141,13 +141,27 @@ class MarketSelectionCfg(_Strict):
 class RiskCfg(_Strict):
     max_trade_usdc: float = Field(gt=0)
     max_position_per_market_usdc: float = Field(gt=0)
-    max_trades: int = Field(3, ge=-1)  # -1 = unlimited (run never stops on trade count)
+    # Separate caps so exits don't eat the "new positions" budget. -1 = unlimited.
+    max_buys: int = Field(3, ge=-1)
+    max_sells: int = Field(-1, ge=-1)  # default unlimited — don't punish risk reduction
     slippage_pct: float = Field(2.0, ge=0, le=100)
     # The portfolio baseline every agent starts from. For paper this seeds the
     # VirtualPortfolio; for real money it's overridden on the Run by a one-time
     # snapshot of the wallet's actual USDC at run start, so
     # % return is comparable across money models.
     starting_capital_usdc: float = Field(10_000.0, gt=0)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _legacy_max_trades(cls, data: Any) -> Any:
+        """YAML `max_trades` (pre-split) maps to `max_buys`. Ignored if `max_buys` is set."""
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        legacy = data.pop("max_trades", None)
+        if "max_buys" not in data and legacy is not None:
+            data["max_buys"] = legacy
+        return data
 
 
 class PaperCfg(_Strict):

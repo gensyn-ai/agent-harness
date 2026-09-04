@@ -44,7 +44,8 @@ interface FormState {
   limit: number;
   maxTradeUsdc: number;
   maxPosUsdc: number;
-  maxTrades: number;
+  maxBuys: number;
+  maxSells: number;
   slippage: number;
   startingCash: number;
 }
@@ -74,7 +75,8 @@ const DEFAULTS: FormState = {
   limit: 20,
   maxTradeUsdc: 5,
   maxPosUsdc: 20,
-  maxTrades: 10,
+  maxBuys: 10,
+  maxSells: -1,
   slippage: 2,
   startingCash: 1000,
 };
@@ -131,7 +133,8 @@ function buildConfig(f: FormState): Record<string, unknown> {
     risk: {
       max_trade_usdc: f.maxTradeUsdc,
       max_position_per_market_usdc: f.maxPosUsdc,
-      max_trades: f.maxTrades,
+      max_buys: f.maxBuys,
+      max_sells: f.maxSells,
       slippage_pct: f.slippage,
     },
     paper: { starting_cash_usdc: f.startingCash },
@@ -254,7 +257,8 @@ function formFromConfig(c: any): FormState {
     limit: asNum(ms?.limit, DEFAULTS.limit),
     maxTradeUsdc: asNum(r?.max_trade_usdc, DEFAULTS.maxTradeUsdc),
     maxPosUsdc: asNum(r?.max_position_per_market_usdc, DEFAULTS.maxPosUsdc),
-    maxTrades: asNum(r?.max_trades, DEFAULTS.maxTrades),
+    maxBuys: asNum(r?.max_buys ?? r?.max_trades, DEFAULTS.maxBuys),
+    maxSells: asNum(r?.max_sells, DEFAULTS.maxSells),
     slippage: asNum(r?.slippage_pct, DEFAULTS.slippage),
     startingCash: asNum(paper?.starting_cash_usdc, DEFAULTS.startingCash),
   };
@@ -521,12 +525,21 @@ export function ConfigureLaunch() {
             />
           </div>
           <div className="field">
-            <label>Max Trades (-1 = Unlimited)</label>
+            <label>Max buys (−1 = unlimited)</label>
             <NumberField
               min="-1"
-              value={f.maxTrades}
-              title="The run stops after this many real trades. Set to -1 for unlimited (runs indefinitely)."
-              onChange={(n) => set("maxTrades", n)}
+              value={f.maxBuys}
+              title="Cap on filled buys (new exposure). Sells do not count. −1 = unlimited."
+              onChange={(n) => set("maxBuys", n)}
+            />
+          </div>
+          <div className="field">
+            <label>Max sells (−1 = unlimited)</label>
+            <NumberField
+              min="-1"
+              value={f.maxSells}
+              title="Cap on filled sells (exits). Default −1 so exiting never eats the buy budget."
+              onChange={(n) => set("maxSells", n)}
             />
           </div>
           <div className="field" style={{ gridColumn: "1 / -1" }}>
@@ -888,7 +901,8 @@ export function ConfigureLaunch() {
             <p>
               You are about to launch a <b>live</b> agent on <b>mainnet</b>. This trades{" "}
               <b>REAL money</b> — up to {f.maxTradeUsdc} USDC per trade,{" "}
-              {f.maxTrades < 0 ? "unlimited" : f.maxTrades} trade(s).
+              {f.maxBuys < 0 ? "unlimited" : f.maxBuys} buy(s)
+              {f.maxSells < 0 ? ", unlimited sells" : `, ${f.maxSells} sell(s)`}.
             </p>
             {!mainnetAllowed ? (
               <div className="errorbox">
