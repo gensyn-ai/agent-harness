@@ -3,7 +3,27 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError, api, getToken, setToken } from "../api";
 import { ErrorBox, Loading } from "../components/common";
 import { useAsync } from "../hooks";
-import type { JobInfo, ValidateResponse } from "../types";
+import type { ValidateResponse } from "../types";
+
+// A launch hands the page over to /live, so the "you already launched this exact config"
+// guard has to outlive the unmount — keep the signature for the browser session.
+const LAUNCHED_SIG_KEY = "configure:lastLaunchedConfig";
+
+function readLaunchedSig(): string | null {
+  try {
+    return sessionStorage.getItem(LAUNCHED_SIG_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeLaunchedSig(sig: string) {
+  try {
+    sessionStorage.setItem(LAUNCHED_SIG_KEY, sig);
+  } catch {
+    /* ignore */
+  }
+}
 
 const DELPHI_CATEGORIES = [
   "crypto",
