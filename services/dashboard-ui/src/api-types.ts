@@ -340,9 +340,53 @@ export interface paths {
         put?: never;
         /**
          * Stop Job
-         * @description Stop a continuous (watch) job. One-shot runs aren't stoppable mid-run.
+         * @description Stop a running agent job (one-shot or continuous). Takes effect between steps/wakes.
          */
         post: operations["stop_job_api_jobs__job_id__stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/stop-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop All Runs
+         * @description Stop every live job and finalize every DB run still marked `running`.
+         */
+        post: operations["stop_all_runs_api_jobs_stop_all_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{run_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Run
+         * @description Stop an agent by run id.
+         *
+         *     If a live in-memory job owns the run, signal it (clean exit between steps).
+         *     Otherwise finalize the DB row — covers orphans left `running` after a dashboard
+         *     restart killed the worker thread.
+         */
+        post: operations["stop_run_api_runs__run_id__stop_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1154,6 +1198,33 @@ export interface components {
             /** Message */
             message?: string | null;
         };
+        /** StopAllResponse */
+        StopAllResponse: {
+            /** Ok */
+            ok: boolean;
+            /** Signaled Jobs */
+            signaled_jobs: number;
+            /** Finalized Runs */
+            finalized_runs: number;
+            /** Message */
+            message: string;
+        };
+        /**
+         * StopRunResponse
+         * @description Stop one agent: signal a live job if present, else finalize an orphaned DB run.
+         */
+        StopRunResponse: {
+            /** Ok */
+            ok: boolean;
+            /** Mode */
+            mode: string;
+            /** Run Id */
+            run_id: string;
+            /** Job Id */
+            job_id?: string | null;
+            /** Message */
+            message: string;
+        };
         /** ValidateRequest */
         ValidateRequest: {
             /** Config */
@@ -1228,6 +1299,11 @@ export interface components {
             market_question?: string | null;
             /** Market Url */
             market_url?: string | null;
+            /**
+             * Market Available
+             * @default true
+             */
+            market_available: boolean;
             /**
              * Redeemable
              * @default false
@@ -1799,6 +1875,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_all_runs_api_jobs_stop_all_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StopAllResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_run_api_runs__run_id__stop_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StopRunResponse"];
                 };
             };
             /** @description Validation Error */

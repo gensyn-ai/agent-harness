@@ -282,6 +282,7 @@ function JobRow({
 }
 
 function positionState(p: WalletPosition) {
+  if (!p.market_available) return <Badge kind="muted">market unavailable</Badge>;
   if (p.redeemable) return <Badge kind="ok">redeemable</Badge>;
   if (p.liquidatable) return <Badge kind="idle">liquidatable</Badge>;
   if (p.won === false) return <Badge kind="muted">resolved · lost</Badge>;
@@ -338,10 +339,10 @@ function PositionRow({
     ? pos.market_question.length > 48
       ? pos.market_question.slice(0, 47) + "…"
       : pos.market_question
-    : shortAddr(pos.market_address);
+    : pos.market_address;
   return (
     <tr>
-      <td className="mono" title={label}>
+      <td className="mono" title={pos.market_url ?? label}>
         {pos.market_url ? (
           <a href={pos.market_url} target="_blank" rel="noreferrer">
             {display}
@@ -349,6 +350,12 @@ function PositionRow({
         ) : (
           display
         )}
+        {!pos.market_available ? (
+          <div className="muted" style={{ fontFamily: "inherit", fontSize: 12, marginTop: 4 }}>
+            Not found on the current factory; wallet shares may remain visible, but cannot be
+            redeemed here.
+          </div>
+        ) : null}
       </td>
       <td>{pos.outcome_label ?? `#${pos.outcome_idx}`}</td>
       <td className="num">{num(pos.shares, 4)}</td>

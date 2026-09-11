@@ -138,13 +138,23 @@ def test_position_action_flags_classifies_states():
     assert position_action_flags("settled", False, 1, 1) == (True, False, True)
     # settled + held a losing outcome -> not redeemable, won=False
     assert position_action_flags("settled", False, 0, 1) == (False, False, False)
-    # settled but winner unknown (market read failed) -> allow the attempt
+    # settled with a recognized market but winner unknown -> allow the attempt
     assert position_action_flags("settled", False, 0, None) == (True, False, None)
+    # stale wallet position whose market is absent from the current factory -> no action
+    assert position_action_flags("settled", False, 0, None, False) == (False, False, None)
     # expired -> liquidatable
     assert position_action_flags("expired", False, 0, None) == (False, True, None)
     # already redeemed/liquidated, or still open -> no action
     assert position_action_flags("settled", True, 1, 1) == (False, False, None)
     assert position_action_flags("open", False, 0, None) == (False, False, None)
+
+
+def test_market_url_falls_back_to_complete_network_link():
+    from harness.api.routers.live import _market_url
+
+    address = "0x1234567890abcdef1234567890abcdef12345678"
+    assert _market_url("testnet", address, None) == f"https://testnet.delphi.fyi/markets/{address}"
+    assert _market_url("mainnet", address, None) == f"https://delphi.fyi/markets/{address}"
 
 
 def test_activity_summary_formats_each_branch():
