@@ -643,6 +643,20 @@ label {
   margin-bottom: 12px;
 }
 
+/* Config form actions (Validate / Save / Launch). The form can grow past the viewport
+   once Advanced is expanded, so pin the actions to the bottom of the card — the primary
+   button stays put instead of sliding out of view as sections open. */
+.form-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin-top: 8px;
+  margin-bottom: 0;
+  padding: 10px 0;
+  background: var(--surface-muted);
+  border-top: 1px solid var(--border, var(--surface-muted));
+}
+
 .errorbox {
   color: var(--neg);
   border: 1px solid var(--neg);

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { CredentialSetup } from "../CredentialSetup";
 import { ActivityFeed } from "../components/ActivityFeed";
@@ -386,6 +386,18 @@ function PositionRow({
 }
 
 export function LivePanel() {
+  // A launch elsewhere (Configure & Launch, Library) routes here and passes what it started.
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [launchFlash, setLaunchFlash] = useState<string | null>(null);
+  useEffect(() => {
+    const flash = (location.state as { flash?: string } | null)?.flash;
+    if (!flash) return;
+    setLaunchFlash(flash);
+    // Drop it from history so a reload or Back doesn't replay a stale banner.
+    navigate("/live", { replace: true, state: null });
+  }, [location.state, navigate]);
+
   // Wallet balance/positions reach the chain through the sidecar (health + positions
   // + per-market reads), so this is the one poll with real per-tick cost. Balances
   // don't move second-to-second — a slow cadence is plenty (and a trade reloads it).
@@ -477,6 +489,21 @@ export function LivePanel() {
     <div>
       <h1>Live</h1>
       <p className="subtitle">What the fleet is doing right now.</p>
+
+      {launchFlash ? (
+        <div className="okbox">
+          {launchFlash}{" "}
+          <a
+            href="#"
+            onClick={(e) => {
+              e.preventDefault();
+              setLaunchFlash(null);
+            }}
+          >
+            dismiss
+          </a>
+        </div>
+      ) : null}
 
       {stoppableCount > 0 ? (
         <div className="card stop-bar">

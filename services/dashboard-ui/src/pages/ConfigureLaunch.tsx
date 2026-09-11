@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError, api, getToken, setToken } from "../api";
 import { ErrorBox, Loading } from "../components/common";
 import { useAsync } from "../hooks";
@@ -265,13 +265,13 @@ function errStr(e: unknown): string {
 }
 
 export function ConfigureLaunch() {
+  const navigate = useNavigate();
   const archetypes = useAsync(() => api.archetypes(), [], undefined, "archetypes");
   const [f, setF] = useState<FormState>(DEFAULTS);
   const [validation, setValidation] = useState<ValidateResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [job, setJob] = useState<JobInfo | null>(null);
   const [token, setTok] = useState(getToken());
   const networks = useAsync(() => api.sidecarNetworks(), [], undefined, "sidecar:networks");
   const mainnetConfigured = networks.data?.mainnet_configured ?? false;
@@ -289,7 +289,7 @@ export function ConfigureLaunch() {
   const [confirmText, setConfirmText] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [advanced, setAdvanced] = useState(false);
-  const [lastLaunched, setLastLaunched] = useState<string | null>(null);
+  const [lastLaunched, setLastLaunched] = useState<string | null>(readLaunchedSig);
   const [relaunching, setRelaunching] = useState(false);
 
   // Edit-from-library: ?load=<name>&dir=<dir> prefills the form.
@@ -361,13 +361,17 @@ export function ConfigureLaunch() {
     run(
       () => api.launchRun(buildConfig(f), f.cadence === "continuous"),
       (r) => {
-        setJob(r);
         setLastLaunched(sig);
-        flash(
-          f.cadence === "continuous"
-            ? `Launched continuous agent (job ${r.job_id.slice(0, 8)}…). Stop it from the Live page.`
-            : `Launched run (job ${r.job_id.slice(0, 8)}…). See the Live page.`,
-        );
+        writeLaunchedSig(sig);
+        // Hand over to Live — that's where the agent now reports, and where it's stopped.
+        navigate("/live", {
+          state: {
+            flash:
+              f.cadence === "continuous"
+                ? `Launched continuous agent "${f.name}" (job ${r.job_id.slice(0, 8)}…). Stop it here when you're done.`
+                : `Launched run "${f.name}" (job ${r.job_id.slice(0, 8)}…).`,
+          },
+        });
       },
     );
   }
@@ -730,7 +734,9 @@ export function ConfigureLaunch() {
           </div>
         ) : null}
 
-        <div className="toolbar" style={{ marginTop: 8 }}>
+        {/* Sticky so expanding Advanced doesn't push Launch below the fold — the actions
+            (and the feedback right under them) stay put as the form grows. */}
+        <div className="toolbar form-actions">
           <button
             className="btn"
             disabled={busy}
@@ -762,13 +768,17 @@ export function ConfigureLaunch() {
             }
             onClick={onLaunchClick}
           >
-            {isMainnetLive
-              ? "Launch (MAINNET, real money)"
-              : f.cadence === "continuous"
-                ? "Launch (continuous)"
-                : "Launch run"}
+            {busy
+              ? "Launching…"
+              : isMainnetLive
+                ? "Launch (MAINNET, real money)"
+                : f.cadence === "continuous"
+                  ? "Launch (continuous)"
+                  : "Launch run"}
           </button>
         </div>
+        {msg ? <div className="okbox">{msg}</div> : null}
+        {err ? <ErrorBox message={err} /> : null}
         {isMainnetLive && !mainnetAllowed ? (
           <div className="errorbox" style={{ marginTop: 8 }}>
             ⚠ The sidecar must run with <span className="mono">ALLOW_MAINNET=1</span> or this run's
@@ -798,31 +808,17 @@ export function ConfigureLaunch() {
 
       <p className="subtitle" style={{ marginTop: 16 }}>
         Want to launch several configs at once? Save them, then use the{" "}
-        <a href="/library">Library</a> to select &amp; launch a fleet.
+        <Link to="/library">Library</Link> to select &amp; launch a fleet.
       </p>
-
-      {msg ? <div className="okbox">{msg}</div> : null}
-      {err ? <ErrorBox message={err} /> : null}
-      {job ? (
-        <div className="card mono" style={{ marginTop: 12 }}>
-          job {job.job_id.slice(0, 12)}… · {job.kind} · {job.status}
-          {job.run_id ? ` · run ${job.run_id.slice(0, 12)}…` : ""}
-        </div>
-      ) : null}
 
       {relaunching ? (
         <div className="modal-backdrop" onClick={() => setRelaunching(false)}>
           <div className="card modal" onClick={(e) => e.stopPropagation()}>
             <h3>Launch another agent?</h3>
             <p>
-              You already launched an agent with this exact configuration
-              {job ? (
-                <>
-                  {" "}(job <span className="mono">{job.job_id.slice(0, 8)}…</span>)
-                </>
-              ) : null}
-              . Launching again starts a <b>separate</b> agent using the same config — both
-              run concurrently. Edit any field if you meant to launch a different one.
+              You already launched an agent with this exact configuration this session. Launching
+              again starts a <b>separate</b> agent using the same config — both run concurrently.
+              Edit any field if you meant to launch a different one.
             </p>
             <div className="toolbar" style={{ marginTop: 10 }}>
               <button className="btn" onClick={() => setRelaunching(false)}>
