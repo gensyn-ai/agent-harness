@@ -776,7 +776,9 @@ export function LivePanel() {
     setStopErr(null);
     setStoppingAll(true);
     try {
-      await api.stopAllAgents();
+      const r = await api.stopAllAgents();
+      // Surface the outcome — especially force-clears of jobs that had no stop Event.
+      if (r.message) setStopErr(r.message);
     } catch (e) {
       setStopErr(e instanceof Error ? e.message : String(e));
     } finally {
