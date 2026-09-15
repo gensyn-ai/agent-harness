@@ -15,7 +15,7 @@ import threading
 import time
 from typing import Optional
 
-from harness import reflection
+from harness import settlement
 from harness.delphi.client import DelphiError, HttpDelphiClient
 from harness.store.repository import Repository
 
@@ -36,7 +36,11 @@ def _interval_s() -> float:
 
 
 class SettleLoop:
-    """Daemon thread: settle_all_agents on a timer until stop()."""
+    """Daemon thread: due settlement checks on a timer until stop().
+
+    Honours each market's 12h-after-close then 4h retry schedule (`harness.settlement`);
+    ticks that find nothing due make no extra chain calls beyond health.
+    """
 
     def __init__(
         self,
@@ -98,16 +102,16 @@ class SettleLoop:
                 self.last_pass_at = time.time()
                 self.last_settled = 0
                 return
-            by = reflection.settle_all_agents(repo, client)
-            total = sum(by.values())
+            result = settlement.run_pass(repo, client)
+            total = result.settled_trades
             self.last_settled = total
             self.last_error = None
             self.last_pass_at = time.time()
             if total:
                 logger.info(
-                    "dashboard settle pass: %d trade(s) across %s",
+                    "dashboard settle pass: %d trade(s) across %d market(s)",
                     total,
-                    ", ".join(f"{k}={v}" for k, v in by.items()),
+                    result.settled_markets,
                 )
         except Exception as e:  # noqa: BLE001 — never kill the loop
             self.last_error = f"{type(e).__name__}: {e}"

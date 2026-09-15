@@ -36,6 +36,7 @@ export interface BookPosition {
   mode: "live" | "paper" | string;
   agent_name?: string | null;
   run_ids: string[];
+  market_available?: boolean;
 }
 
 export interface AgentBookSummary {

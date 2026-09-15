@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from harness import reflection
 from harness.aggregation import ConfigSummary, summarize_by_config
 from harness.api.deps import Settings, get_repo, get_settings
-from harness.api.schemas import ActivityEvent, HealthInfo, RunSummary
+from harness.api.schemas import ActivityEvent, HealthInfo, RunSummary, SettlementStatus
 from harness.delphi.client import DelphiError, HttpDelphiClient
 from harness.metrics import RunMetrics, compute_run_metrics
 from harness.settlement import as_utc
@@ -86,7 +86,7 @@ def settlement_status(
         default=None,
     )
     return SettlementStatus(
-        polling=getattr(request.app.state, "settlement_worker", None) is not None,
+        polling=getattr(request.app.state, "settle_loop", None) is not None,
         unsettled_trades=len(pending),
         unsettled_markets=len(markets),
         next_check_at=iso_utc(next_at),

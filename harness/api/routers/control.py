@@ -34,8 +34,6 @@ from harness.api.schemas import (
     RedeemRequest,
     SaveConfigRequest,
     SaveConfigResponse,
-    SettleRequest,
-    SettleResult,
     SidecarStartRequest,
     SidecarStatus,
     StopAllResponse,
@@ -756,33 +754,7 @@ def _reject_if_live_active(settings: Settings) -> None:
 def _delphi_http_error(e: DelphiError) -> HTTPException:
     # Surface the sidecar's own status (e.g. 403 trades-disabled, 400 contract revert).
     status = e.status if e.status and e.status >= 400 else 502
-    return HTTPException(status_code=status, detail=f"[{e.code}] {e.message}")
-
-
-@router.post("/settle", response_model=SettleResult, dependencies=[Depends(require_auth)])
-def settle_now(
-    req: SettleRequest, settings: Settings = Depends(get_settings)
-) -> SettleResult:
-    """Ask the chain, right now, which unsettled markets have resolved — the manual
-    counterpart to the background poll. Reads only (no funds move, no LLM call), so it's
-    safe to press any time; it just ignores the per-market schedule."""
-    repo = Repository.from_sqlite(settings.db_path)
-    client = HttpDelphiClient(base_url=settings.sidecar_base_url)
-    try:
-        result = settlement.run_pass(repo, client, force=True, run_id=req.run_id)
-        return SettleResult(
-            checked=result.checked,
-            settled_markets=result.settled_markets,
-            settled_trades=result.settled_trades,
-            pending_markets=result.pending_markets,
-            errors=result.errors,
-            still_unsettled=len(repo.get_unsettled_trades(run_id=req.run_id)),
-        )
-    except DelphiError as e:
-        raise _delphi_http_error(e)
-    finally:
-        client.close()
-        repo.engine.dispose()
+    return HTTPException(status_code=status, detail=f"[{e.code}] {e.message}"        )
 
 
 @router.post("/live/redeem", response_model=RedeemActionResult, dependencies=[Depends(require_auth)])

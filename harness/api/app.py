@@ -107,26 +107,6 @@ def create_app(
     app.include_router(control.router, prefix="/api")
     app.include_router(guide.router, prefix="/api")
 
-    # Standing settlement poll. Off unless a cadence is given (tests and embedders get a
-    # thread-free app); `harness dashboard` turns it on, which is what keeps a finished
-    # run's trades from sitting at "pending" long after their markets resolved.
-    app.state.settlement_worker = None
-    if settle_poll_seconds > 0:
-        worker = SettlementWorker(
-            db_path=settings.db_path,
-            sidecar_base_url=settings.sidecar_base_url,
-            tick_seconds=settle_poll_seconds,
-        )
-        app.state.settlement_worker = worker
-
-        @app.on_event("startup")
-        def _start_settlement_worker() -> None:
-            worker.start()
-
-        @app.on_event("shutdown")
-        def _stop_settlement_worker() -> None:
-            worker.stop()
-
     _mount_frontend(app, settings.dist_dir)
     return app
 
