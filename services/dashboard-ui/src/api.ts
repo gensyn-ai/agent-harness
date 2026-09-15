@@ -21,6 +21,8 @@ import type {
   RunMetrics,
   RunSummary,
   SaveConfigResponse,
+  SettleResult,
+  SettlementStatus,
   SidecarStatus,
   Trajectory,
   ValidateResponse,
@@ -102,6 +104,14 @@ export const api = {
   liveBooks: (network: "mainnet" | "testnet") =>
     http<PositionBooks>(`/live/books${qs({ network })}`),
   liveRuns: () => http<RunSummary[]>("/live/runs"),
+  settlementStatus: (runId?: string) =>
+    http<SettlementStatus>(`/settlement${qs({ run_id: runId })}`),
+  /** Ask the chain now which unsettled markets have resolved (reads only). */
+  settle: (runId?: string) =>
+    http<SettleResult>("/settle", {
+      method: "POST",
+      body: JSON.stringify({ run_id: runId ?? null }),
+    }),
   redeem: (marketAddress: string) =>
     http<RedeemActionResult>("/live/redeem", {
       method: "POST",

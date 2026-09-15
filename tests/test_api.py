@@ -138,13 +138,23 @@ def test_position_action_flags_classifies_states():
     assert position_action_flags("settled", False, 1, 1) == (True, False, True)
     # settled + held a losing outcome -> not redeemable, won=False
     assert position_action_flags("settled", False, 0, 1) == (False, False, False)
-    # settled but winner unknown (market read failed) -> allow the attempt
+    # settled with a recognized market but winner unknown -> allow the attempt
     assert position_action_flags("settled", False, 0, None) == (True, False, None)
+    # stale wallet position whose market is absent from the current factory -> no action
+    assert position_action_flags("settled", False, 0, None, False) == (False, False, None)
     # expired -> liquidatable
     assert position_action_flags("expired", False, 0, None) == (False, True, None)
     # already redeemed/liquidated, or still open -> no action
     assert position_action_flags("settled", True, 1, 1) == (False, False, None)
     assert position_action_flags("open", False, 0, None) == (False, False, None)
+
+
+def test_market_url_falls_back_to_complete_network_link():
+    from harness.api.routers.live import _market_url
+
+    address = "0x1234567890abcdef1234567890abcdef12345678"
+    assert _market_url("testnet", address, None) == f"https://testnet.delphi.fyi/markets/{address}"
+    assert _market_url("mainnet", address, None) == f"https://delphi.fyi/markets/{address}"
 
 
 def test_activity_summary_formats_each_branch():
@@ -256,6 +266,69 @@ def test_launch_paper_run_executes_via_fake_runner(app_ctx, sidecar_up, monkeypa
     assert status == "completed"
     # The launched run is now retrievable (seed + new = 2).
     assert len(client.get("/api/runs").json()) == 2
+
+
+def test_settlement_status_reports_what_is_still_pending(app_ctx):
+    # The seeded run's trade is settled, so an unsettled one has to be added to see the
+    # queue the poller works from.
+    client, _rid, db, _tmp = app_ctx
+    repo = Repository.from_sqlite(db)
+    cfg = load_config(EXAMPLE)
+    cfg.model.model_identifier = "m"
+    rid = repo.start_run(cfg, "m")
+    repo.write_step(
+        rid,
+        step_idx=0,
+        action_type="buy",
+        trade={
+            "market_address": "0xPENDING",
+            "outcome_idx": 0,
+            "side": "buy",
+            "shares": 3.0,
+            "fill_usdc": 2.0,
+            "mode": "live",
+            "simulated": False,
+            "status": "filled",
+        },
+    )
+    repo.engine.dispose()
+
+    s = client.get("/api/settlement").json()
+    assert s["unsettled_trades"] == 1 and s["unsettled_markets"] == 1
+    assert s["polling"] is False  # no background poller in the test app
+    assert s["next_check_at"] is None  # never checked, so it's due immediately
+
+
+def test_manual_settle_degrades_when_sidecar_down(app_ctx):
+    # app_ctx points at a DOWN sidecar: the button must report an unreadable market
+    # rather than 500, so pressing it while the sidecar is off is harmless.
+    client, _rid, db, _tmp = app_ctx
+    repo = Repository.from_sqlite(db)
+    cfg = load_config(EXAMPLE)
+    cfg.model.model_identifier = "m"
+    rid = repo.start_run(cfg, "m")
+    repo.write_step(
+        rid,
+        step_idx=0,
+        action_type="buy",
+        trade={
+            "market_address": "0xPENDING",
+            "outcome_idx": 0,
+            "side": "buy",
+            "shares": 3.0,
+            "fill_usdc": 2.0,
+            "mode": "live",
+            "simulated": False,
+            "status": "filled",
+        },
+    )
+    repo.engine.dispose()
+
+    r = client.post("/api/settle", json={"run_id": rid})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["errors"] == 1 and body["settled_trades"] == 0
+    assert body["still_unsettled"] == 1
 
 
 def test_unknown_api_path_returns_404_not_spa(tmp_path):

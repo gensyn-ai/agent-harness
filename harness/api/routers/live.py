@@ -46,6 +46,15 @@ def _position_value(
     return None
 
 
+def _market_url(network: str, market_address: str, market: Optional[Market]) -> str:
+    """Keep a complete, copyable market link even when the current API/factory can no
+    longer resolve the position's market."""
+    if market and market.market_url:
+        return market.market_url
+    origin = "https://testnet.delphi.fyi" if network == "testnet" else "https://delphi.fyi"
+    return f"{origin}/markets/{market_address}"
+
+
 @router.get("/preflight", response_model=PreflightResult)
 def preflight(settings: Settings = Depends(get_settings)) -> PreflightResult:
     """Validate the active network's credentials with a read-only probe — the dashboard's
@@ -94,7 +103,11 @@ def wallet(settings: Settings = Depends(get_settings)) -> WalletInfo:
             m = _market(p.market_address)
             winning = m.winning_outcome_idx if (m and status in ("settled", "expired")) else None
             redeemable, liquidatable, won = position_action_flags(
-                p.market_status, p.redeemed_or_liquidated, p.outcome_idx, winning
+                p.market_status,
+                p.redeemed_or_liquidated,
+                p.outcome_idx,
+                winning,
+                market_available=m is not None,
             )
             wallet_positions.append(
                 WalletPosition(
@@ -105,7 +118,8 @@ def wallet(settings: Settings = Depends(get_settings)) -> WalletInfo:
                     value_usdc=_position_value(m, p.outcome_idx, p.shares, won),
                     market_status=p.market_status,
                     market_question=m.question if m else None,
-                    market_url=m.market_url if m else None,
+                    market_url=_market_url(h.network, p.market_address, m),
+                    market_available=m is not None,
                     redeemable=redeemable,
                     liquidatable=liquidatable,
                     won=won,

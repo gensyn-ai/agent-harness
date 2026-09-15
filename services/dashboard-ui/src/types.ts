@@ -14,6 +14,8 @@ export type CalibrationBin = S["CalibrationBin"];
 export type WalletInfo = S["WalletInfo"];
 export type WalletPosition = S["WalletPosition"];
 export type RedeemActionResult = S["RedeemActionResult"];
+export type SettleResult = S["SettleResult"];
+export type SettlementStatus = S["SettlementStatus"];
 export type LiquidateActionResult = S["LiquidateActionResult"];
 
 /** Hand-typed until OpenAPI regen picks up GET /api/live/books. */

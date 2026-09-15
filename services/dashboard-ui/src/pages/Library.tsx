@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { ApiError, api } from "../api";
 import { ErrorBox, Loading, modeBadge, networkBadge } from "../components/common";
 import { shortHash } from "../fmt";
@@ -12,6 +12,7 @@ function errStr(e: unknown): string {
 }
 
 export function Library() {
+  const navigate = useNavigate();
   const health = useAsync(() => api.health(), [], undefined, "health");
   const [dir, setDir] = useState<string>("");
   useEffect(() => {
@@ -252,12 +253,17 @@ export function Library() {
                 run(
                   () => api.launchBatch(resolvedDir, selNames, live || null),
                   (j) =>
-                    setMsg(`Launched ${selNames.length} config(s) (job ${j.job_id.slice(0, 8)}…). See Live.`),
+                    // The fleet reports on Live from here on — follow it there.
+                    navigate("/live", {
+                      state: {
+                        flash: `Launched ${selNames.length} config(s) (job ${j.job_id.slice(0, 8)}…).`,
+                      },
+                    }),
                 ),
               )
             }
           >
-            Launch Fleet ({selNames.length})
+            {busy ? "Launching…" : `Launch Fleet (${selNames.length})`}
           </button>
           <button
             className={live && isMainnet(live) ? "btn btn-danger" : "btn"}
@@ -275,17 +281,17 @@ export function Library() {
               guardLive(live, () =>
                 run(
                   () => api.launchBackground(resolvedDir, selNames, live || null, continuous),
-                  () => {
-                    setMsg(
-                      `Background fleet started (${continuous ? "continuous" : "one-shot"}). See Live.`,
-                    );
-                    watch.reload();
-                  },
+                  () =>
+                    navigate("/live", {
+                      state: {
+                        flash: `Background fleet started (${continuous ? "continuous" : "one-shot"}) with ${selNames.length} config(s).`,
+                      },
+                    }),
                 ),
               )
             }
           >
-            Launch Fleet in Background ({selNames.length})
+            {busy ? "Launching…" : `Launch Fleet in Background (${selNames.length})`}
           </button>
           {blockedMainnet(live) ? (
             <span className="neg" style={{ fontSize: 12 }}>

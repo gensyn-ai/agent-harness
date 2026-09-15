@@ -133,7 +133,8 @@ class WalletPosition(BaseModel):
     value_usdc: Optional[float] = None        # mark-to-market value (settled: payout; else shares×spot)
     market_status: Optional[str] = None
     market_question: Optional[str] = None   # human label for the market (falls back to address in UI)
-    market_url: Optional[str] = None         # link to the market on Delphi, when the chain exposes one
+    market_url: Optional[str] = None         # full Delphi link (constructed as a fallback when lookup fails)
+    market_available: bool = True            # current factory/API still recognizes this market
     redeemable: bool = False                 # settled + winning + not yet redeemed
     liquidatable: bool = False               # expired + not yet liquidated
     won: Optional[bool] = None               # settled markets: did this outcome win?
@@ -144,12 +145,14 @@ def position_action_flags(
     redeemed: bool,
     outcome_idx: int,
     winning_idx: Optional[int],
+    market_available: bool = True,
 ) -> tuple[bool, bool, Optional[bool]]:
     """Pure classifier → (redeemable, liquidatable, won). `winning_idx` is the market's
     resolved winning outcome (None if unresolved/unknown). A settled market is redeemable
-    unless we positively know this outcome lost; an expired one is liquidatable."""
+    unless we positively know this outcome lost; an expired one is liquidatable. Actions
+    are suppressed when the current factory/API no longer recognizes the market."""
     status = (market_status or "").lower()
-    if redeemed:
+    if redeemed or not market_available:
         return False, False, None
     if status == "settled":
         won = None if winning_idx is None else (winning_idx == outcome_idx)
@@ -178,6 +181,31 @@ class LiquidateActionResult(BaseModel):
     transaction_hash: str
     market_address: str
     total_tokens_out_usdc: float
+
+
+class SettleRequest(BaseModel):
+    run_id: Optional[str] = None  # scope the sweep to one run; None = every unsettled trade
+
+
+class SettleResult(BaseModel):
+    """Outcome of a settlement pass — what the chain said about unsettled markets."""
+
+    checked: int              # markets queried on the chain
+    settled_markets: int
+    settled_trades: int
+    pending_markets: int      # queried; the chain hasn't named a winner yet
+    errors: int               # markets the chain couldn't read
+    still_unsettled: int      # filled trades still awaiting an outcome after this pass
+
+
+class SettlementStatus(BaseModel):
+    """What the standing poll is waiting on, for the dashboard's settlement panel."""
+
+    polling: bool                       # background poller running in this process
+    unsettled_trades: int
+    unsettled_markets: int
+    next_check_at: Optional[str] = None  # earliest scheduled chain query (ISO-8601 UTC)
+    last_checked_at: Optional[str] = None
 
 
 class WalletInfo(BaseModel):

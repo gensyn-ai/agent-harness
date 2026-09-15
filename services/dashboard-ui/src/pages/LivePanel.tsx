@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { CredentialSetup } from "../CredentialSetup";
 import { ActivityFeed } from "../components/ActivityFeed";
@@ -351,7 +351,7 @@ function PositionRow({
     ? pos.market_question.length > 48
       ? pos.market_question.slice(0, 47) + "…"
       : pos.market_question
-    : shortAddr(pos.market_address);
+    : pos.market_address;
   return (
     <tr>
       {showAgent ? (
@@ -365,6 +365,12 @@ function PositionRow({
         ) : (
           display
         )}
+        {!pos.market_available ? (
+          <div className="muted" style={{ fontFamily: "inherit", fontSize: 12, marginTop: 4 }}>
+            Not found on the current factory; wallet shares may remain visible, but cannot be
+            redeemed here.
+          </div>
+        ) : null}
       </td>
       <td>{pos.outcome_label ?? `#${pos.outcome_idx}`}</td>
       <td className="num">{num(pos.shares, 4)}</td>
@@ -801,6 +807,21 @@ export function LivePanel() {
     <div>
       <h1>Live</h1>
       <p className="subtitle">What the fleet is doing right now.</p>
+
+      {launchFlash ? (
+        <div className="okbox">
+          {launchFlash}{" "}
+          <a
+            href="#"
+            onClick={(e) => {
+              e.preventDefault();
+              setLaunchFlash(null);
+            }}
+          >
+            dismiss
+          </a>
+        </div>
+      ) : null}
 
       {stoppableCount > 0 ? (
         <div className="card stop-bar">

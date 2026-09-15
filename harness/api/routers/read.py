@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from harness import reflection
 from harness.aggregation import ConfigSummary, summarize_by_config
@@ -8,6 +8,8 @@ from harness.api.deps import Settings, get_repo, get_settings
 from harness.api.schemas import ActivityEvent, HealthInfo, RunSummary
 from harness.delphi.client import DelphiError, HttpDelphiClient
 from harness.metrics import RunMetrics, compute_run_metrics
+from harness.settlement import as_utc
+from harness.store.models import iso_utc
 from harness.store.repository import Repository
 
 """
@@ -67,6 +69,29 @@ def activity(
     limit = max(1, min(limit, 300))
     rows = repo.recent_activity(limit=limit, since_id=since_id)
     return [ActivityEvent.from_step(step, run) for step, run in rows]
+
+
+@router.get("/settlement", response_model=SettlementStatus)
+def settlement_status(
+    request: Request, run_id: str | None = None, repo: Repository = Depends(get_repo)
+) -> SettlementStatus:
+    """What settlement is still waiting on, and when the chain gets asked next. Lets the
+    UI say "pending because the market hasn't resolved yet", not just "pending"."""
+    pending = repo.get_unsettled_trades(run_id=run_id)
+    markets = sorted({t.market_address for t in pending})
+    checks = repo.get_settlement_checks(markets)
+    next_at = min((as_utc(c.next_check_at) for c in checks.values()), default=None)
+    last_at = max(
+        (as_utc(c.last_checked_at) for c in checks.values() if c.last_checked_at is not None),
+        default=None,
+    )
+    return SettlementStatus(
+        polling=getattr(request.app.state, "settlement_worker", None) is not None,
+        unsettled_trades=len(pending),
+        unsettled_markets=len(markets),
+        next_check_at=iso_utc(next_at),
+        last_checked_at=iso_utc(last_at),
+    )
 
 
 @router.get("/runs/{run_id}")

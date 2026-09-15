@@ -4,6 +4,7 @@ import os
 import sys
 from typing import Optional
 
+from harness import settlement
 from harness.config import ConfigError, HarnessConfig, is_live_mode, load_config
 
 EXIT_OK = 0
@@ -97,6 +98,43 @@ def _cmd_reflect(args: argparse.Namespace) -> int:
         print(f"journal: {out.journal}")
     else:
         print("nothing new to learn from (journal unchanged)")
+    return EXIT_OK
+
+
+# settle (backfill won/lost from the chain — no LLM, no funds)
+def _cmd_settle(args: argparse.Namespace) -> int:
+    from harness.delphi.client import DelphiError, HttpDelphiClient
+    from harness.store.repository import Repository
+
+    try:
+        repo = Repository.from_sqlite(args.db, must_exist=True)
+    except FileNotFoundError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_RUNTIME
+
+    client = HttpDelphiClient()
+    try:
+        result = settlement.run_pass(repo, client, force=not args.due_only, run_id=args.run_id)
+    except DelphiError as e:
+        print(f"delphi sidecar error: {e}", file=sys.stderr)
+        print("Is the sidecar running? See README / `harness doctor`.", file=sys.stderr)
+        return EXIT_RUNTIME
+    finally:
+        client.close()
+
+    remaining = len(repo.get_unsettled_trades(run_id=args.run_id))
+    repo.engine.dispose()
+    print(
+        f"checked {result.checked} market(s): "
+        f"settled {result.settled_trades} trade(s) across {result.settled_markets} market(s)"
+    )
+    if result.pending_markets:
+        print(f"  {result.pending_markets} market(s) not resolved on-chain yet")
+    if result.not_due:
+        print(f"  {result.not_due} market(s) skipped — next check not due yet")
+    if result.errors:
+        print(f"  {result.errors} market(s) unreadable (see the settlement log)")
+    print(f"still unsettled: {remaining} trade(s)")
     return EXIT_OK
 
 
@@ -791,7 +829,11 @@ def _cmd_dashboard(args: argparse.Namespace) -> int:
         print("install it with:  uv sync --extra dashboard", file=sys.stderr)
         return EXIT_RUNTIME
 
-    app = create_app(db_path=args.db, configs_dir=args.configs_dir)
+    app = create_app(
+        db_path=args.db,
+        configs_dir=args.configs_dir,
+        settle_poll_seconds=args.settle_poll_seconds,
+    )
     print(
         f"dashboard: http://{args.host}:{args.port}  "
         f"(db={args.db}, configs={args.configs_dir})"
@@ -853,6 +895,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     prf.add_argument("--config", required=True, help="path to a YAML config")
     prf.set_defaults(func=_cmd_reflect)
+
+    pst = sub.add_parser(
+        "settle",
+        help="backfill won/lost from the chain for resolved markets (no LLM, no funds moved)",
+    )
+    pst.add_argument(
+        "--db", default="./data/batch.db", help="trajectory DB to update (default data/batch.db)"
+    )
+    pst.add_argument("--run-id", dest="run_id", default=None, help="only settle this run's trades")
+    pst.add_argument(
+        "--due-only", action="store_true", dest="due_only",
+        help="respect each market's poll schedule (what the dashboard does) instead of checking all",
+    )
+    pst.set_defaults(func=_cmd_settle)
 
     prd = sub.add_parser(
         "redeem",
@@ -983,6 +1039,11 @@ def build_parser() -> argparse.ArgumentParser:
     pdash.add_argument(
         "--configs-dir", dest="configs_dir", default="./configs/ui",
         help="UI config library dir (default configs/ui)",
+    )
+    pdash.add_argument(
+        "--settle-poll-seconds", dest="settle_poll_seconds", type=float,
+        default=settlement.DEFAULT_POLL_SECONDS,
+        help="how often to look for markets due a settlement check (0 disables the poll)",
     )
     pdash.set_defaults(func=_cmd_dashboard)
 

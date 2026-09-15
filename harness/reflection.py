@@ -3,8 +3,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from harness import settlement
 from harness.config import HarnessConfig
-from harness.delphi.client import DelphiClientProtocol, DelphiError, HttpDelphiClient
+from harness.delphi.client import DelphiClientProtocol, HttpDelphiClient
 from harness.llm.base import LLMClient
 from harness.store.models import Step, Trade
 from harness.store.repository import Repository
@@ -13,13 +14,9 @@ from harness.store.repository import Repository
 Agent memory: learn from settled trades and curate a bounded journal of lessons.
 
 The learning signal is REALIZED — a bet is "won/lost" only once its market resolves
-(asynchronously). 
+(asynchronously). Determining that is `harness.settlement`'s job; this module is only
+the learning layer on top of it.
 """
-
-# A winning share redeems for ~1 USDC of collateral; a losing share for 0. The exact
-# redeemed amount lives behind the /redeem route — this approximation is plenty
-# for a learning signal.
-_WINNING_SHARE_USDC = 1.0
 
 
 @dataclass
