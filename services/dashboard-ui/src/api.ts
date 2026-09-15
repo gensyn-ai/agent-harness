@@ -17,6 +17,7 @@ import type {
   LibraryListResponse,
   NetworksInfo,
   PreflightResult,
+  PositionBooks,
   RunMetrics,
   RunSummary,
   SaveConfigResponse,
@@ -91,7 +92,15 @@ export const api = {
   activity: (limit = 80) => http<ActivityEvent[]>(`/activity?limit=${limit}`),
   run: (id: string) => http<Trajectory>(`/runs/${id}`),
   runMetrics: (id: string) => http<RunMetrics>(`/runs/${id}/metrics`),
+  /** Backfill won/lost for trades whose markets have resolved on Delphi. */
+  settleTrades: (agentName?: string) =>
+    http<{ ok: boolean; settled_by_agent: Record<string, number>; total_settled: number; message: string }>(
+      agentName ? `/settle?agent_name=${encodeURIComponent(agentName)}` : "/settle",
+      { method: "POST" },
+    ),
   wallet: () => http<WalletInfo>("/live/wallet"),
+  liveBooks: (network: "mainnet" | "testnet") =>
+    http<PositionBooks>(`/live/books${qs({ network })}`),
   liveRuns: () => http<RunSummary[]>("/live/runs"),
   redeem: (marketAddress: string) =>
     http<RedeemActionResult>("/live/redeem", {

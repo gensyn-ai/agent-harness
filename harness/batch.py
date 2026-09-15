@@ -177,24 +177,46 @@ def run_batch(
     run_fn: Callable[..., "runner.RunResult"] = runner.run,
     max_workers: Optional[int] = None,
     manifest: Optional[dict[str, WalletEntry]] = None,
+    stop_event: Optional[threading.Event] = None,
 ) -> list[AgentResult]:
     """Run each agent once, concurrently. Crash-isolated: one config's failure
     becomes its own `AgentResult(status="error")` and never aborts the fleet.
 
     When a config carries a `wallet` label present in `manifest`, that worker gets
     its own `HttpDelphiClient(base_url=...)` against that wallet's sidecar (pool);
-    otherwise it runs against the shared default sidecar."""
+    otherwise it runs against the shared default sidecar.
+
+    `stop_event` (optional) is checked before each agent starts and forwarded to
+    `run_fn` so a dashboard Stop can end in-flight runs between steps.
+    """
     if db_path is not None:
         _set_db(items, db_path)
     manifest = manifest or {}
 
+    def _invoke(cfg: HarnessConfig, client: Optional[HttpDelphiClient]):
+        kwargs: dict = {}
+        if client is not None:
+            kwargs["client"] = client
+        if stop_event is not None:
+            kwargs["stop_event"] = stop_event
+        if not kwargs:
+            return run_fn(cfg)
+        try:
+            return run_fn(cfg, **kwargs)
+        except TypeError:
+            # Injectable test fakes often only accept `cfg`.
+            return run_fn(cfg)
+
     def _one(label: str, cfg: HarnessConfig) -> AgentResult:
+        if stop_event is not None and stop_event.is_set():
+            return _result(
+                label, cfg, run_id=None, status="stopped", trades=0,
+                error="stopped: user requested stop",
+            )
         entry = wallets.resolve(cfg.wallet, manifest)
         client = HttpDelphiClient(base_url=entry.base_url) if entry else None
         try:
-            # Pass an explicit client only for pooled wallets; otherwise call run_fn(cfg)
-            # with no client arg, which keeps the injectable mock-`run_fn(cfg)` test seam intact.
-            res = run_fn(cfg, client=client) if client is not None else run_fn(cfg)
+            res = _invoke(cfg, client)
             return _result(label, cfg, run_id=res.run_id, status=res.status, trades=res.trades)
         except Exception as e:  # noqa: BLE001 — isolate a crashed agent from the fleet
             return _result(label, cfg, run_id=None, status="error", trades=0,
@@ -206,7 +228,17 @@ def run_batch(
     workers = max_workers or min(len(items), 8)
     results: list[AgentResult] = []
     with ThreadPoolExecutor(max_workers=workers) as ex:
-        futures = {ex.submit(_one, label, cfg): label for label, cfg in items}
+        futures = {}
+        for label, cfg in items:
+            if stop_event is not None and stop_event.is_set():
+                results.append(
+                    _result(
+                        label, cfg, run_id=None, status="stopped", trades=0,
+                        error="stopped: user requested stop",
+                    )
+                )
+                continue
+            futures[ex.submit(_one, label, cfg)] = label
         for fut in as_completed(futures):
             results.append(fut.result())
     # Stable order by filename for predictable reporting.

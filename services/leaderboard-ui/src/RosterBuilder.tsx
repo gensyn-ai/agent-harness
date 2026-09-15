@@ -16,7 +16,8 @@ interface AgentForm {
   edgeThreshold: number;
   maxTradeUsdc: number;
   maxPosUsdc: number;    // max position per market
-  maxTrades: number;
+  maxBuys: number;
+  maxSells: number;
   open: boolean;         // advanced section expanded
 }
 
@@ -49,7 +50,8 @@ function blankAgent(model = "", name = ""): AgentForm {
     edgeThreshold: 0.08,
     maxTradeUsdc: 100,
     maxPosUsdc: 500,
-    maxTrades: 3,
+    maxBuys: 3,
+    maxSells: -1,
     open: false,
   };
 }
@@ -87,7 +89,8 @@ function buildConfig(f: AgentForm, fleet: FleetForm): Record<string, unknown> {
     risk: {
       max_trade_usdc: f.maxTradeUsdc,
       max_position_per_market_usdc: f.maxPosUsdc,
-      max_trades: f.maxTrades,
+      max_buys: f.maxBuys,
+      max_sells: f.maxSells,
       slippage_pct: 2,
       starting_capital_usdc: fleet.startingCapital,
     },
@@ -311,7 +314,7 @@ export function RosterBuilder({ onLaunched }: { onLaunched: () => void }) {
           </div>
 
           <button className="advanced-toggle" onClick={() => patch(a.id, { open: !a.open })}>
-            {a.open ? "▾" : "▸"} Advanced (edge, max trades)
+            {a.open ? "▾" : "▸"} Advanced (edge, buy/sell caps)
           </button>
           {a.open ? (
             <div className="grid3">
@@ -325,11 +328,19 @@ export function RosterBuilder({ onLaunched }: { onLaunched: () => void }) {
                 />
               </div>
               <div className="field">
-                <label>Max trades</label>
+                <label>Max buys (−1 = ∞)</label>
                 <input
                   type="number"
-                  value={a.maxTrades}
-                  onChange={(e) => patch(a.id, { maxTrades: num(e.target.value, 3) })}
+                  value={a.maxBuys}
+                  onChange={(e) => patch(a.id, { maxBuys: num(e.target.value, 3) })}
+                />
+              </div>
+              <div className="field">
+                <label>Max sells (−1 = ∞)</label>
+                <input
+                  type="number"
+                  value={a.maxSells}
+                  onChange={(e) => patch(a.id, { maxSells: num(e.target.value, -1) })}
                 />
               </div>
             </div>

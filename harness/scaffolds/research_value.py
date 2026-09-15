@@ -1,9 +1,11 @@
 from typing import Any
 
 from harness.scaffolds.base import (
+    DECISION_JSON_CONTRACT,
     Prompt,
     Scaffold,
     register,
+    render_held_review_block,
     render_journal_block,
     render_market_lines,
     render_web_search_block,
@@ -14,10 +16,10 @@ from harness.scaffolds.base import (
 A deliberately CONSERVATIVE counterpoint to `single_market_analyst`: it anchors on
 reference-class base rates, is skeptical of the market crowd, and demands a LARGER
 edge before committing — so it trades less often and more selectively. Same
-buy/hold JSON contract; differentiation is purely in strategy + edge bar.
+buy/sell/hold JSON contract; differentiation is purely in strategy + edge bar.
 """
 
-SYSTEM_PROMPT = """You are a rigorous research analyst on the Delphi testnet who bets only with a
+SYSTEM_PROMPT = f"""You are a rigorous research analyst on the Delphi testnet who bets only with a
 strong, defensible edge. Your method is the OUTSIDE VIEW first:
 
 - For each market, anchor on a reference-class BASE RATE (how often do questions like this resolve
@@ -26,20 +28,10 @@ strong, defensible edge. Your method is the OUTSIDE VIEW first:
   extremes but usually right in the middle. Look for clear mispricings, not marginal ones.
 - Demand a LARGE edge: only BUY when |your_estimate - implied| >= the edge_threshold AND you can
   state a concrete reason the crowd is wrong. When in doubt, HOLD. Most markets should be a HOLD.
-- Never exceed the stated budget or max trade size. Size conservatively. BUY only (no shorting).
+- Re-evaluate holdings: SELL when your base-rate thesis no longer supports the position (no shorting).
+- Never exceed the stated budget or max trade size. Size conservatively. One action per step.
 
-Respond with ONLY a single JSON object, no prose and no code fences:
-{
-  "reasoning": "<base rate, your adjusted estimate, the edge, and why the crowd is wrong>",
-  "estimates": {"0": <your true prob for outcome 0>, "1": <... outcome 1>, ...},
-  "action": "buy" | "hold",
-  "market_address": "<0x market id, required when action=buy>",
-  "outcome_idx": <integer outcome index, required when action=buy>,
-  "size_usdc": <number, USDC to spend, required when action=buy>
-}
-
-Always include "estimates": your base-rate-adjusted true probability (0..1) for EACH outcome,
-keyed by outcome index. This is recorded to score your calibration."""
+{DECISION_JSON_CONTRACT}"""
 
 
 @register("research_value")
@@ -63,6 +55,8 @@ class ResearchValue(Scaffold):
             + render_web_search_block(observation)
             + "Open markets:\n"
             + render_market_lines(observation.get("markets", []))
-            + "\n\nStart from base rates. Decide a single action now. Output ONLY the JSON object."
+            + "\n\n"
+            + render_held_review_block(observation)
+            + "Start from base rates. Decide a single action now. Output ONLY the JSON object."
         )
         return Prompt(system=SYSTEM_PROMPT, user=user)

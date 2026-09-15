@@ -9,10 +9,10 @@
     "start": "tsx src/server.ts",
     "start:local": "node --env-file=../../.env --import tsx src/server.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --import tsx --test src/units.test.ts src/tradegate.test.ts src/server.test.ts src/env.test.ts"
+    "test": "node --import tsx --test src/units.test.ts src/tradegate.test.ts src/server.test.ts src/env.test.ts src/throttle.test.ts"
   },
   "dependencies": {
-    "@gensyn-ai/gensyn-delphi-sdk": "^1.1.0",
+    "@gensyn-ai/gensyn-delphi-sdk": "^2.1.0",
     "fastify": "^5.2.0"
   },
   "devDependencies": {

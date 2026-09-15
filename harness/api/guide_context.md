@@ -60,7 +60,8 @@ decided, and why), the trades it placed, the performance **metrics**, and the **
 ## Glossary (the words on screen)
 
 - **Agent** — one AI trader defined by a configuration (a strategy + risk limits + a model).
-- **Archetype** — the agent's strategy style. Three ship today:
+- **Archetype** — the agent's strategy style. Four ship today:
+  - *base* — baseline trader; low edge bar; prefer a clear trade over endless holds (start here).
   - *single_market_analyst* — focuses on the best single opportunity; acts readily (greedy).
   - *research_value* — conservative; demands a bigger edge before betting; trades less often.
   - *plan_execute* — spreads bets across several markets (diversifying).
@@ -104,14 +105,16 @@ decided, and why), the trades it placed, the performance **metrics**, and the **
 - **edge_threshold** — minimum edge to act (see glossary).
 - **max_trade_usdc** — the most USDC a single trade may use.
 - **max_position_per_market_usdc** — the most total USDC held in one market.
-- **max_trades** (on screen: "**Max Trades (-1 = Unlimited)**") — the run stops after this many
-  real trades. Set it to **-1 for unlimited** — the agent is never stopped by trade count, so a
-  continuous (watch) agent can keep trading indefinitely. (`0` means it may not trade at all.)
+- **max_buys** (on screen: "**Max buys (−1 = unlimited)**") — cap on filled **buys** (new
+  exposure). Sells do not count against this. Set **-1 for unlimited**. (`0` means no buys.)
+- **max_sells** (on screen: "**Max sells (−1 = unlimited)**") — cap on filled **sells** (exits).
+  Defaults to **-1 (unlimited)** so exiting a bad position never eats the buy budget.
+  Legacy YAML `max_trades` is accepted as an alias for `max_buys`.
 - **slippage_pct** — allowed slippage on the fill price.
 - **market_selection** — which markets the agent looks at: a *filter* (categories, keywords,
   sort order, max markets per step) or an *explicit* list of market IDs.
-  - **categories** — leave empty for all Delphi categories, or pick among crypto / culture /
-    economics / finance / miscellaneous / politics / sports.
+  - **categories** — leave empty for all Delphi categories, or pick among Crypto/Web3
+    (`crypto`), Culture, Economics, Finance, Miscellaneous, Politics, Sports, Tech.
   - **keywords** — optional but strict; if set, ONLY markets whose question matches a keyword
     are shown (matches outside selected categories are still allowed).
   - **order_by** — prioritize by high liquidity, most recently created, or closing soon.
@@ -128,10 +131,11 @@ have sensible defaults, so a beginner can ignore them.
 
 - **Max steps** (on screen: "**Max Steps (-1 = Infinite)**") — how many times the agent repeats
   its think-and-act loop **in a single run** (default 20). Each step is one full cycle: look at the
-  markets, ask the AI model for a decision, then buy or hold. So Max steps is the most "thinking
+  markets, ask the AI model for a decision, then buy, sell, or hold. So Max steps is the most "thinking
   turns" (and AI calls) one run is allowed — the agent may trade, hold, or re-examine across these
   steps, and the run ends once they're used up. It is **not** the number of trades (a step can
-  decide to hold and trade nothing) — that's **max_trades**. Set it to **-1 for no cap**: a one-shot
+  decide to hold and trade nothing) — that's **max_buys** / **max_sells**. Set buys to **-1 for no
+  cap**: a one-shot
   run then keeps looping with no step limit, and a continuous (watch) agent runs indefinitely each
   time it wakes. For a one-shot run this is otherwise the hard ceiling on its length; for a
   continuous (watch) agent it caps the work done **each time it wakes**, and the agent then wakes
@@ -171,7 +175,10 @@ Paper-on-mainnet is safe — it reads real market data but never places an order
 4. **See live wallet positions or place a real trade.** On **Live**, make sure the
    **sidecar** is started (status healthy) and the right network is selected.
 5. **Redeem a settled position.** On **Live**, find the position in your wallet and use the
-   redeem action once its market has resolved.
+   Redeem button after the market resolves. While the dashboard API is running it also
+   **periodically settles** filled trades whose markets have resolved on-chain (default ~60s).
+   Opening a run detail or clicking **Refresh settlement** does the same on demand —
+   markets that are still open stay pending until they resolve on-chain.
 6. **Understand a red "mainnet" chip.** You're connected to the real-money chain. Switch to
    testnet on **Live** if you only meant to practice.
 7. **Compare strategies.** Use **Fleet** to see win rate and last P&L per config, then open

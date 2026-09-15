@@ -6,13 +6,14 @@ import { useAsync } from "../hooks";
 import type { JobInfo, ValidateResponse } from "../types";
 
 const DELPHI_CATEGORIES = [
-  "crypto",
-  "culture",
-  "economics",
-  "finance",
-  "miscellaneous",
-  "politics",
-  "sports",
+  { slug: "crypto", label: "Crypto/Web3" },
+  { slug: "culture", label: "Culture" },
+  { slug: "economics", label: "Economics" },
+  { slug: "finance", label: "Finance" },
+  { slug: "miscellaneous", label: "Miscellaneous" },
+  { slug: "politics", label: "Politics" },
+  { slug: "sports", label: "Sports" },
+  { slug: "tech", label: "Tech" },
 ] as const;
 
 type OrderBy = "liquidity" | "created" | "closes_soon";
@@ -27,6 +28,10 @@ interface FormState {
   cadence: string;       // "one-shot" | "continuous"
   memory: boolean;       // learn from settled trades (reflection)
   webSearch: boolean;    // let the model use web search when recent news is relevant
+  /** Results per OpenRouter web_search call (1–25). */
+  webSearchMaxResults: number;
+  /** Cumulative results across all searches in one LLM request (1–100). */
+  webSearchMaxTotalResults: number;
   timerSeconds: number;  // continuous: heartbeat re-evaluation
   priceMovePoints: number; // continuous: re-evaluate when a watched price moves this much
   temperature: number;
@@ -40,14 +45,15 @@ interface FormState {
   limit: number;
   maxTradeUsdc: number;
   maxPosUsdc: number;
-  maxTrades: number;
+  maxBuys: number;
+  maxSells: number;
   slippage: number;
   startingCash: number;
 }
 
 const DEFAULTS: FormState = {
-  name: "ui-analyst",
-  archetype: "single_market_analyst",
+  name: "baseline",
+  archetype: "base",
   model: "",
   network: "testnet",
   mode: "paper",
@@ -55,12 +61,14 @@ const DEFAULTS: FormState = {
   cadence: "one-shot",
   memory: true,
   webSearch: true,
+  webSearchMaxResults: 5,
+  webSearchMaxTotalResults: 10,
   timerSeconds: 3600,
   priceMovePoints: 0.05,
   temperature: 0.2,
   maxTokens: 16000,
   maxSteps: -1,
-  edgeThreshold: 0.08,
+  edgeThreshold: 0.03,
   categories: [],
   keywordsText: "",
   orderBy: "liquidity",
@@ -68,7 +76,8 @@ const DEFAULTS: FormState = {
   limit: 20,
   maxTradeUsdc: 5,
   maxPosUsdc: 20,
-  maxTrades: 3,
+  maxBuys: 10,
+  maxSells: -1,
   slippage: 2,
   startingCash: 1000,
 };
@@ -103,6 +112,8 @@ function buildConfig(f: FormState): Record<string, unknown> {
       max_tokens: f.maxTokens,
       api_key_env: "OPENROUTER_API_KEY",
       web_search: f.webSearch,
+      web_search_max_results: f.webSearchMaxResults,
+      web_search_max_total_results: f.webSearchMaxTotalResults,
     },
     scaffold: {
       archetype: f.archetype,
@@ -123,7 +134,8 @@ function buildConfig(f: FormState): Record<string, unknown> {
     risk: {
       max_trade_usdc: f.maxTradeUsdc,
       max_position_per_market_usdc: f.maxPosUsdc,
-      max_trades: f.maxTrades,
+      max_buys: f.maxBuys,
+      max_sells: f.maxSells,
       slippage_pct: f.slippage,
     },
     paper: { starting_cash_usdc: f.startingCash },
@@ -228,6 +240,11 @@ function formFromConfig(c: any): FormState {
     cadence: "one-shot",
     memory: mem?.enabled !== false,
     webSearch: m?.web_search !== false,
+    webSearchMaxResults: asNum(m?.web_search_max_results, DEFAULTS.webSearchMaxResults),
+    webSearchMaxTotalResults: asNum(
+      m?.web_search_max_total_results,
+      DEFAULTS.webSearchMaxTotalResults,
+    ),
     timerSeconds: asNum(w?.timer_seconds, DEFAULTS.timerSeconds),
     priceMovePoints: asNum(w?.price_move_points, DEFAULTS.priceMovePoints),
     temperature: asNum(m?.temperature, DEFAULTS.temperature),
@@ -241,7 +258,8 @@ function formFromConfig(c: any): FormState {
     limit: asNum(ms?.limit, DEFAULTS.limit),
     maxTradeUsdc: asNum(r?.max_trade_usdc, DEFAULTS.maxTradeUsdc),
     maxPosUsdc: asNum(r?.max_position_per_market_usdc, DEFAULTS.maxPosUsdc),
-    maxTrades: asNum(r?.max_trades, DEFAULTS.maxTrades),
+    maxBuys: asNum(r?.max_buys ?? r?.max_trades, DEFAULTS.maxBuys),
+    maxSells: asNum(r?.max_sells, DEFAULTS.maxSells),
     slippage: asNum(r?.slippage_pct, DEFAULTS.slippage),
     startingCash: asNum(paper?.starting_cash_usdc, DEFAULTS.startingCash),
   };
@@ -508,12 +526,21 @@ export function ConfigureLaunch() {
             />
           </div>
           <div className="field">
-            <label>Max Trades (-1 = Unlimited)</label>
+            <label>Max buys (−1 = unlimited)</label>
             <NumberField
               min="-1"
-              value={f.maxTrades}
-              title="The run stops after this many real trades. Set to -1 for unlimited (runs indefinitely)."
-              onChange={(n) => set("maxTrades", n)}
+              value={f.maxBuys}
+              title="Cap on filled buys (new exposure). Sells do not count. −1 = unlimited."
+              onChange={(n) => set("maxBuys", n)}
+            />
+          </div>
+          <div className="field">
+            <label>Max sells (−1 = unlimited)</label>
+            <NumberField
+              min="-1"
+              value={f.maxSells}
+              title="Cap on filled sells (exits). Default −1 so exiting never eats the buy budget."
+              onChange={(n) => set("maxSells", n)}
             />
           </div>
           <div className="field" style={{ gridColumn: "1 / -1" }}>
@@ -523,11 +550,11 @@ export function ConfigureLaunch() {
               style={{ display: "flex", flexWrap: "wrap", gap: "10px 14px", marginTop: 6 }}
               title="Leave all unchecked to search all categories."
             >
-              {DELPHI_CATEGORIES.map((cat) => {
-                const checked = f.categories.includes(cat);
+              {DELPHI_CATEGORIES.map(({ slug, label }) => {
+                const checked = f.categories.includes(slug);
                 return (
                   <label
-                    key={cat}
+                    key={slug}
                     style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 400 }}
                   >
                     <input
@@ -538,19 +565,19 @@ export function ConfigureLaunch() {
                         set(
                           "categories",
                           checked
-                            ? f.categories.filter((c) => c !== cat)
-                            : [...f.categories, cat],
+                            ? f.categories.filter((c) => c !== slug)
+                            : [...f.categories, slug],
                         );
                       }}
                     />
-                    {cat}
+                    {label}
                   </label>
                 );
               })}
             </div>
             <span className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-              Leave all unchecked to search every category. Daily gold/silver markets live
-              under <b>finance</b>; crypto price markets under <b>crypto</b>.
+              Leave all unchecked to search every category. Matches Delphi: Crypto/Web3,
+              Culture, Economics, Finance, Miscellaneous, Politics, Sports, Tech.
             </span>
           </div>
           <div className="field" style={{ gridColumn: "1 / -1" }}>
@@ -636,6 +663,30 @@ export function ConfigureLaunch() {
                 <option value="off">off — decide from market data only</option>
               </select>
             </div>
+            {f.webSearch ? (
+              <>
+                <div className="field">
+                  <label>Web search: results per search (1–25)</label>
+                  <NumberField
+                    value={f.webSearchMaxResults}
+                    title="OpenRouter max_results — how many hits each search call may return (default 5)."
+                    onChange={(n) =>
+                      set("webSearchMaxResults", Math.max(1, Math.min(25, Math.round(n))))
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label>Web search: max total results / request (1–100)</label>
+                  <NumberField
+                    value={f.webSearchMaxTotalResults}
+                    title="OpenRouter max_total_results — cumulative hits across all searches in one LLM call (default 10). Raise for deeper research; costs more."
+                    onChange={(n) =>
+                      set("webSearchMaxTotalResults", Math.max(1, Math.min(100, Math.round(n))))
+                    }
+                  />
+                </div>
+              </>
+            ) : null}
             {f.cadence === "continuous" ? (
               <>
                 <div className="field">
@@ -851,7 +902,8 @@ export function ConfigureLaunch() {
             <p>
               You are about to launch a <b>live</b> agent on <b>mainnet</b>. This trades{" "}
               <b>REAL money</b> — up to {f.maxTradeUsdc} USDC per trade,{" "}
-              {f.maxTrades < 0 ? "unlimited" : f.maxTrades} trade(s).
+              {f.maxBuys < 0 ? "unlimited" : f.maxBuys} buy(s)
+              {f.maxSells < 0 ? ", unlimited sells" : `, ${f.maxSells} sell(s)`}.
             </p>
             {!mainnetAllowed ? (
               <div className="errorbox">

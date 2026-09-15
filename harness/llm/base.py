@@ -104,6 +104,8 @@ class LLMClient(Protocol):
         temperature: float = 0.2,
         max_tokens: int = 1500,
         web_search: bool = False,
+        web_search_max_results: int | None = None,
+        web_search_max_total_results: int | None = None,
     ) -> CompletionResult: ...
 
 

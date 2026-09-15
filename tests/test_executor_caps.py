@@ -4,6 +4,8 @@ shares = size_usdc / spot` over-sizes on the convex AMM, so a deep-out-of-the-mo
 is why this never surfaced; here we drive it with `price_impact > 0` (convex quote, like the real AMM) and assert both executors keep the quoted fill within the cap.
 """
 
+import pytest
+
 from harness import executor, runner
 from harness.config import load_config
 from harness.delphi.mock import MockDelphiClient
@@ -75,6 +77,21 @@ def test_virtual_portfolio_keys_case_insensitive():
     p2.invested[checksummed.lower()] = 1.0
     assert p2.position_shares(checksummed, 1) == 2.0
     assert p2.market_invested(checksummed) == 1.0
+
+
+def test_paper_sell_exits_position_and_credits_cash():
+    client = MockDelphiClient()
+    market = client.get_market(MOCK_MARKET)
+    ex = executor.PaperExecutor(VirtualPortfolio(starting_cash=1000.0))
+    buy = ex.buy(client, market, 0, CAP, slippage_pct=1.0)
+    assert buy.ok
+    cash_after_buy = ex.portfolio.cash
+    sell = ex.sell(client, market, 0, 100.0, slippage_pct=1.0)  # full exit
+    assert sell.ok
+    assert ex.portfolio.position_shares(MOCK_MARKET, 0) == 0.0
+    assert ex.portfolio.cash == pytest.approx(cash_after_buy + sell.fill_usdc)
+    assert sell.cost_basis_usdc == pytest.approx(buy.fill_usdc)
+    assert sell.fill_usdc < buy.fill_usdc  # sell spread
 
 
 def test_paper_run_keeps_fill_within_cap_under_impact():

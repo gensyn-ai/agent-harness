@@ -13,6 +13,8 @@ model:
   max_tokens: 16000
   api_key_env: "OPENROUTER_API_KEY"
   web_search: true            # search the web when an outcome hinges on recent news; false to disable
+  # web_search_max_results: 5           # hits per search call (1–25); raise for deeper research
+  # web_search_max_total_results: 10    # cumulative hits per LLM request (1–100)
 
 scaffold:
   archetype: "single_market_analyst"
@@ -23,7 +25,8 @@ scaffold:
 market_selection:
   mode: "filter"
   status: "open"
-  categories: []
+  categories: []               # empty = all; crypto|culture|economics|finance|miscellaneous|politics|sports|tech
+                               # (UI labels: Crypto/Web3, Culture, Economics, Finance, Miscellaneous, Politics, Sports, Tech)
   keywords: []
   order_by: "liquidity"
   verifiable: true                         # true = verifiable settlement only (default)
@@ -33,7 +36,8 @@ market_selection:
 risk:
   max_trade_usdc: 5.0
   max_position_per_market_usdc: 20.0
-  max_trades: 3
+  max_buys: 3                  # filled buys (new exposure); -1 = unlimited
+  max_sells: -1                # filled sells (exits); -1 = unlimited (default)
   slippage_pct: 2.0
 
 paper:

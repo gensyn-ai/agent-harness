@@ -70,8 +70,9 @@ outcome's true probability → trade only when the edge clears the threshold.
   no trade, lower this** (e.g. `0.03`, or `0.0` to act on any edge).
 - `risk.max_trade_usdc` / `risk.max_position_per_market_usdc` — size caps (the gate shrinks the trade
   to fit; it never grows it).
-- `risk.max_trades` — how many real trades a run may place before stopping. Raise it to let one run
-  build several positions.
+- `risk.max_buys` / `risk.max_sells` — caps on filled buys vs sells (−1 = unlimited).
+  Sells default to unlimited so exits don't eat the buy budget. Legacy `max_trades` maps to `max_buys`.
+  Raise `max_buys` to let one run build several positions.
 - `risk.slippage_pct` — bound on `maxTokensIn`/`minTokensOut`.
 - `market_selection` — `filter` (categories / keywords / sort / max markets per step) or
   `explicit` (`market_ids: [...]`) to point it at specific markets.

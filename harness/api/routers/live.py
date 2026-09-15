@@ -1,9 +1,13 @@
-from typing import Optional
+from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from harness.api.deps import Settings, get_repo, get_settings
+from harness.api.position_books import build_position_books
 from harness.api.schemas import (
+    AgentBookSummary,
+    BookPosition,
+    PositionBooks,
     PreflightResult,
     RunSummary,
     WalletInfo,
@@ -117,6 +121,63 @@ def wallet(settings: Settings = Depends(get_settings)) -> WalletInfo:
         )
     except DelphiError as e:
         return WalletInfo(available=False, error=f"[{e.code}] {e.message}")
+    finally:
+        client.close()
+
+
+@router.get("/live/books", response_model=PositionBooks)
+def position_books(
+    network: Literal["mainnet", "testnet"] = Query(...),
+    repo: Repository = Depends(get_repo),
+    settings: Settings = Depends(get_settings),
+) -> PositionBooks:
+    """Live + Paper position books for one network.
+
+    When the sidecar is on `network`, live rows are chain-backed and attributed to agents
+    via SQLite fills. Otherwise live rows are reconstructed from trade history
+    (`sync_status=history_only`) so mainnet positions stay visible while the sidecar
+    runs on testnet (and vice versa). Paper is always store-backed.
+    """
+    client = HttpDelphiClient(base_url=settings.sidecar_base_url)
+    sidecar_network: Optional[str] = None
+    wallet_address: Optional[str] = None
+    eth: Optional[float] = None
+    token: Optional[float] = None
+    chain = None
+    try:
+        try:
+            h = client.health()
+            sidecar_network = h.network
+            wallet_address = h.wallet_address
+            eth = h.eth
+            token = h.token
+            if (sidecar_network or "").lower() == network:
+                chain = client.positions()
+        except DelphiError:
+            # Sidecar down — still return store-backed books.
+            pass
+        books = build_position_books(
+            repo,
+            client if chain is not None else None,
+            network=network,
+            sidecar_network=sidecar_network,
+            wallet_address=wallet_address,
+            eth=eth,
+            token=token,
+            chain_positions=chain,
+        )
+        return PositionBooks(
+            network=books.network,
+            sidecar_network=books.sidecar_network,
+            sync_status=books.sync_status,
+            fetched_at=books.fetched_at,
+            wallet_address=books.wallet_address,
+            eth=books.eth,
+            token=books.token,
+            live=[BookPosition(**p.to_dict()) for p in books.live],
+            paper=[BookPosition(**p.to_dict()) for p in books.paper],
+            agents=[AgentBookSummary(**a.to_dict()) for a in books.agents],
+        )
     finally:
         client.close()
 

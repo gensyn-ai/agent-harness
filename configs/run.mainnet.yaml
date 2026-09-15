@@ -19,6 +19,8 @@ model:
   max_tokens: 16000
   api_key_env: "OPENROUTER_API_KEY"
   web_search: true            # search the web when an outcome hinges on recent news; false to disable
+  # web_search_max_results: 5           # hits per search call (1–25); raise for deeper research
+  # web_search_max_total_results: 10    # cumulative hits per LLM request (1–100)
 
 scaffold:
   archetype: "single_market_analyst"
@@ -35,7 +37,8 @@ market_selection:
 risk:
   max_trade_usdc: 1.0          # tiny first real-money trade (<= 5 avoids the advisory warning)
   max_position_per_market_usdc: 2.0
-  max_trades: 1                # exactly one real trade
+  max_buys: 1                  # exactly one real buy
+  max_sells: -1
   slippage_pct: 2.0
 
 paper:

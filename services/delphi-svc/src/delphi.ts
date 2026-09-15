@@ -3,7 +3,11 @@
  *
  * The SDK reads all of its configuration directly from process.env
  * (WALLET_PRIVATE_KEY, DELPHI_SIGNER_TYPE, DELPHI_API_ACCESS_KEY, DELPHI_NETWORK,
- * plus network-default RPC / gateway / token addresses). 
+ * plus network-default RPC / gateway / token addresses).
+ *
+ * SDK ≥ 2.0 routes each market to its owning gateway (legacy vs automated
+ * settlement). Do NOT set DELPHI_GATEWAY_CONTRACT unless you intentionally want
+ * to pin every call to one gateway (that disables routing and breaks the other).
  */
 import { DelphiClient } from "@gensyn-ai/gensyn-delphi-sdk";
 import { applyEnvAliases } from "./env.js";

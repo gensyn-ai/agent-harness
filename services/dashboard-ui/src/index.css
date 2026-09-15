@@ -427,6 +427,68 @@ th.num {
   color: var(--text-muted);
 }
 
+/* Live Positions books (Mainnet/Testnet + agent groups) */
+.net-tabs {
+  display: inline-flex;
+  gap: 0;
+  border: 1px solid var(--border);
+}
+.net-tab {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: var(--muted, var(--text-muted));
+  font: inherit;
+  font-size: 13px;
+  letter-spacing: var(--ls-label);
+  text-transform: uppercase;
+  padding: 7px 14px;
+  cursor: pointer;
+}
+.net-tab + .net-tab {
+  border-left: 1px solid var(--border);
+}
+.net-tab.active {
+  color: var(--text);
+  background: var(--surface-muted);
+}
+.net-tab.mainnet.active {
+  color: var(--neg);
+}
+.sync-banner {
+  font-size: 13px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+}
+.sync-banner.warn {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+.sync-banner.ok {
+  color: var(--text-muted);
+}
+.positions-book {
+  margin-top: 18px;
+}
+.agent-pos-group {
+  margin-bottom: 10px;
+}
+.agent-pos-head {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 0;
+  cursor: pointer;
+  text-align: left;
+}
+.agent-pos-head:hover {
+  color: var(--accent);
+}
+
 /* ------------------------------------------------------ activity feed ----- */
 /* A console-style, auto-refreshing view of what the whole fleet is doing. */
 .terminal {
@@ -713,6 +775,20 @@ pre.code {
 }
 .chart-wrap {
   margin-top: 4px;
+}
+
+/* Recharts defaults tooltip item text to near-black — force theme contrast. */
+.recharts-default-tooltip {
+  background: var(--surface-elev) !important;
+  border: 1px solid var(--border) !important;
+  color: var(--text) !important;
+}
+.recharts-default-tooltip .recharts-tooltip-label,
+.recharts-default-tooltip .recharts-tooltip-item,
+.recharts-default-tooltip .recharts-tooltip-item-name,
+.recharts-default-tooltip .recharts-tooltip-item-value,
+.recharts-default-tooltip .recharts-tooltip-item-separator {
+  color: var(--text) !important;
 }
 .spacer {
   flex: 1;
