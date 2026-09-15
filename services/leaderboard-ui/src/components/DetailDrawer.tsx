@@ -132,7 +132,8 @@ export function DetailDrawer({ row, onClose }: { row: LeaderboardRow; onClose: (
             <dt>Risk</dt>
             <dd>
               max_trade {usd(cfg?.risk?.max_trade_usdc)} · max/market {usd(cfg?.risk?.max_position_per_market_usdc)} ·
-              max_trades {cfg?.risk?.max_trades ?? "—"}
+              max_buys {cfg?.risk?.max_buys ?? cfg?.risk?.max_trades ?? "—"} · max_sells{" "}
+              {cfg?.risk?.max_sells ?? "—"}
             </dd>
             <dt>Network/Mode</dt>
             <dd>

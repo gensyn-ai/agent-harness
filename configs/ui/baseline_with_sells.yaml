@@ -1,0 +1,64 @@
+agent:
+  name: baseline_with_sells
+network: mainnet
+mode: live
+mainnet_ack: true
+wallet: null
+model:
+  provider: openrouter
+  model_identifier: null
+  temperature: 0.2
+  max_tokens: 16000
+  api_key_env: OPENROUTER_API_KEY
+  web_search: true
+  web_search_max_results: 10
+  web_search_max_total_results: 15
+scaffold:
+  archetype: base
+  params:
+    max_steps: -1
+    edge_threshold: 0.03
+market_selection:
+  mode: filter
+  status: open
+  categories:
+  - crypto
+  - economics
+  - tech
+  - finance
+  keywords: []
+  order_by: closes_soon
+  verifiable: true
+  limit: 20
+  market_ids: []
+risk:
+  max_trade_usdc: 0.5
+  max_position_per_market_usdc: 20.0
+  max_buys: 20
+  max_sells: -1
+  slippage_pct: 2.0
+  starting_capital_usdc: 10000.0
+paper:
+  starting_cash_usdc: 1000.0
+logging:
+  backend: sqlite
+  sqlite_path: ./data/batch.db
+  export_jsonl: false
+  tags: []
+watch:
+  poll_interval_seconds: 60
+  price_move_points: 0.05
+  timer_seconds: 3600
+  evaluate_on_start: true
+  max_cycles: null
+memory:
+  enabled: true
+  journal_path: null
+  min_trade_usdc: 0.0
+  max_chars: 4000
+  max_trades_per_reflection: 20
+display:
+  label: null
+  color: null
+  avatar: null
+  show_address: false

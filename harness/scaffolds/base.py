@@ -51,12 +51,11 @@ def render_journal_block(observation: dict[str, Any]) -> str:
 def render_held_review_block(observation: dict[str, Any]) -> str:
     """Ask the model to give a one-line verdict on EACH currently-held position.
 
-    The scaffolds emit a single decision per step, and a wake that ends in a hold stops
-    after that one step — so without this the agent's other positions go uncommented even
-    though they're in the prompt. Enumerating the held markets and requiring a short
-    keep/exit note per position surfaces the agent's view of the whole book inside the one
-    `reasoning` string, leaving the single-action JSON contract untouched. Returns '' (prompt
-    unchanged) when nothing is held, so a fresh agent is unaffected.
+    The scaffolds emit a single decision per step — so without this the agent's other
+    positions go uncommented even though they're in the prompt. Enumerating the held
+    markets and requiring a short keep/exit note per position surfaces the agent's view
+    of the whole book. When exiting, the model should emit action=sell. Returns '' when
+    nothing is held.
     """
     held = [m for m in (observation.get("markets") or []) if m.get("position")]
     if not held:
@@ -66,9 +65,25 @@ def render_held_review_block(observation: dict[str, Any]) -> str:
         "You currently hold these positions:\n"
         + "\n".join(lines)
         + "\n\nIn your \"reasoning\", give a one-line verdict on EACH held position above "
-        "(keep or exit, and why) before stating your single action. Keep every note inside the "
-        "reasoning string — still respond with ONLY the JSON object described above.\n\n"
+        "(keep or exit, and why) before stating your single action. If odds have moved "
+        "against a held position (edge gone / thesis broken), prefer action=\"sell\" with "
+        "size_usdc covering the notional you want to exit (use a large size to exit fully). "
+        "Keep every note inside the reasoning string — still respond with ONLY the JSON "
+        "object described above.\n\n"
     )
+
+
+DECISION_JSON_CONTRACT = '''Respond with ONLY a single JSON object, no prose and no code fences:
+{
+  "reasoning": "<brief: estimates, edge, and why buy / sell / hold>",
+  "estimates": {"0": <your true prob for outcome 0>, "1": <...>, ...},
+  "action": "buy" | "sell" | "hold",
+  "market_address": "<0x market id, required when action=buy or sell>",
+  "outcome_idx": <integer outcome index, required when action=buy or sell>,
+  "size_usdc": <number; USDC to spend on buy, or approx USDC notional to exit on sell>
+}
+
+Always include "estimates" for EACH outcome of the market you decide on, keyed by index.'''
 
 
 def render_web_search_block(observation: dict[str, Any]) -> str:

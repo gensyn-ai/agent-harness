@@ -48,7 +48,16 @@ class RunMetrics(BaseModel):
 
 # Pure helpers
 def _trade_pnl(trade: dict[str, Any]) -> float:
-    return round((trade.get("payout_usdc") or 0.0) - (trade.get("fill_usdc") or 0.0), 6)
+    """Per-trade realized P&L once settled.
+
+    Buys: payout (redemption) − fill (cost).
+    Sells: fill (proceeds) − payout (cost basis exited, stored at sell time).
+    """
+    fill = float(trade.get("fill_usdc") or 0.0)
+    payout = float(trade.get("payout_usdc") or 0.0)
+    if trade.get("side") == "sell":
+        return round(fill - payout, 6)
+    return round(payout - fill, 6)
 
 
 def realized_pnl(settled_trades: list[dict[str, Any]]) -> float:
@@ -115,13 +124,18 @@ def open_positions_from_trades(
 ) -> dict[tuple[str, int], dict[str, float]]:
     """Reconstruct open positions + cost basis from Trade rows — the only
     money-model-agnostic source of truth (paper portfolios are in-memory; chain
-    positions carry no cost basis). Aggregates FILLED, UNSETTLED buys by
-    (market_address.lower(), outcome_idx), summing shares and fill_usdc (cost)."""
+    positions carry no cost basis).
+
+    Filled buys add shares/cost; filled sells reduce them (pro-rata cost). Settled
+    buys that were fully exited via sells (or market-resolved) are skipped when
+    market_settled and no residual open size remains after netting.
+    """
     positions: dict[tuple[str, int], dict[str, float]] = {}
     for t in trades:
-        if t.get("side") != "buy" or t.get("status") != "filled":
+        if t.get("status") != "filled":
             continue
-        if t.get("market_settled"):  # realized already (NULL/False = still open)
+        side = t.get("side")
+        if side not in ("buy", "sell"):
             continue
         idx = t.get("outcome_idx")
         mkt = t.get("market_address")
@@ -129,9 +143,29 @@ def open_positions_from_trades(
             continue
         key = (str(mkt).lower(), int(idx))
         pos = positions.setdefault(key, {"shares": 0.0, "cost_usdc": 0.0})
-        pos["shares"] += float(t.get("shares") or 0.0)
-        pos["cost_usdc"] += float(t.get("fill_usdc") or 0.0)
-    return {k: v for k, v in positions.items() if v["shares"] > 0}
+        shares = float(t.get("shares") or 0.0)
+        fill = float(t.get("fill_usdc") or 0.0)
+        if side == "buy":
+            if t.get("market_settled"):
+                # Market-resolved or closed-via-exit buys no longer contribute open size.
+                # Partial exits are handled by subsequent sell rows reducing the buy.
+                continue
+            pos["shares"] += shares
+            pos["cost_usdc"] += fill
+        else:
+            # Sell: reduce shares; cost basis for sells is stored in payout_usdc when
+            # settled at exit, else pro-rate from current open cost.
+            if pos["shares"] <= 0:
+                continue
+            sell_shares = min(shares, pos["shares"])
+            frac = sell_shares / pos["shares"]
+            cost_out = pos["cost_usdc"] * frac
+            # Prefer explicit cost basis from settled sell (payout_usdc).
+            if t.get("market_settled") and t.get("payout_usdc") is not None:
+                cost_out = float(t.get("payout_usdc") or 0.0)
+            pos["shares"] -= sell_shares
+            pos["cost_usdc"] = max(0.0, pos["cost_usdc"] - cost_out)
+    return {k: v for k, v in positions.items() if v["shares"] > 1e-12}
 
 
 def reconstruct_portfolio_state(
@@ -141,19 +175,34 @@ def reconstruct_portfolio_state(
     money-model-agnostic portfolio reconstruction shared by the runner (seed a continuing
     paper portfolio across wakes) and the leaderboard daemon (cumulative per-agent mark):
 
-      cash     = baseline − Σ fills(all filled buys) + Σ payouts(settled)
-      realized = Σ (payout − fill) over settled trades
-      open     = filled & unsettled buys (via open_positions_from_trades)
+      cash     = baseline − Σ buy fills + Σ sell proceeds + Σ buy settlement payouts
+                 (sell proceeds are fill_usdc; buy settlement payouts adjust cash at resolve;
+                  closed-via-sell buys use payout=fill so they are cash-neutral)
+      realized = Σ trade_pnl over settled trades
+      open     = net filled unsettled buys minus sells
     """
-    filled = [t for t in trades if t.get("side") == "buy" and t.get("status") == "filled"]
-    spent = sum(float(t.get("fill_usdc") or 0.0) for t in filled)
-    settled = [t for t in filled if t.get("market_settled")]
-    payouts = sum(float(t.get("payout_usdc") or 0.0) for t in settled)
-    realized = sum(
-        float(t.get("payout_usdc") or 0.0) - float(t.get("fill_usdc") or 0.0) for t in settled
+    filled = [t for t in trades if t.get("status") == "filled"]
+    buy_spent = sum(
+        float(t.get("fill_usdc") or 0.0) for t in filled if t.get("side") == "buy"
     )
+    sell_proceeds = sum(
+        float(t.get("fill_usdc") or 0.0) for t in filled if t.get("side") == "sell"
+    )
+    # Settlement payouts on buys (redemption). Skip closed-via-sell buys (won is None,
+    # payout==fill for zero trade PnL) — their cash already returned via sell proceeds.
+    # Sells store cost basis in payout_usdc — never treat those as cash inflows.
+    buy_payouts = sum(
+        float(t.get("payout_usdc") or 0.0)
+        for t in filled
+        if t.get("side") == "buy"
+        and t.get("market_settled")
+        and t.get("won") is not None
+    )
+    settled = [t for t in filled if t.get("market_settled")]
+    realized = realized_pnl(settled)
     open_positions = open_positions_from_trades(filled)
-    return round(baseline_usdc - spent + payouts, 6), round(realized, 6), open_positions
+    cash = baseline_usdc - buy_spent + sell_proceeds + buy_payouts
+    return round(cash, 6), round(realized, 6), open_positions
 
 
 def mark_to_market(
@@ -306,19 +355,22 @@ def metrics_from_trajectory(
     """The pure core of `compute_run_metrics` — testable with plain dict fixtures."""
     filled = [t for t in trades if t.get("status") == "filled"]
     settled = [t for t in filled if t.get("market_settled")]
-    won = sum(1 for t in settled if t.get("won"))
+    # Win rate / calibration: market-resolved buys and exits with a known won flag.
+    # Fully-exited buys (closed via sell) use won=None and payout=fill (0 PnL on the buy).
+    scored = [t for t in settled if t.get("won") is not None]
+    won = sum(1 for t in scored if t.get("won"))
 
     curve = equity_curve(settled)
-    decisions = extract_settled_decisions(settled, steps_by_id)
+    decisions = extract_settled_decisions(scored, steps_by_id)
 
     return RunMetrics(
         run_id=run["run_id"],
         mode=run.get("mode", ""),
         status=run.get("status", ""),
         trades=len(filled),
-        settled_trades=len(settled),
+        settled_trades=len(scored),
         won_trades=won,
-        win_rate=(won / len(settled)) if settled else None,
+        win_rate=(won / len(scored)) if scored else None,
         realized_pnl_usdc=realized_pnl(settled),
         final_pnl_usdc=run.get("final_pnl_usdc"),
         max_drawdown_usdc=max_drawdown(curve),

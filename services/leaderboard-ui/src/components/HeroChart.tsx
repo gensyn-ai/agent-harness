@@ -218,6 +218,7 @@ export function HeroChart({
             fontFamily: "var(--font-body)",
           }}
           labelStyle={{ color: "var(--text-muted)" }}
+          itemStyle={{ color: "var(--text)" }}
           labelFormatter={(t) => new Date(Number(t)).toLocaleString()}
           formatter={(v: number, name: string) => [metric === "pct" ? pctPoints(v, 2) : usd(v), name]}
         />

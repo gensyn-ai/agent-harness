@@ -28,13 +28,16 @@ def enforce(
     *,
     available_usdc: float,
     current_position_usdc: float,
-    trades_done: int,
+    buys_done: int,
 ) -> RiskResult:
-    """Cap size to limits + budget + per-market room; clamp slippage; reject when full."""
+    """Cap buy size to limits + budget + per-market room; clamp slippage; reject when full."""
+    if decision.action == "sell":
+        raise ValueError("use enforce_sell for sell decisions")
+
     risk = config.risk
 
-    if risk.max_trades >= 0 and trades_done >= risk.max_trades:
-        return RiskResult(False, reason=f"max_trades ({risk.max_trades}) reached")
+    if risk.max_buys >= 0 and buys_done >= risk.max_buys:
+        return RiskResult(False, reason=f"max_buys ({risk.max_buys}) reached")
 
     requested = decision.size_usdc or 0.0
     if requested <= 0:
@@ -52,6 +55,42 @@ def enforce(
                 "no room after caps "
                 f"(requested={requested}, available={available_usdc:.4f}, "
                 f"position_room={room:.4f})"
+            ),
+        )
+
+    return RiskResult(True, size_usdc=round(size, 6), slippage_pct=risk.slippage_pct)
+
+
+def enforce_sell(
+    decision: Decision,
+    config: HarnessConfig,
+    *,
+    held_shares: float,
+    position_mark_usdc: float,
+    sells_done: int,
+) -> RiskResult:
+    """Cap sell notional to max_trade and held mark; reject when nothing is held."""
+    risk = config.risk
+
+    if risk.max_sells >= 0 and sells_done >= risk.max_sells:
+        return RiskResult(False, reason=f"max_sells ({risk.max_sells}) reached")
+
+    if held_shares <= 0 or position_mark_usdc <= 0:
+        return RiskResult(False, reason="no open position to sell")
+
+    requested = decision.size_usdc or 0.0
+    if requested <= 0:
+        return RiskResult(False, reason="non-positive size requested")
+
+    # size_usdc = approx USDC notional to exit (full exit when >= mark).
+    size = min(requested, risk.max_trade_usdc, position_mark_usdc)
+
+    if size < MIN_TRADE_USDC:
+        return RiskResult(
+            False,
+            reason=(
+                "sell size below minimum after caps "
+                f"(requested={requested}, mark={position_mark_usdc:.4f})"
             ),
         )
 

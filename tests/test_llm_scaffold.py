@@ -71,6 +71,7 @@ def test_parse_buy_tolerates_malformed_estimates():
 
 
 def test_registry_has_single_archetype():
+    assert "base" in REGISTRY
     assert "single_market_analyst" in REGISTRY
 
 
@@ -167,7 +168,7 @@ def test_web_search_prompt_block_is_gated():
     # The guidance must appear only when web search is enabled for the run, so a model is
     # never told about a tool it doesn't have. Checked across all three archetypes.
     cfg = load_config(EXAMPLE)
-    for archetype in ("single_market_analyst", "research_value", "plan_execute"):
+    for archetype in ("base", "single_market_analyst", "research_value", "plan_execute"):
         scaffold = get_scaffold(cfg.model_copy(update={"scaffold": cfg.scaffold.model_copy(update={"archetype": archetype})}))
         off = scaffold.build_prompt(_obs()).user
         on = scaffold.build_prompt(_obs(web_search=True)).user

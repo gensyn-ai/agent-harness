@@ -35,6 +35,8 @@ class MockLLMClient:
         temperature: float = 0.2,
         max_tokens: int = 1500,
         web_search: bool = False,
+        web_search_max_results: int | None = None,
+        web_search_max_total_results: int | None = None,
     ) -> CompletionResult:
         self.calls.append((system, user))
         self.web_search_calls.append(web_search)

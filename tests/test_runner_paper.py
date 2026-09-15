@@ -82,9 +82,10 @@ def test_transient_llm_error_after_trades_completes_with_retained_fills():
 
 def test_paper_run_end_to_end_is_retrievable():
     cfg = _paper_config()
+    cfg.scaffold.params["max_steps"] = 2  # buy then hold; hold continues but steps cap ends
     repo = Repository(make_engine(":memory:"))
     client = MockDelphiClient()
-    # step 0: buy outcome 0 of the first mock market; step 1: hold -> stop.
+    # step 0: buy; step 1: hold (no longer terminates the run by itself).
     llm = MockLLMClient(
         responses=[
             example_buy_decision(MOCK_MARKET, 0, 5.0),
@@ -127,6 +128,7 @@ def test_paper_run_writes_equity_snapshots_and_baseline():
     # Each step writes a mark-to-market EquitySnapshot, and the run records the
     # configured starting capital so % return is comparable across agents.
     cfg = _paper_config()
+    cfg.scaffold.params["max_steps"] = 2  # buy then hold (hold no longer ends the run)
     cfg.risk.starting_capital_usdc = 10_000.0
     repo = Repository(make_engine(":memory:"))
     client = MockDelphiClient()
@@ -196,9 +198,10 @@ def test_paper_run_holds_when_model_holds():
     assert len(traj["trades"]) == 0
 
 
-def test_paper_run_respects_max_trades():
+def test_paper_run_respects_max_buys():
     cfg = _paper_config()
-    cfg.risk.max_trades = 1
+    cfg.risk.max_buys = 1
+    cfg.risk.max_sells = -1
     cfg.scaffold.params["max_steps"] = 5
     repo = Repository(make_engine(":memory:"))
     client = MockDelphiClient()
@@ -216,8 +219,31 @@ def test_paper_run_respects_max_trades():
     assert len(filled) == 1
 
 
-def test_sell_decision_does_not_execute_a_buy():
-    # Regression: a "sell" must NOT fall into the buy path. 
+def test_sell_still_allowed_after_max_buys():
+    from harness.scaffolds.single_market_analyst import example_sell_decision
+
+    cfg = _paper_config()
+    cfg.risk.max_buys = 1
+    cfg.risk.max_sells = -1
+    cfg.scaffold.params["max_steps"] = 4
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+    llm = MockLLMClient(
+        responses=[
+            example_buy_decision(MOCK_MARKET, 0, 5.0),
+            example_sell_decision(MOCK_MARKET, 0, 50.0),
+            '{"action":"hold","reasoning":"flat"}',
+        ]
+    )
+    result = runner.run(cfg, client=client, llm=llm, repo=repo)
+    assert result.trades == 2  # 1 buy + 1 sell
+    traj = repo.get_trajectory(result.run_id)
+    sides = [t["side"] for t in traj["trades"] if t["status"] == "filled"]
+    assert sides == ["buy", "sell"]
+
+
+def test_sell_without_position_is_rejected():
+    # A sell with no holdings must not fall into the buy path or invent shares.
     cfg = _paper_config()
     repo = Repository(make_engine(":memory:"))
     client = MockDelphiClient()
@@ -232,10 +258,49 @@ def test_sell_decision_does_not_execute_a_buy():
     assert result.status == "completed"
     assert result.trades == 0
     traj = repo.get_trajectory(result.run_id)
-    assert len(traj["trades"]) == 0  # no buy was placed
     sell_step = traj["steps"][0]
-    assert sell_step["action_type"] == "sell"  # logged as what the model said
+    assert sell_step["action_type"] == "sell"
     assert sell_step["action_result_json"]["status"] == "rejected"
+    rejected = [t for t in traj["trades"] if t["side"] == "sell"]
+    assert len(rejected) == 1
+    assert rejected[0]["status"] == "rejected"
+
+
+def test_buy_then_sell_realizes_exit_pnl():
+    from harness.scaffolds.single_market_analyst import example_sell_decision
+
+    cfg = _paper_config()
+    cfg.scaffold.params["max_steps"] = 3
+    cfg.risk.max_buys = 5
+    cfg.risk.max_sells = -1
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+    llm = MockLLMClient(
+        responses=[
+            example_buy_decision(MOCK_MARKET, 0, 5.0),
+            example_sell_decision(MOCK_MARKET, 0, 50.0),  # large notional → full exit
+            '{"action":"hold","reasoning":"flat"}',
+        ]
+    )
+    result = runner.run(cfg, client=client, llm=llm, repo=repo)
+    assert result.status == "completed"
+    assert result.trades == 2
+    traj = repo.get_trajectory(result.run_id)
+    filled = [t for t in traj["trades"] if t["status"] == "filled"]
+    assert len(filled) == 2
+    buy, sell = filled[0], filled[1]
+    assert buy["side"] == "buy"
+    assert sell["side"] == "sell"
+    assert sell["market_settled"] is True
+    assert sell["payout_usdc"] is not None  # cost basis
+    # Proceeds should be less than buy cost due to sell spread on the mock.
+    assert sell["fill_usdc"] < buy["fill_usdc"]
+    # Portfolio flat after full exit.
+    sell_step = next(s for s in traj["steps"] if s["action_type"] == "sell")
+    port = (sell_step["observation_json"] or {}).get("portfolio") or {}
+    # Observation is pre-action; check post via a follow-up isn't needed —
+    # assert the sell filled and shares match the buy.
+    assert abs(sell["shares"] - buy["shares"]) < 1e-6
 
 
 def test_unparseable_then_retry_falls_back_to_hold():

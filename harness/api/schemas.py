@@ -74,7 +74,8 @@ def _activity_summary(action_type: str, p: dict[str, Any], r: dict[str, Any]) ->
             bits.append(f"{float(r['fill_usdc']):.2f} USDC")
         if p.get("outcome_idx") is not None:
             bits.append(f"outcome {p['outcome_idx']}")
-        return "BUY " + " · ".join(bits) if bits else "BUY filled"
+        verb = "SELL" if action_type == "sell" else "BUY"
+        return f"{verb} " + " · ".join(bits) if bits else f"{verb} filled"
     if status in ("rejected", "failed"):
         why = r.get("reason") or r.get("error") or ""
         head = f"{action_type} {status}"
@@ -217,6 +218,48 @@ class WalletInfo(BaseModel):
     positions: list[WalletPosition] = []
 
 
+class BookPosition(BaseModel):
+    """One row in a Live/Paper position book (chain-backed or store-reconstructed)."""
+
+    market_address: str
+    outcome_idx: int
+    outcome_label: Optional[str] = None
+    shares: float
+    value_usdc: Optional[float] = None
+    cost_usdc: Optional[float] = None
+    market_status: Optional[str] = None
+    market_question: Optional[str] = None
+    market_url: Optional[str] = None
+    redeemable: bool = False
+    liquidatable: bool = False
+    won: Optional[bool] = None
+    source: str  # chain | store
+    mode: str  # live | paper
+    agent_name: Optional[str] = None  # null = Unattributed / shared wallet
+    run_ids: list[str] = []
+
+
+class AgentBookSummary(BaseModel):
+    name: str
+    live_count: int = 0
+    paper_count: int = 0
+    live_value: float = 0.0
+    paper_value: float = 0.0
+
+
+class PositionBooks(BaseModel):
+    network: str
+    sidecar_network: Optional[str] = None
+    sync_status: str  # on_chain | history_only
+    fetched_at: str
+    wallet_address: Optional[str] = None
+    eth: Optional[float] = None
+    token: Optional[float] = None
+    live: list[BookPosition] = []
+    paper: list[BookPosition] = []
+    agents: list[AgentBookSummary] = []
+
+
 # control
 class ValidateRequest(BaseModel):
     config: dict[str, Any]
@@ -316,6 +359,15 @@ class StopAllResponse(BaseModel):
     ok: bool
     signaled_jobs: int
     finalized_runs: int
+    message: str
+
+
+class SettleResponse(BaseModel):
+    """Backfill won/lost on filled trades whose markets have resolved on-chain."""
+
+    ok: bool
+    settled_by_agent: dict[str, int]
+    total_settled: int
     message: str
 
 

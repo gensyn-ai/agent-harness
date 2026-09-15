@@ -8,7 +8,7 @@ import yaml
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import ValidationError
 
-from harness import batch, daemon, runner, settlement, watcher
+from harness import batch, daemon, reflection, runner, watcher
 from harness.api import credentials, jobs, sidecar
 from harness.api.deps import Settings, get_settings, require_auth
 from harness.api.schemas import (
@@ -40,6 +40,7 @@ from harness.api.schemas import (
     SidecarStatus,
     StopAllResponse,
     StopRunResponse,
+    SettleResponse,
     ValidateRequest,
     ValidateResponse,
     WatchStatus,
@@ -380,13 +381,32 @@ def launch_batch(req: LaunchBatchRequest, settings: Settings = Depends(get_setti
         job_id = jobs.create_job(
             "batch", label, mode="live" if has_live else "paper", status="running"
         )
+        stop = threading.Event()
+        jobs.register_stop(job_id, stop)
 
         def _work() -> None:
             try:
-                results = batch.run_batch(items, db_path=settings.db_path)
-                ok = all(r.status == "completed" for r in results)
+                results = batch.run_batch(
+                    items, db_path=settings.db_path, stop_event=stop
+                )
+                # Surface the last run id when the fleet only ran one agent (common UI path).
+                for r in results:
+                    if r.run_id:
+                        jobs.record_run(job_id, r.run_id)
+                if stop.is_set():
+                    jobs.update_job(
+                        job_id,
+                        status="stopped",
+                        finished_at=jobs._now(),
+                        error="stopped: user requested stop",
+                    )
+                    return
+                ok = all(r.status in ("completed", "stopped") for r in results)
+                any_stopped = any(r.status == "stopped" for r in results)
                 jobs.update_job(
-                    job_id, status="completed" if ok else "failed", finished_at=jobs._now()
+                    job_id,
+                    status=("stopped" if any_stopped else ("completed" if ok else "failed")),
+                    finished_at=jobs._now(),
                 )
             except Exception as e:  # noqa: BLE001
                 jobs.update_job(
@@ -427,16 +447,25 @@ def get_job(job_id: str, settings: Settings = Depends(get_settings)) -> JobInfo:
 
 @router.post("/jobs/{job_id}/stop", response_model=JobInfo, dependencies=[Depends(require_auth)])
 def stop_job(job_id: str) -> JobInfo:
-    """Stop a running agent job (one-shot or continuous). Takes effect between steps/wakes."""
+    """Stop a running agent job (one-shot, batch, or continuous). Takes effect between steps/wakes."""
     j = jobs.get_job(job_id)
     if j is None:
         raise HTTPException(status_code=404, detail=f"no such job: {job_id}")
     if j.get("finished_at"):
         raise HTTPException(status_code=409, detail="job already finished")
-    if not jobs.request_stop(job_id):
-        raise HTTPException(status_code=400, detail="job is not stoppable")
-    # Mark intent immediately so the UI doesn't wait for the next step boundary.
-    jobs.update_job(job_id, status="stopping")
+    if jobs.request_stop(job_id):
+        # Mark intent immediately so the UI doesn't wait for the next step boundary.
+        jobs.update_job(job_id, status="stopping")
+        return JobInfo(**jobs.get_job(job_id))
+    # Legacy / bug: job thread started without a stop Event (old batch launches). Clear the
+    # registry so Stop unsticks the UI; a process restart is still required to kill a
+    # worker that never checks a stop flag.
+    jobs.update_job(
+        job_id,
+        status="stopped",
+        finished_at=jobs._now(),
+        error="stopped: no cooperative stop handler on this job (marked stopped)",
+    )
     return JobInfo(**jobs.get_job(job_id))
 
 
@@ -462,12 +491,22 @@ def _find_alive_job_for_run(run_id: str, agent_name: str | None = None) -> dict 
 def stop_all_runs(settings: Settings = Depends(get_settings)) -> StopAllResponse:
     """Stop every live job and finalize every DB run still marked `running`."""
     signaled = 0
+    forced = 0
     for j in jobs.list_jobs():
         if j.get("finished_at"):
             continue
         if jobs.request_stop(j["job_id"]):
             jobs.update_job(j["job_id"], status="stopping")
             signaled += 1
+        else:
+            # No stop Event (pre-fix batch jobs) — clear the in-memory "active" badge.
+            jobs.update_job(
+                j["job_id"],
+                status="stopped",
+                finished_at=jobs._now(),
+                error="stopped: no cooperative stop handler on this job (marked stopped)",
+            )
+            forced += 1
 
     finalized = 0
     repo = Repository.from_sqlite(settings.db_path)
@@ -487,12 +526,56 @@ def stop_all_runs(settings: Settings = Depends(get_settings)) -> StopAllResponse
     finally:
         repo.engine.dispose()
 
+    parts = [f"Signaled {signaled} live job(s)"]
+    if forced:
+        parts.append(f"force-cleared {forced} unstoppable job(s)")
+    parts.append(f"finalized {finalized} orphaned run(s)")
     return StopAllResponse(
         ok=True,
         signaled_jobs=signaled,
         finalized_runs=finalized,
+        message="; ".join(parts) + ".",
+    )
+
+
+@router.post(
+    "/settle",
+    response_model=SettleResponse,
+    dependencies=[Depends(require_auth)],
+)
+def settle_resolved_trades(
+    agent_name: str | None = None,
+    settings: Settings = Depends(get_settings),
+) -> SettleResponse:
+    """Backfill settlement on filled trades whose markets have resolved on Delphi.
+
+    Optional `agent_name` limits the pass to one agent; otherwise every agent in the DB
+    is checked. Safe to call repeatedly (idempotent — already-settled trades are skipped).
+    """
+    _require_sidecar_up(settings)
+    client = HttpDelphiClient(base_url=settings.sidecar_base_url)
+    repo = Repository.from_sqlite(settings.db_path)
+    try:
+        if agent_name:
+            n = len(reflection.settle_trades(repo, client, agent_name))
+            by_agent = {agent_name: n} if n else {}
+        else:
+            by_agent = reflection.settle_all_agents(repo, client)
+        total = sum(by_agent.values())
+    except DelphiError as e:
+        raise HTTPException(status_code=502, detail=f"[{e.code}] {e.message}") from e
+    finally:
+        client.close()
+        repo.engine.dispose()
+
+    return SettleResponse(
+        ok=True,
+        settled_by_agent=by_agent,
+        total_settled=total,
         message=(
-            f"Signaled {signaled} live job(s); finalized {finalized} orphaned run(s)."
+            f"Settled {total} trade(s) across {len(by_agent)} agent(s)."
+            if total
+            else "No newly resolved trades (markets still open, or already settled)."
         ),
     )
 

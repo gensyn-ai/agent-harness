@@ -27,6 +27,9 @@ export function RunDetail() {
   const jobs = useAsync(() => api.jobs(), [], 3000, "jobs");
   const [stopping, setStopping] = useState(false);
   const [stopErr, setStopErr] = useState<string | null>(null);
+  const [settling, setSettling] = useState(false);
+  const [settleMsg, setSettleMsg] = useState<string | null>(null);
+  const [settleErr, setSettleErr] = useState<string | null>(null);
 
   if (!id) return <ErrorBox message="missing run id" />;
   if (traj.error) return <ErrorBox message={traj.error} />;
@@ -57,6 +60,22 @@ export function RunDetail() {
     }
   }
 
+  async function refreshSettlement() {
+    setSettleErr(null);
+    setSettleMsg(null);
+    setSettling(true);
+    try {
+      const res = await api.settleTrades(run.agent_name);
+      setSettleMsg(res.message);
+      traj.reload();
+      metrics.reload();
+    } catch (e) {
+      setSettleErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSettling(false);
+    }
+  }
+
   return (
     <div>
       <div className="toolbar" style={{ alignItems: "flex-start", marginBottom: 8 }}>
@@ -68,22 +87,34 @@ export function RunDetail() {
             {ts(run.started_at)}
           </p>
         </div>
-        {canStop ? (
+        <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
           <button
-            className="btn btn-danger"
-            disabled={stopping || job?.status === "stopping"}
-            title={
-              job
-                ? "Stop this agent after the current step finishes"
-                : "Clear this orphaned run (no live worker after restart)"
-            }
-            onClick={() => void stopAgent()}
+            className="btn"
+            disabled={settling}
+            title="Ask Delphi which of this agent's markets have resolved; update won/lost and P&L"
+            onClick={() => void refreshSettlement()}
           >
-            {stopping || job?.status === "stopping" ? "Stopping…" : "Stop agent"}
+            {settling ? "Refreshing…" : "Refresh settlement"}
           </button>
-        ) : null}
+          {canStop ? (
+            <button
+              className="btn btn-danger"
+              disabled={stopping || job?.status === "stopping"}
+              title={
+                job
+                  ? "Stop this agent after the current step finishes"
+                  : "Clear this orphaned run (no live worker after restart)"
+              }
+              onClick={() => void stopAgent()}
+            >
+              {stopping || job?.status === "stopping" ? "Stopping…" : "Stop agent"}
+            </button>
+          ) : null}
+        </div>
       </div>
       {stopErr ? <ErrorBox message={stopErr} /> : null}
+      {settleErr ? <ErrorBox message={settleErr} /> : null}
+      {settleMsg ? <p className="muted" style={{ marginTop: 0 }}>{settleMsg}</p> : null}
       {run.error ? <ErrorBox message={run.error} /> : null}
 
       <AgentConfigSummary run={run} />
@@ -201,9 +232,21 @@ function AgentConfigSummary({ run }: { run: Trajectory["run"] }) {
     (typeof scaffold.archetype === "string" && scaffold.archetype) || run.archetype || "—";
   const edge = typeof params.edge_threshold === "number" ? params.edge_threshold : null;
   const maxTrade = typeof risk.max_trade_usdc === "number" ? risk.max_trade_usdc : null;
-  const maxTrades = typeof risk.max_trades === "number" ? risk.max_trades : null;
+  const maxBuys =
+    typeof risk.max_buys === "number"
+      ? risk.max_buys
+      : typeof risk.max_trades === "number"
+        ? risk.max_trades
+        : null;
+  const maxSells = typeof risk.max_sells === "number" ? risk.max_sells : null;
   const limit = typeof ms.limit === "number" ? ms.limit : null;
   const webSearch = model.web_search !== false;
+  const searchMaxResults =
+    typeof model.web_search_max_results === "number" ? model.web_search_max_results : 5;
+  const searchMaxTotal =
+    typeof model.web_search_max_total_results === "number"
+      ? model.web_search_max_total_results
+      : 10;
 
   return (
     <>
@@ -217,10 +260,30 @@ function AgentConfigSummary({ run }: { run: Trajectory["run"] }) {
           <dt>Model</dt>
           <dd>
             <span className="mono">{run.model_identifier || "—"}</span>
-            {webSearch ? " · web search on" : " · web search off"}
+            {webSearch
+              ? ` · web search on (OpenRouter; ${searchMaxResults}/${searchMaxTotal} results)`
+              : " · web search off"}
           </dd>
           <dt>Categories</dt>
-          <dd>{categories.length ? categories.join(", ") : "all categories"}</dd>
+          <dd>
+            {categories.length
+              ? categories
+                  .map((c) => {
+                    const labels: Record<string, string> = {
+                      crypto: "Crypto/Web3",
+                      culture: "Culture",
+                      economics: "Economics",
+                      finance: "Finance",
+                      miscellaneous: "Miscellaneous",
+                      politics: "Politics",
+                      sports: "Sports",
+                      tech: "Tech",
+                    };
+                    return labels[c] ?? c;
+                  })
+                  .join(", ")
+              : "all categories"}
+          </dd>
           <dt>Keywords</dt>
           <dd>
             {keywords.length ? (
@@ -239,8 +302,10 @@ function AgentConfigSummary({ run }: { run: Trajectory["run"] }) {
           <dd>{edge ?? "—"}</dd>
           <dt>Max trade</dt>
           <dd>{maxTrade != null ? `$${maxTrade}` : "—"}</dd>
-          <dt>Max trades</dt>
-          <dd>{maxTrades == null ? "—" : maxTrades < 0 ? "unlimited" : maxTrades}</dd>
+          <dt>Max buys</dt>
+          <dd>{maxBuys == null ? "—" : maxBuys < 0 ? "unlimited" : maxBuys}</dd>
+          <dt>Max sells</dt>
+          <dd>{maxSells == null ? "—" : maxSells < 0 ? "unlimited" : maxSells}</dd>
           <dt>Network / mode</dt>
           <dd>
             {typeof cfg?.network === "string" ? cfg.network : "—"} · {run.mode}
@@ -334,17 +399,27 @@ function TradesTable({ trades }: { trades: TrajTrade[] }) {
       </thead>
       <tbody>
         {trades.map((t, i) => {
-          const realized = t.market_settled ? (t.payout_usdc ?? 0) - (t.fill_usdc ?? 0) : null;
+          let realized: number | null = null;
+          if (t.market_settled) {
+            const fill = t.fill_usdc ?? 0;
+            const payout = t.payout_usdc ?? 0;
+            // Buys: payout − cost. Sells: proceeds (fill) − cost basis (payout).
+            realized = t.side === "sell" ? fill - payout : payout - fill;
+          }
           return (
             <tr key={t.trade_id ?? i}>
               <td title={t.market_address}>{t.market_question || shortAddr(t.market_address)}</td>
               <td>{t.outcome_label ? `${t.outcome_idx} · ${t.outcome_label}` : t.outcome_idx}</td>
               <td className="num">{num(t.shares, 4)}</td>
               <td className="num">{usd(t.fill_usdc)}</td>
-              <td>{t.status}</td>
+              <td>
+                {t.side === "sell" ? "sell" : "buy"} · {t.status}
+              </td>
               <td>
                 {t.market_settled ? (
-                  t.won ? (
+                  t.won == null ? (
+                    <span className="muted">exited</span>
+                  ) : t.won ? (
                     <span className="pos">won</span>
                   ) : (
                     <span className="neg">lost</span>
@@ -368,6 +443,7 @@ function StepRow({ step }: { step: TrajStep }) {
   const [open, setOpen] = useState(false);
   const params: Record<string, unknown> = step.action_params_json ?? {};
   const result: Record<string, unknown> = step.action_result_json ?? {};
+  const usage = step.llm_usage_json ?? {};
   const reasoning = typeof params.reasoning === "string" ? params.reasoning : "";
   const estimates = params.estimates;
   const resultStatus = typeof result.status === "string" ? result.status : "";
@@ -377,6 +453,10 @@ function StepRow({ step }: { step: TrajStep }) {
       : typeof result.error === "string"
         ? result.error
         : "";
+  const citations = Array.isArray(usage.web_citations)
+    ? (usage.web_citations as { url?: string; title?: string }[])
+    : [];
+  const searchUnsupported = usage.web_search_unsupported === true;
 
   return (
     <div className="step">
@@ -384,6 +464,9 @@ function StepRow({ step }: { step: TrajStep }) {
         <span className="step-idx">#{step.step_idx}</span>
         <span>{step.action_type}</span>
         {resultStatus ? <span className="muted">→ {resultStatus}</span> : null}
+        {citations.length > 0 ? (
+          <span className="muted">· {citations.length} web cite{citations.length === 1 ? "" : "s"}</span>
+        ) : null}
         <span className="spacer" />
         {step.latency_ms != null ? <span className="muted">{step.latency_ms} ms</span> : null}
         <span className="muted">{open ? "▾" : "▸"}</span>
@@ -431,6 +514,32 @@ function StepRow({ step }: { step: TrajStep }) {
               <>
                 <dt>parse</dt>
                 <dd>retried after unparseable output</dd>
+              </>
+            ) : null}
+            {searchUnsupported ? (
+              <>
+                <dt>web search</dt>
+                <dd>model/endpoint does not support tools — retried without search</dd>
+              </>
+            ) : null}
+            {citations.length > 0 ? (
+              <>
+                <dt>web sources</dt>
+                <dd>
+                  <ul style={{ margin: 0, paddingLeft: "1.2em" }}>
+                    {citations.map((c, i) => (
+                      <li key={c.url ?? i}>
+                        {c.url ? (
+                          <a href={c.url} target="_blank" rel="noreferrer">
+                            {c.title || c.url}
+                          </a>
+                        ) : (
+                          c.title || "—"
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </dd>
               </>
             ) : null}
           </dl>

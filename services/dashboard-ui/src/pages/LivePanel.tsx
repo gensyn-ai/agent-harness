@@ -13,8 +13,16 @@ import {
   statusBadge,
 } from "../components/common";
 import { num, pnlClass, shortAddr, ts, usd } from "../fmt";
-import { useAsync } from "../hooks";
-import type { JobInfo, RunSummary, SidecarStatus, WalletPosition } from "../types";
+import { useAsync, type AsyncState } from "../hooks";
+import type {
+  BookPosition,
+  JobInfo,
+  PositionBooks,
+  RunSummary,
+  SidecarStatus,
+} from "../types";
+
+const BOOKS_NET_KEY = "livePositionsNetwork";
 
 function SidecarControl({ onChange }: { onChange: () => void }) {
   const status = useAsync<SidecarStatus>(() => api.sidecarStatus(), [], 4000, "sidecar:status");
@@ -281,11 +289,11 @@ function JobRow({
   );
 }
 
-function positionState(p: WalletPosition) {
-  if (!p.market_available) return <Badge kind="muted">market unavailable</Badge>;
+function positionState(p: BookPosition) {
   if (p.redeemable) return <Badge kind="ok">redeemable</Badge>;
   if (p.liquidatable) return <Badge kind="idle">liquidatable</Badge>;
   if (p.won === false) return <Badge kind="muted">resolved · lost</Badge>;
+  if (p.source === "store") return <Badge kind="muted">from trade history</Badge>;
   return <Badge kind="muted">{p.market_status ?? "—"}</Badge>;
 }
 
@@ -293,16 +301,21 @@ function PositionRow({
   pos,
   network,
   allPositions,
+  showAgent,
+  actionsEnabled,
   onDone,
 }: {
-  pos: WalletPosition;
+  pos: BookPosition;
   network?: string | null;
-  allPositions: WalletPosition[];
+  allPositions: BookPosition[];
+  showAgent?: boolean;
+  actionsEnabled: boolean;
   onDone: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const isMainnet = network === "mainnet";
+  const canAct = actionsEnabled && (pos.redeemable || pos.liquidatable);
 
   async function act(kind: "redeem" | "liquidate") {
     const label = kind === "redeem" ? "Redeem" : "Liquidate";
@@ -316,7 +329,6 @@ function PositionRow({
       if (kind === "redeem") {
         await api.redeem(pos.market_address);
       } else {
-        // Liquidate every outcome the wallet still holds in this market.
         const outcomes = Array.from(
           new Set(
             allPositions
@@ -342,7 +354,10 @@ function PositionRow({
     : pos.market_address;
   return (
     <tr>
-      <td className="mono" title={pos.market_url ?? label}>
+      {showAgent ? (
+        <td className="muted">{pos.agent_name ?? "Unattributed"}</td>
+      ) : null}
+      <td className="mono" title={label}>
         {pos.market_url ? (
           <a href={pos.market_url} target="_blank" rel="noreferrer">
             {display}
@@ -362,7 +377,7 @@ function PositionRow({
       <td className="num">{usd(pos.value_usdc)}</td>
       <td>{positionState(pos)}</td>
       <td>
-        {pos.redeemable ? (
+        {canAct && pos.redeemable ? (
           <button
             className={isMainnet ? "btn btn-danger" : "btn"}
             disabled={busy}
@@ -370,7 +385,7 @@ function PositionRow({
           >
             {busy ? "…" : "Redeem"}
           </button>
-        ) : pos.liquidatable ? (
+        ) : canAct && pos.liquidatable ? (
           <button
             className={isMainnet ? "btn btn-danger" : "btn"}
             disabled={busy}
@@ -385,26 +400,324 @@ function PositionRow({
   );
 }
 
-export function LivePanel() {
-  // A launch elsewhere (Configure & Launch, Library) routes here and passes what it started.
-  const location = useLocation();
-  const navigate = useNavigate();
-  const [launchFlash, setLaunchFlash] = useState<string | null>(null);
-  useEffect(() => {
-    const flash = (location.state as { flash?: string } | null)?.flash;
-    if (!flash) return;
-    setLaunchFlash(flash);
-    // Drop it from history so a reload or Back doesn't replay a stale banner.
-    navigate("/live", { replace: true, state: null });
-  }, [location.state, navigate]);
+function agoLabel(iso: string | undefined | null, nowMs: number): string {
+  if (!iso) return "—";
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return "—";
+  const s = Math.max(0, Math.floor((nowMs - t) / 1000));
+  if (s < 5) return "just now";
+  if (s < 60) return `${s}s ago`;
+  const m = Math.floor(s / 60);
+  return `${m}m ago`;
+}
 
-  // Wallet balance/positions reach the chain through the sidecar (health + positions
-  // + per-market reads), so this is the one poll with real per-tick cost. Balances
-  // don't move second-to-second — a slow cadence is plenty (and a trade reloads it).
-  const wallet = useAsync(() => api.wallet(), [], 20000, "live:wallet");
+function filterPositions(rows: BookPosition[], agentFilter: string): BookPosition[] {
+  if (agentFilter === "all") return rows;
+  if (agentFilter === "__unattributed__") return rows.filter((r) => !r.agent_name);
+  return rows.filter((r) => r.agent_name === agentFilter);
+}
+
+function groupByAgent(rows: BookPosition[]): { agent: string; rows: BookPosition[] }[] {
+  const order: string[] = [];
+  const map = new Map<string, BookPosition[]>();
+  for (const r of rows) {
+    const key = r.agent_name ?? "Unattributed";
+    if (!map.has(key)) {
+      map.set(key, []);
+      order.push(key);
+    }
+    map.get(key)!.push(r);
+  }
+  const scored = order.map((agent) => {
+    const list = map.get(agent)!;
+    const value = list.reduce((s, p) => s + (p.value_usdc ?? 0), 0);
+    return { agent, rows: list, value };
+  });
+  scored.sort((a, b) => {
+    if (a.agent === "Unattributed") return 1;
+    if (b.agent === "Unattributed") return -1;
+    return b.value - a.value || a.agent.localeCompare(b.agent);
+  });
+  return scored.map(({ agent, rows: r }) => ({ agent, rows: r }));
+}
+
+function PositionsBook({
+  title,
+  emptyHint,
+  rows,
+  network,
+  showAgentCol,
+  actionsEnabled,
+  onDone,
+}: {
+  title: string;
+  emptyHint: string;
+  rows: BookPosition[];
+  network: string;
+  showAgentCol: boolean;
+  actionsEnabled: boolean;
+  onDone: () => void;
+}) {
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const groups = groupByAgent(rows);
+  const total = rows.reduce((s, p) => s + (p.value_usdc ?? 0), 0);
+
+  function toggle(agent: string) {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(agent)) next.delete(agent);
+      else next.add(agent);
+      return next;
+    });
+  }
+
+  return (
+    <div className="positions-book">
+      <div className="toolbar" style={{ marginBottom: 8 }}>
+        <h3 style={{ margin: 0 }}>
+          {title}{" "}
+          <span className="muted">
+            ({rows.length}
+            {rows.length ? ` · ${usd(total)}` : ""})
+          </span>
+        </h3>
+      </div>
+      {!rows.length ? (
+        <div className="muted pad">{emptyHint}</div>
+      ) : (
+        groups.map(({ agent, rows: groupRows }) => {
+          const open = !collapsed.has(agent);
+          const gVal = groupRows.reduce((s, p) => s + (p.value_usdc ?? 0), 0);
+          return (
+            <div key={agent} className="agent-pos-group">
+              <button
+                type="button"
+                className="agent-pos-head"
+                onClick={() => toggle(agent)}
+                aria-expanded={open}
+              >
+                <span className="mono">{open ? "▾" : "▸"}</span> {agent}
+                <span className="muted">
+                  {" "}
+                  · {groupRows.length} · {usd(gVal)}
+                </span>
+              </button>
+              {open ? (
+                <table>
+                  <thead>
+                    <tr>
+                      {showAgentCol ? <th>Agent</th> : null}
+                      <th>Market</th>
+                      <th>Outcome</th>
+                      <th className="num">Shares</th>
+                      <th className="num">Value</th>
+                      <th>State</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {groupRows.map((p, i) => (
+                      <PositionRow
+                        key={`${p.mode}-${p.market_address}-${p.outcome_idx}-${p.agent_name ?? "_"}-${i}`}
+                        pos={p}
+                        network={network}
+                        allPositions={groupRows}
+                        showAgent={showAgentCol}
+                        actionsEnabled={actionsEnabled}
+                        onDone={onDone}
+                      />
+                    ))}
+                  </tbody>
+                </table>
+              ) : null}
+            </div>
+          );
+        })
+      )}
+    </div>
+  );
+}
+
+function PositionsPanel({
+  booksNet,
+  setBooksNet,
+  books,
+  onReload,
+}: {
+  booksNet: "mainnet" | "testnet";
+  setBooksNet: (n: "mainnet" | "testnet") => void;
+  books: AsyncState<PositionBooks>;
+  onReload: () => void;
+}) {
+  const [agentFilter, setAgentFilter] = useState("all");
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const data = books.data;
+  const sync = data?.sync_status;
+  const mismatch =
+    data?.sidecar_network && data.sidecar_network !== booksNet ? data.sidecar_network : null;
+
+  useEffect(() => {
+    // Reset agent filter when network tab changes (agent set differs).
+    setAgentFilter("all");
+  }, [booksNet]);
+
+  const liveRows = filterPositions(data?.live ?? [], agentFilter);
+  const paperRows = filterPositions(data?.paper ?? [], agentFilter);
+  // Agent is shown in group headers; skip redundant per-row Agent column.
+  const showAgentCol = false;
+  const actionsEnabled = sync === "on_chain";
+
+  return (
+    <div className="card positions-panel">
+      <div className="toolbar" style={{ marginBottom: 12 }}>
+        <div className="net-tabs" role="tablist" aria-label="Network">
+          {(["mainnet", "testnet"] as const).map((n) => (
+            <button
+              key={n}
+              type="button"
+              role="tab"
+              aria-selected={booksNet === n}
+              className={`net-tab${booksNet === n ? " active" : ""}${n === "mainnet" ? " mainnet" : ""}`}
+              onClick={() => setBooksNet(n)}
+            >
+              {n === "mainnet" ? "Mainnet" : "Testnet"}
+            </button>
+          ))}
+        </div>
+        <span className="spacer" />
+        <span className="muted" title={data?.fetched_at ?? ""}>
+          Updated {agoLabel(data?.fetched_at, nowMs)}
+        </span>
+        <button className="btn" disabled={books.loading} onClick={() => onReload()}>
+          {books.loading ? "Refreshing…" : "Refresh"}
+        </button>
+      </div>
+
+      {books.error ? <ErrorBox message={books.error} /> : null}
+      {books.loading && !data ? <Loading what="positions" /> : null}
+
+      {data ? (
+        <>
+          {sync === "history_only" ? (
+            <div className={`sync-banner${mismatch ? " warn" : ""}`}>
+              {mismatch
+                ? `Sidecar is on ${mismatch} — showing ${booksNet} live book from trade history. Switch the sidecar to ${booksNet} for on-chain sync and redeem.`
+                : `Sidecar offline or not on ${booksNet} — showing ${booksNet} live book from trade history.`}
+            </div>
+          ) : (
+            <div className="sync-banner ok">On-chain sync · {networkBadge(booksNet)}</div>
+          )}
+
+          <div className="grid-stats" style={{ marginTop: 12 }}>
+            <StatCard
+              label="Wallet"
+              value={
+                data.wallet_address ? (
+                  <span className="mono" title={data.wallet_address}>
+                    {shortAddr(data.wallet_address)}
+                  </span>
+                ) : (
+                  <span className="muted">—</span>
+                )
+              }
+              small
+            />
+            <StatCard
+              label="ETH (gas)"
+              value={data.eth != null ? num(data.eth, 4) : "—"}
+              small
+            />
+            <StatCard
+              label="USDC"
+              value={data.token != null ? usd(data.token) : "—"}
+              small
+            />
+            <StatCard
+              label="Sync"
+              value={sync === "on_chain" ? "on-chain" : "history only"}
+              small
+              tone={sync === "on_chain" ? "" : "neg"}
+            />
+          </div>
+
+          <div className="field" style={{ maxWidth: 280, marginTop: 12 }}>
+            <label>Agent</label>
+            <select value={agentFilter} onChange={(e) => setAgentFilter(e.target.value)}>
+              <option value="all">All agents</option>
+              {(data.agents ?? []).map((a) => (
+                <option
+                  key={a.name}
+                  value={a.name === "Unattributed" ? "__unattributed__" : a.name}
+                >
+                  {a.name}
+                  {a.live_count || a.paper_count
+                    ? ` (${a.live_count}L / ${a.paper_count}P)`
+                    : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <PositionsBook
+            title="Live positions"
+            emptyHint={
+              sync === "history_only"
+                ? `No live positions on ${booksNet} in trade history.`
+                : `No live positions on ${booksNet}.`
+            }
+            rows={liveRows}
+            network={booksNet}
+            showAgentCol={showAgentCol}
+            actionsEnabled={actionsEnabled}
+            onDone={onReload}
+          />
+          <PositionsBook
+            title="Paper positions"
+            emptyHint={`No paper positions on ${booksNet}.`}
+            rows={paperRows}
+            network={booksNet}
+            showAgentCol={showAgentCol}
+            actionsEnabled={false}
+            onDone={onReload}
+          />
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+export function LivePanel() {
+  const [booksNet, setBooksNet] = useState<"mainnet" | "testnet">(() => {
+    try {
+      const v = localStorage.getItem(BOOKS_NET_KEY);
+      return v === "mainnet" || v === "testnet" ? v : "testnet";
+    } catch {
+      return "testnet";
+    }
+  });
+  function chooseNet(n: "mainnet" | "testnet") {
+    setBooksNet(n);
+    try {
+      localStorage.setItem(BOOKS_NET_KEY, n);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  // Books poll faster than balances alone — attribution + paper need freshness.
+  const books = useAsync(
+    () => api.liveBooks(booksNet),
+    [booksNet],
+    9000,
+    `live:books:${booksNet}`,
+  );
   const live = useAsync(() => api.liveRuns(), [], 5000, "live:runs");
   const jobs = useAsync(() => api.jobs(), [], 3000, "jobs");
-  // Per-wake metadata (timestamp/status/P&L) for a continuous job's decision history.
   const runs = useAsync(() => api.runs(), [], 5000, "runs");
   const runById = new Map((runs.data ?? []).map((r) => [r.run_id, r]));
 
@@ -414,8 +727,11 @@ export function LivePanel() {
 
   const aliveJobs = (jobs.data ?? []).filter((j) => !j.finished_at);
   const liveRuns = live.data ?? [];
-  // Count of stoppable agents: live jobs OR orphaned DB runs left `running` after restart.
   const stoppableCount = Math.max(aliveJobs.length, liveRuns.length);
+
+  function reloadBooks() {
+    books.reload();
+  }
 
   function findJobForRun(runId: string, agentName: string): JobInfo | undefined {
     const list = jobs.data ?? [];
@@ -466,7 +782,9 @@ export function LivePanel() {
     setStopErr(null);
     setStoppingAll(true);
     try {
-      await api.stopAllAgents();
+      const r = await api.stopAllAgents();
+      // Surface the outcome — especially force-clears of jobs that had no stop Event.
+      if (r.message) setStopErr(r.message);
     } catch (e) {
       setStopErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -549,68 +867,15 @@ export function LivePanel() {
       <ActivityFeed />
 
       <h2>Sidecar</h2>
-      <SidecarControl onChange={() => wallet.reload()} />
+      <SidecarControl onChange={reloadBooks} />
 
-      <h2>Wallet</h2>
-      {wallet.loading && !wallet.data ? <Loading what="wallet" /> : null}
-      {wallet.data && !wallet.data.available ? (
-        <div className="card muted">
-          Wallet unavailable — the sidecar isn't up yet. Use <b>Start sidecar</b> above (balances
-          load a few seconds after it boots).
-        </div>
-      ) : null}
-      {wallet.data && wallet.data.available ? (
-        <>
-          <div className="grid-stats">
-            <StatCard
-              label="Network"
-              value={wallet.data.network ?? "—"}
-              small
-              tone={wallet.data.network === "mainnet" ? "neg" : ""}
-              hint={wallet.data.network === "mainnet" ? "REAL MONEY" : undefined}
-            />
-            <StatCard
-              label="Wallet"
-              value={
-                <span className="mono" title={wallet.data.wallet_address ?? ""}>
-                  {shortAddr(wallet.data.wallet_address)}
-                </span>
-              }
-              small
-            />
-            <StatCard label="ETH (gas)" value={num(wallet.data.eth, 4)} small />
-            <StatCard label="USDC" value={usd(wallet.data.token)} small />
-          </div>
-          <h2>Positions</h2>
-          {wallet.data.positions.length ? (
-            <table>
-              <thead>
-                <tr>
-                  <th>Market</th>
-                  <th>Outcome</th>
-                  <th className="num">Shares</th>
-                  <th className="num">Value</th>
-                  <th>State</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {wallet.data.positions.map((p, i) => (
-                  <PositionRow
-                    key={`${p.market_address}-${p.outcome_idx}-${i}`}
-                    pos={p}
-                    network={wallet.data?.network}
-                    allPositions={wallet.data?.positions ?? []}
-                    onDone={() => wallet.reload()}
-                  />
-                ))}
-              </tbody>
-            </table>
-          ) : (
-            <div className="muted pad">No positions.</div>
-          )}
-        </>
-      ) : null}
+      <h2>Positions</h2>
+      <PositionsPanel
+        booksNet={booksNet}
+        setBooksNet={chooseNet}
+        books={books}
+        onReload={reloadBooks}
+      />
 
       <h2>Running agents</h2>
       {live.error ? <ErrorBox message={live.error} /> : null}
@@ -705,3 +970,4 @@ export function LivePanel() {
     </div>
   );
 }
+

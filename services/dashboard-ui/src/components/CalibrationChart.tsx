@@ -10,6 +10,7 @@ import {
   ZAxis,
 } from "recharts";
 import type { CalibrationBin } from "../types";
+import { chartTooltipStyles } from "./chartTooltip";
 
 const ACCENT = "#fad7d1";
 const GRID = "rgba(250,215,209,0.15)";
@@ -65,8 +66,7 @@ export function CalibrationChart({ bins }: { bins: CalibrationBin[] }) {
           />
           <Tooltip
             cursor={{ strokeDasharray: "3 3" }}
-            contentStyle={{ background: "#171717", border: "1px solid " + GRID, fontSize: 12 }}
-            labelStyle={{ color: AXIS }}
+            {...chartTooltipStyles}
           />
           <Scatter data={pts} fill={ACCENT} />
         </ScatterChart>

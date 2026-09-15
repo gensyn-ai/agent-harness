@@ -106,6 +106,8 @@ class OpenRouterClient:
         temperature: float = 0.2,
         max_tokens: int = 1500,
         web_search: bool = False,
+        web_search_max_results: int | None = None,
+        web_search_max_total_results: int | None = None,
     ) -> CompletionResult:
         base_extra: dict[str, Any] = {}
         if self._pin_provider:
@@ -119,6 +121,20 @@ class OpenRouterClient:
             else:
                 base_extra["provider"] = {"allow_fallbacks": False}
 
+        # Per-request overrides from HarnessConfig; fall back to the module defaults.
+        max_results = (
+            WEB_SEARCH_MAX_RESULTS
+            if web_search_max_results is None
+            else max(1, min(25, int(web_search_max_results)))
+        )
+        max_total = (
+            WEB_SEARCH_MAX_TOTAL_RESULTS
+            if web_search_max_total_results is None
+            else max(1, min(100, int(web_search_max_total_results)))
+        )
+        # A total below per-search is useless; bump so one search can fill its quota.
+        max_total = max(max_total, max_results)
+
         def create(with_tools: bool):
             extra_body = dict(base_extra)
             if with_tools:
@@ -130,8 +146,8 @@ class OpenRouterClient:
                     {
                         "type": "openrouter:web_search",
                         "parameters": {
-                            "max_results": WEB_SEARCH_MAX_RESULTS,
-                            "max_total_results": WEB_SEARCH_MAX_TOTAL_RESULTS,
+                            "max_results": max_results,
+                            "max_total_results": max_total,
                         },
                     }
                 ]

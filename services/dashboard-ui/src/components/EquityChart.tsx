@@ -8,6 +8,7 @@ import {
   YAxis,
 } from "recharts";
 import type { EquityPoint } from "../types";
+import { chartTooltipStyles } from "./chartTooltip";
 
 const ACCENT = "#fad7d1";
 const GRID = "rgba(250,215,209,0.15)";
@@ -39,8 +40,7 @@ export function EquityChart({ points }: { points: EquityPoint[] }) {
           />
           <YAxis stroke={AXIS} tick={{ fontSize: 11 }} />
           <Tooltip
-            contentStyle={{ background: "#171717", border: "1px solid " + GRID, fontSize: 12 }}
-            labelStyle={{ color: AXIS }}
+            {...chartTooltipStyles}
             formatter={(v: number) => [`${v} USDC`, "cumulative P&L"]}
           />
           <Line type="monotone" dataKey="pnl" stroke={ACCENT} strokeWidth={2} dot={false} />

@@ -15,7 +15,7 @@ from harness.delphi.client import (
     HttpDelphiClient,
     Market,
 )
-from harness.executor import Fill, LiveExecutor, PaperExecutor, VirtualPortfolio
+from harness.executor import Fill, LiveExecutor, PaperExecutor, VirtualPortfolio, spot_price
 from harness.llm.base import Decision, LLMAuthError, LLMClient, LLMError, LLMRateLimitError
 from harness.metrics import (
     mark_to_market,
@@ -98,6 +98,8 @@ def _think(
     temperature: float,
     max_tokens: int,
     web_search: bool = False,
+    web_search_max_results: int | None = None,
+    web_search_max_total_results: int | None = None,
 ) -> tuple[Decision, str, dict[str, Any], bool, Optional[str]]:
     """LLM call + parse, with one validate-and-retry, then fall back to hold.
     """
@@ -110,6 +112,8 @@ def _think(
             temperature=temperature,
             max_tokens=max_tokens,
             web_search=use_web_search,
+            web_search_max_results=web_search_max_results,
+            web_search_max_total_results=web_search_max_total_results,
         )
 
     result = call(user, use_web_search=web_search)
@@ -270,12 +274,13 @@ def run(
         )[1]
 
         max_steps = int(config.scaffold.params.get("max_steps", 20))
-        trades_done = 0
+        buys_done = 0
+        sells_done = 0
         status = "completed"
         interrupted: Optional[str] = None  # transient provider failure after partial progress
 
         # max_steps = -1 means "no step cap": iterate until another stop condition fires
-        # (max_trades reached, an error, or — in continuous mode — the process is stopped).
+        # (buy/sell caps, an error, or — in continuous mode — the process is stopped).
         step_iter = itertools.count() if max_steps < 0 else range(max_steps)
 
         try:
@@ -284,8 +289,11 @@ def run(
                     notes.append("stopped: user requested stop")
                     status = "stopped"
                     break
-                if config.risk.max_trades >= 0 and trades_done >= config.risk.max_trades:
-                    notes.append("stopped: max_trades reached")
+                stop_reason = _fill_caps_stop_reason(
+                    config, buys_done=buys_done, sells_done=sells_done, portfolio=portfolio
+                )
+                if stop_reason:
+                    notes.append(stop_reason)
                     break
 
                 # OBSERVE
@@ -324,6 +332,8 @@ def run(
                         temperature=config.model.temperature,
                         max_tokens=config.model.max_tokens,
                         web_search=config.model.web_search,
+                        web_search_max_results=config.model.web_search_max_results,
+                        web_search_max_total_results=config.model.web_search_max_total_results,
                     )
                 except LLMAuthError:
                     raise
@@ -354,6 +364,9 @@ def run(
                 trade_row: Optional[dict[str, Any]] = None
 
                 if decision.action == "hold":
+                    # Hold = no trade this step. Keep looping until fill caps / max_steps /
+                    # stop — ending the whole wake on the first hold made continuous agents
+                    # look dead after one cautious LLM reply.
                     action_result = {"status": "hold"}
                     repo.write_step(
                         run_id,
@@ -368,13 +381,13 @@ def run(
                         latency_ms=latency_ms,
                     )
                     _write_snapshot(repo, run_id, portfolio, markets, realized_pnl_usdc=realized_to_date)
-                    notes.append(f"step {step_idx}: hold — stopping")
-                    break
+                    notes.append(f"step {step_idx}: hold — continuing")
+                    continue
 
-                if decision.action != "buy":
+                if decision.action not in ("buy", "sell"):
                     action_result = {
                         "status": "rejected",
-                        "reason": f"action '{decision.action}' not supported yet (buy/hold only)",
+                        "reason": f"action '{decision.action}' not supported (buy/sell/hold)",
                     }
                     repo.write_step(
                         run_id,
@@ -399,6 +412,93 @@ def run(
                         "status": "rejected",
                         "reason": "model chose a market not in the observed set",
                     }
+                elif decision.action == "sell":
+                    held_shares = portfolio.position_shares(
+                        market.id, decision.outcome_idx or 0
+                    )
+                    spot = spot_price(market, decision.outcome_idx or 0) or 0.0
+                    mark = held_shares * spot if spot > 0 else 0.0
+                    rr = risk.enforce_sell(
+                        decision,
+                        config,
+                        held_shares=held_shares,
+                        position_mark_usdc=mark,
+                        sells_done=sells_done,
+                    )
+                    if not rr.approved:
+                        action_result = {"status": "rejected", "reason": rr.reason}
+                        trade_row = {
+                            "market_address": market.id,
+                            "market_question": market.question,
+                            "outcome_idx": decision.outcome_idx,
+                            "outcome_label": _outcome_label(market, decision.outcome_idx),
+                            "market_url": market.market_url,
+                            "side": "sell",
+                            "shares": 0.0,
+                            "quoted_usdc": None,
+                            "fill_usdc": None,
+                            "slippage_pct": config.risk.slippage_pct,
+                            "mode": config.mode,
+                            "simulated": config.mode == "paper",
+                            "tx_hash": None,
+                            "status": "rejected",
+                            "error": rr.reason,
+                        }
+                    else:
+                        fill = _execute_sell(
+                            executor, client, market, decision.outcome_idx, rr
+                        )
+                        tx_hash = fill.tx_hash
+                        action_result = {
+                            "status": "filled" if fill.ok else "failed",
+                            "shares": fill.shares,
+                            "fill_usdc": fill.fill_usdc,
+                            "quoted_usdc": fill.quoted_usdc,
+                            "cost_basis_usdc": fill.cost_basis_usdc,
+                            "tx_hash": fill.tx_hash,
+                            "approval_tx_hash": fill.approval_tx_hash,
+                            "error": fill.error,
+                            "approved_size_usdc": rr.size_usdc,
+                        }
+                        trade_row = {
+                            "market_address": market.id,
+                            "market_question": market.question,
+                            "outcome_idx": decision.outcome_idx,
+                            "outcome_label": _outcome_label(market, decision.outcome_idx),
+                            "market_url": market.market_url,
+                            "side": "sell",
+                            "shares": fill.shares,
+                            "quoted_usdc": fill.quoted_usdc,
+                            "fill_usdc": fill.fill_usdc,
+                            "slippage_pct": rr.slippage_pct,
+                            "mode": config.mode,
+                            "simulated": fill.simulated,
+                            "tx_hash": fill.tx_hash,
+                            "status": "filled" if fill.ok else "failed",
+                            "error": fill.error,
+                        }
+                        if fill.ok:
+                            # Realize exit P&L immediately: fill=proceeds, payout=cost basis.
+                            cost = float(fill.cost_basis_usdc or 0.0)
+                            trade_row["market_settled"] = True
+                            trade_row["winning_outcome_idx"] = None
+                            trade_row["won"] = fill.fill_usdc >= cost
+                            trade_row["payout_usdc"] = round(cost, 6)
+                            realized_to_date = round(
+                                realized_to_date + (fill.fill_usdc - cost), 6
+                            )
+                            sells_done += 1
+                            label = _outcome_label(market, decision.outcome_idx)
+                            mkt_desc = f'"{market.question}"' if market.question else market.id
+                            oc_desc = f"outcome {decision.outcome_idx}" + (
+                                f' "{label}"' if label else ""
+                            )
+                            notes.append(
+                                f"step {step_idx}: sold {fill.shares:.4f} sh of "
+                                f"{mkt_desc} {oc_desc} for "
+                                f"{fill.fill_usdc:.4f} USDC"
+                                + (f" tx={fill.tx_hash}" if fill.tx_hash else " (paper)")
+                            )
                 else:
                     current_pos_usdc = portfolio.market_invested(market.id)
                     rr = risk.enforce(
@@ -406,7 +506,7 @@ def run(
                         config,
                         available_usdc=available_usdc,
                         current_position_usdc=current_pos_usdc,
-                        trades_done=trades_done,
+                        buys_done=buys_done,
                     )
                     if not rr.approved:
                         action_result = {"status": "rejected", "reason": rr.reason}
@@ -460,7 +560,7 @@ def run(
                             "error": fill.error,
                         }
                         if fill.ok:
-                            trades_done += 1
+                            buys_done += 1
                             label = _outcome_label(market, decision.outcome_idx)
                             mkt_desc = f'"{market.question}"' if market.question else market.id
                             oc_desc = f"outcome {decision.outcome_idx}" + (
@@ -493,7 +593,7 @@ def run(
             repo.finalize_run(run_id, "failed", error=err)
             notes.append(f"run failed — {err}")
             return RunResult(
-                run_id, "failed", config.mode, trades_done, None, notes=notes, error=err
+                run_id, "failed", config.mode, buys_done + sells_done, None, notes=notes, error=err
             )
         except LLMRateLimitError as e:
             # The LLM provider throttled us (429) past the client's retries. This is
@@ -503,21 +603,21 @@ def run(
             repo.finalize_run(run_id, "failed", error=err)
             notes.append(f"run skipped — {err} (transient; retries on the next wake)")
             return RunResult(
-                run_id, "failed", config.mode, trades_done, None, notes=notes, error=err
+                run_id, "failed", config.mode, buys_done + sells_done, None, notes=notes, error=err
             )
         except Exception as e:  # noqa: BLE001 — a crashed run must leave a consistent record
             err = f"{type(e).__name__}: {e}"
             repo.finalize_run(run_id, "failed", error=err)
             notes.append(f"run failed: {err}")
             return RunResult(
-                run_id, "failed", config.mode, trades_done, None, notes=notes, error=err
+                run_id, "failed", config.mode, buys_done + sells_done, None, notes=notes, error=err
             )
 
-        if interrupted and trades_done == 0:
+        if interrupted and buys_done + sells_done == 0:
             repo.finalize_run(run_id, "failed", error=interrupted)
             notes.append(f"run failed — {interrupted}")
             return RunResult(
-                run_id, "failed", config.mode, trades_done, None, notes=notes, error=interrupted
+                run_id, "failed", config.mode, 0, None, notes=notes, error=interrupted
             )
 
         # FINALIZE
@@ -527,9 +627,10 @@ def run(
                 final_pnl = pnl.finalize_paper_pnl(client, portfolio)
             except Exception as e:  # noqa: BLE001 — end-of-run mark is auxiliary
                 notes.append(f"final PnL estimate skipped: {type(e).__name__}: {e}")
+        fills_done = buys_done + sells_done
         if interrupted:
             notes.append(
-                f"run interrupted — {interrupted} (transient; {trades_done} filled trade(s) retained)"
+                f"run interrupted — {interrupted} (transient; {fills_done} filled trade(s) retained)"
             )
         repo.finalize_run(run_id, status, pnl=final_pnl)
 
@@ -538,7 +639,7 @@ def run(
             out = Path(config.logging.sqlite_path).parent / "exports" / f"{run_id}.jsonl"
             export_path = str(repo.export_jsonl(run_id, out))
 
-        return RunResult(run_id, status, config.mode, trades_done, final_pnl, export_path, notes)
+        return RunResult(run_id, status, config.mode, fills_done, final_pnl, export_path, notes)
     finally:
         if owns_client:
             client.close()
@@ -701,10 +802,35 @@ def _build_observation(
         "risk": {
             "max_trade_usdc": config.risk.max_trade_usdc,
             "max_position_per_market_usdc": config.risk.max_position_per_market_usdc,
-            "max_trades": config.risk.max_trades,
+            "max_buys": config.risk.max_buys,
+            "max_sells": config.risk.max_sells,
             "edge_threshold": float(config.scaffold.params.get("edge_threshold", 0.08)),
         },
     }
+
+
+def _fill_caps_stop_reason(
+    config: HarnessConfig,
+    *,
+    buys_done: int,
+    sells_done: int,
+    portfolio: VirtualPortfolio,
+) -> Optional[str]:
+    """Return a stop note when buy/sell fill caps leave nothing useful to do."""
+    buys_capped = config.risk.max_buys >= 0 and buys_done >= config.risk.max_buys
+    sells_capped = config.risk.max_sells >= 0 and sells_done >= config.risk.max_sells
+    if buys_capped and sells_capped:
+        return (
+            f"stopped: max_buys ({config.risk.max_buys}) and "
+            f"max_sells ({config.risk.max_sells}) reached"
+        )
+    if buys_capped:
+        has_pos = any(p.get("shares", 0) > 0 for p in portfolio.positions.values())
+        if not has_pos:
+            return f"stopped: max_buys ({config.risk.max_buys}) reached and book is flat"
+        if sells_capped:
+            return f"stopped: max_buys ({config.risk.max_buys}) reached"
+    return None
 
 
 def _execute_buy(
@@ -716,5 +842,18 @@ def _execute_buy(
 ) -> Fill:
     try:
         return executor.buy(client, market, outcome_idx, rr.size_usdc, rr.slippage_pct)
+    except DelphiError as e:
+        return Fill(False, error=f"{e.code}: {e.message}", simulated=executor.mode == "paper")
+
+
+def _execute_sell(
+    executor: PaperExecutor | LiveExecutor,
+    client: DelphiClientProtocol,
+    market: Market,
+    outcome_idx: int,
+    rr: "risk.RiskResult",
+) -> Fill:
+    try:
+        return executor.sell(client, market, outcome_idx, rr.size_usdc, rr.slippage_pct)
     except DelphiError as e:
         return Fill(False, error=f"{e.code}: {e.message}", simulated=executor.mode == "paper")
