@@ -829,10 +829,16 @@ def _cmd_dashboard(args: argparse.Namespace) -> int:
         print("install it with:  uv sync --extra dashboard", file=sys.stderr)
         return EXIT_RUNTIME
 
+    enable_settle = None
+    if getattr(args, "settle_poll_seconds", None) is not None:
+        if args.settle_poll_seconds <= 0:
+            enable_settle = False
+        else:
+            os.environ["DASHBOARD_SETTLE_INTERVAL_S"] = str(args.settle_poll_seconds)
     app = create_app(
         db_path=args.db,
         configs_dir=args.configs_dir,
-        settle_poll_seconds=args.settle_poll_seconds,
+        enable_settle_loop=enable_settle,
     )
     print(
         f"dashboard: http://{args.host}:{args.port}  "
@@ -1041,9 +1047,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="UI config library dir (default configs/ui)",
     )
     pdash.add_argument(
-        "--settle-poll-seconds", dest="settle_poll_seconds", type=float,
-        default=settlement.DEFAULT_POLL_SECONDS,
-        help="how often to look for markets due a settlement check (0 disables the poll)",
+        "--settle-poll-seconds", dest="settle_poll_seconds", type=float, default=None,
+        help="settle-loop interval in seconds (0 disables; default 60 or DASHBOARD_SETTLE_INTERVAL_S)",
     )
     pdash.set_defaults(func=_cmd_dashboard)
 

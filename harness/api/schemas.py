@@ -237,6 +237,7 @@ class BookPosition(BaseModel):
     mode: str  # live | paper
     agent_name: Optional[str] = None  # null = Unattributed / shared wallet
     run_ids: list[str] = []
+    market_available: bool = True
 
 
 class AgentBookSummary(BaseModel):

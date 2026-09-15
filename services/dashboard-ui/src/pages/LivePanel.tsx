@@ -290,6 +290,7 @@ function JobRow({
 }
 
 function positionState(p: BookPosition) {
+  if (p.market_available === false) return <Badge kind="muted">market unavailable</Badge>;
   if (p.redeemable) return <Badge kind="ok">redeemable</Badge>;
   if (p.liquidatable) return <Badge kind="idle">liquidatable</Badge>;
   if (p.won === false) return <Badge kind="muted">resolved · lost</Badge>;
@@ -365,7 +366,7 @@ function PositionRow({
         ) : (
           display
         )}
-        {!pos.market_available ? (
+        {pos.market_available === false ? (
           <div className="muted" style={{ fontFamily: "inherit", fontSize: 12, marginTop: 4 }}>
             Not found on the current factory; wallet shares may remain visible, but cannot be
             redeemed here.
@@ -692,6 +693,16 @@ function PositionsPanel({
 }
 
 export function LivePanel() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [launchFlash, setLaunchFlash] = useState<string | null>(null);
+  useEffect(() => {
+    const flash = (location.state as { flash?: string } | null)?.flash;
+    if (!flash) return;
+    setLaunchFlash(flash);
+    navigate("/live", { replace: true, state: null });
+  }, [location.state, navigate]);
+
   const [booksNet, setBooksNet] = useState<"mainnet" | "testnet">(() => {
     try {
       const v = localStorage.getItem(BOOKS_NET_KEY);

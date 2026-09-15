@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 from harness.api.settle_loop import SettleLoop
 
 
-def test_settle_loop_one_pass_calls_settle_all():
+def test_settle_loop_one_pass_runs_due_settlement():
     loop = SettleLoop(
         db_path="/tmp/unused.db",
         sidecar_base_url="http://127.0.0.1:59997",
@@ -18,11 +18,14 @@ def test_settle_loop_one_pass_calls_settle_all():
     fake_client.health.return_value = {"ok": True}
     fake_repo = MagicMock()
     fake_repo.engine.dispose = MagicMock()
+    fake_result = MagicMock()
+    fake_result.settled_trades = 2
+    fake_result.settled_markets = 1
 
     with (
         patch("harness.api.settle_loop.HttpDelphiClient", return_value=fake_client),
         patch("harness.api.settle_loop.Repository") as Repo,
-        patch("harness.api.settle_loop.reflection.settle_all_agents", return_value={"a": 2}) as settle,
+        patch("harness.api.settle_loop.settlement.run_pass", return_value=fake_result) as settle,
     ):
         Repo.from_sqlite.return_value = fake_repo
         loop._one_pass()
@@ -50,7 +53,7 @@ def test_settle_loop_skips_when_sidecar_down():
     with (
         patch("harness.api.settle_loop.HttpDelphiClient", return_value=fake_client),
         patch("harness.api.settle_loop.Repository") as Repo,
-        patch("harness.api.settle_loop.reflection.settle_all_agents") as settle,
+        patch("harness.api.settle_loop.settlement.run_pass") as settle,
     ):
         Repo.from_sqlite.return_value = fake_repo
         loop._one_pass()

@@ -300,8 +300,7 @@ def test_settlement_status_reports_what_is_still_pending(app_ctx):
 
 
 def test_manual_settle_degrades_when_sidecar_down(app_ctx):
-    # app_ctx points at a DOWN sidecar: the button must report an unreadable market
-    # rather than 500, so pressing it while the sidecar is off is harmless.
+    # app_ctx points at a DOWN sidecar: the button must fail fast (409) rather than 500.
     client, _rid, db, _tmp = app_ctx
     repo = Repository.from_sqlite(db)
     cfg = load_config(EXAMPLE)
@@ -324,11 +323,9 @@ def test_manual_settle_degrades_when_sidecar_down(app_ctx):
     )
     repo.engine.dispose()
 
-    r = client.post("/api/settle", json={"run_id": rid})
-    assert r.status_code == 200
-    body = r.json()
-    assert body["errors"] == 1 and body["settled_trades"] == 0
-    assert body["still_unsettled"] == 1
+    r = client.post("/api/settle")
+    assert r.status_code == 409
+    assert "sidecar" in r.json()["detail"].lower()
 
 
 def test_unknown_api_path_returns_404_not_spa(tmp_path):

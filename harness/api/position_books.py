@@ -37,6 +37,7 @@ class BookPosition:
     redeemable: bool = False
     liquidatable: bool = False
     won: Optional[bool] = None
+    market_available: bool = True  # False when get_market 404s / factory no longer lists it
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -56,6 +57,7 @@ class BookPosition:
             "mode": self.mode,
             "agent_name": self.agent_name,
             "run_ids": list(self.run_ids),
+            "market_available": self.market_available,
         }
 
 
@@ -318,6 +320,7 @@ def enrich_positions(
     client: Optional[DelphiClientProtocol],
     *,
     with_chain_actions: bool,
+    network: Optional[str] = None,
 ) -> None:
     """Mutate rows with market metadata / mark / redeem flags when client is usable."""
     if client is None:
@@ -337,15 +340,19 @@ def enrich_positions(
                 cache[key] = None
         return cache[key]
 
+    origin = "https://testnet.delphi.fyi" if network == "testnet" else "https://delphi.fyi"
     for r in rows:
         m = market(r.market_address)
+        r.market_available = m is not None
         if m:
             if not r.market_question:
                 r.market_question = m.question
-            if not r.market_url:
+            if m.market_url:
                 r.market_url = m.market_url
             if not r.outcome_label:
                 r.outcome_label = _outcome_label(m, r.outcome_idx)
+        if not r.market_url:
+            r.market_url = f"{origin}/markets/{r.market_address}"
         status = (r.market_status or (m.status if m else None) or "").lower() or None
         if m and m.status:
             r.market_status = m.status
@@ -356,7 +363,7 @@ def enrich_positions(
         if with_chain_actions and r.source == "chain":
             # Assume not yet redeemed if still listed in listPositions.
             redeemable, liquidatable, won = position_action_flags(
-                r.market_status, False, r.outcome_idx, winning
+                r.market_status, False, r.outcome_idx, winning, market_available=m is not None
             )
             r.redeemable = redeemable
             r.liquidatable = liquidatable
@@ -421,17 +428,19 @@ def build_position_books(
 
     if on_chain:
         live_rows = attribute_chain_to_agents(chain_positions or [], live_store)
-        enrich_positions(live_rows, client, with_chain_actions=True)
+        enrich_positions(live_rows, client, with_chain_actions=True, network=net)
     else:
         live_rows = store_lots_to_book_positions(live_store, mode="live")
         # Only enrich marks if sidecar happens to be on this network (rare when history_only
         # because of down sidecar — client may still be None).
         enrich_positions(
-            live_rows, client if side == net else None, with_chain_actions=False
+            live_rows, client if side == net else None, with_chain_actions=False, network=net
         )
 
     paper_rows = store_lots_to_book_positions(paper_store, mode="paper")
-    enrich_positions(paper_rows, client if side == net else None, with_chain_actions=False)
+    enrich_positions(
+        paper_rows, client if side == net else None, with_chain_actions=False, network=net
+    )
 
     return PositionBooks(
         network=net,

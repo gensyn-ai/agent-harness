@@ -171,6 +171,7 @@ export function RunDetail() {
       <h2>Trades ({traj.data.trades.length})</h2>
       <SettlementBar
         runId={id}
+        agentName={run.agent_name}
         onSettled={() => {
           traj.reload();
           metrics.reload();
@@ -321,7 +322,15 @@ function AgentConfigSummary({ run }: { run: Trajectory["run"] }) {
  * Settlement is a poll — a market resolves long after the run ends — so this says when
  * the next automatic check is due and lets you jump the queue. Reads only; no funds move.
  */
-function SettlementBar({ runId, onSettled }: { runId: string; onSettled: () => void }) {
+function SettlementBar({
+  runId,
+  agentName,
+  onSettled,
+}: {
+  runId: string;
+  agentName: string;
+  onSettled: () => void;
+}) {
   const status = useAsync<SettlementStatus>(
     () => api.settlementStatus(runId),
     [runId],
@@ -340,13 +349,11 @@ function SettlementBar({ runId, onSettled }: { runId: string; onSettled: () => v
     setErr(null);
     setMsg(null);
     try {
-      const r = await api.settle(runId);
+      const r = await api.settleTrades(agentName);
       setMsg(
-        r.settled_trades > 0
-          ? `Settled ${r.settled_trades} trade(s) across ${r.settled_markets} market(s).`
-          : r.errors > 0
-            ? `No outcomes available — ${r.errors} market(s) couldn't be read (is the sidecar up and on the right network?).`
-            : `Checked ${r.checked} market(s); the chain hasn't published an outcome yet.`,
+        r.total_settled > 0
+          ? r.message
+          : r.message || "Checked the chain; no newly resolved trades.",
       );
       status.reload();
       onSettled();
