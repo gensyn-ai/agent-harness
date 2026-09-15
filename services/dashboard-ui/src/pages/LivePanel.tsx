@@ -546,7 +546,11 @@ export function LivePanel() {
       ) : null}
 
       <h2>Activity</h2>
-      <ActivityFeed />
+      <ActivityFeed
+        jobs={jobs.data ?? []}
+        liveRuns={liveRuns}
+        agentsLoading={jobs.loading || live.loading}
+      />
 
       <h2>Sidecar</h2>
       <SidecarControl onChange={() => wallet.reload()} />
