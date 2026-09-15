@@ -20,6 +20,8 @@ import type {
   RunMetrics,
   RunSummary,
   SaveConfigResponse,
+  SettleResult,
+  SettlementStatus,
   SidecarStatus,
   Trajectory,
   ValidateResponse,
@@ -93,6 +95,14 @@ export const api = {
   runMetrics: (id: string) => http<RunMetrics>(`/runs/${id}/metrics`),
   wallet: () => http<WalletInfo>("/live/wallet"),
   liveRuns: () => http<RunSummary[]>("/live/runs"),
+  settlementStatus: (runId?: string) =>
+    http<SettlementStatus>(`/settlement${qs({ run_id: runId })}`),
+  /** Ask the chain now which unsettled markets have resolved (reads only). */
+  settle: (runId?: string) =>
+    http<SettleResult>("/settle", {
+      method: "POST",
+      body: JSON.stringify({ run_id: runId ?? null }),
+    }),
   redeem: (marketAddress: string) =>
     http<RedeemActionResult>("/live/redeem", {
       method: "POST",

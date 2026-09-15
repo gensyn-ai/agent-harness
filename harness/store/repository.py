@@ -10,7 +10,14 @@ from sqlmodel import Session, select
 
 from harness.config import HarnessConfig
 from harness.store.db import init_db, make_engine
-from harness.store.models import EquitySnapshot, Run, Step, Trade, iso_utc
+from harness.store.models import (
+    EquitySnapshot,
+    MarketSettlementCheck,
+    Run,
+    Step,
+    Trade,
+    iso_utc,
+)
 
 """
 Repository = the only persistence surface the rest of the harness imports.
@@ -290,6 +297,65 @@ class Repository:
             trade.payout_usdc = payout_usdc
             s.add(trade)
             s.commit()
+
+    # -------------------------------------------------------- settlement #
+    def get_unsettled_trades(
+        self, *, status: Optional[str] = "filled", run_id: Optional[str] = None
+    ) -> list[Trade]:
+        """Filled-but-unsettled trades across every agent — the settlement poller's queue.
+
+        `get_agent_trades` answers the same question for one agent (the reflection path);
+        this is the fleet-wide view, so a completed run nobody revisits still gets settled.
+        """
+        with Session(self.engine) as s:
+            stmt = select(Trade).where(Trade.market_settled.is_(None))
+            if status is not None:
+                stmt = stmt.where(Trade.status == status)
+            if run_id is not None:
+                stmt = stmt.where(Trade.run_id == run_id)
+            return list(s.exec(stmt.order_by(Trade.created_at)).all())
+
+    def get_settlement_checks(
+        self, market_addresses: Optional[list[str]] = None
+    ) -> dict[str, MarketSettlementCheck]:
+        """Polling state keyed by market address (missing = never checked)."""
+        with Session(self.engine) as s:
+            stmt = select(MarketSettlementCheck)
+            if market_addresses is not None:
+                if not market_addresses:
+                    return {}
+                stmt = stmt.where(MarketSettlementCheck.market_address.in_(market_addresses))
+            return {c.market_address: c for c in s.exec(stmt).all()}
+
+    def record_settlement_check(
+        self,
+        market_address: str,
+        *,
+        next_check_at: datetime,
+        closes_at: Optional[datetime] = None,
+        settled: bool = False,
+        error: Optional[str] = None,
+        now: Optional[datetime] = None,
+    ) -> MarketSettlementCheck:
+        """Upsert one market's polling state after a chain query."""
+        checked_at = now or _utcnow()
+        with Session(self.engine) as s:
+            check = s.get(MarketSettlementCheck, market_address)
+            if check is None:
+                check = MarketSettlementCheck(market_address=market_address)
+            check.next_check_at = next_check_at
+            check.last_checked_at = checked_at
+            check.checks = (check.checks or 0) + 1
+            check.consecutive_errors = 0 if error is None else (check.consecutive_errors or 0) + 1
+            check.last_error = error
+            if closes_at is not None:
+                check.closes_at = closes_at
+            if settled:
+                check.settled_at = checked_at
+            s.add(check)
+            s.commit()
+            s.refresh(check)
+            return check
 
     def get_steps_by_ids(self, step_ids: list[int]) -> dict[int, Step]:
         """Steps keyed by step_id (to recover a trade's original reasoning)."""

@@ -99,6 +99,27 @@ class Trade(SQLModel, table=True):
     payout_usdc: Optional[float] = None
 
 
+class MarketSettlementCheck(SQLModel, table=True):
+    """Per-market polling state for the settlement backfill.
+
+    A market resolves on its own clock — usually long after the run that traded it has
+    ended — so learning the outcome is a poll, not an event. Persisting when each market
+    is next due keeps the cadence across restarts and stops every tick from re-querying
+    markets that can't possibly have resolved yet.
+    """
+
+    __tablename__ = "market_settlement_checks"
+
+    market_address: str = Field(primary_key=True)
+    closes_at: Optional[datetime] = None      # chain's resolve time, once it reports one
+    next_check_at: datetime = Field(default_factory=_utcnow, index=True)
+    last_checked_at: Optional[datetime] = None
+    checks: Optional[int] = 0                 # total chain queries for this market
+    consecutive_errors: Optional[int] = 0     # unreadable market (e.g. dropped from the factory)
+    settled_at: Optional[datetime] = None     # set once the chain named a winner
+    last_error: Optional[str] = None
+
+
 class EquitySnapshot(SQLModel, table=True):
     """A mark-to-market portfolio snapshot for one run at one instant.
 

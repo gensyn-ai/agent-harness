@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from harness.api import credentials
 from harness.api.deps import build_settings
 from harness.api.routers import control, guide, live, read
+from harness.api.settlement_worker import SettlementWorker
 from harness.store.repository import Repository
 
 """
@@ -36,6 +37,7 @@ def create_app(
     auth_token: Optional[str] = None,
     cors_origins: Optional[list[str]] = None,
     dist_dir: Optional[str] = None,
+    settle_poll_seconds: float = 0.0,
 ) -> FastAPI:
     settings = build_settings(
         db_path=db_path,
@@ -69,6 +71,26 @@ def create_app(
     app.include_router(live.router, prefix="/api")
     app.include_router(control.router, prefix="/api")
     app.include_router(guide.router, prefix="/api")
+
+    # Standing settlement poll. Off unless a cadence is given (tests and embedders get a
+    # thread-free app); `harness dashboard` turns it on, which is what keeps a finished
+    # run's trades from sitting at "pending" long after their markets resolved.
+    app.state.settlement_worker = None
+    if settle_poll_seconds > 0:
+        worker = SettlementWorker(
+            db_path=settings.db_path,
+            sidecar_base_url=settings.sidecar_base_url,
+            tick_seconds=settle_poll_seconds,
+        )
+        app.state.settlement_worker = worker
+
+        @app.on_event("startup")
+        def _start_settlement_worker() -> None:
+            worker.start()
+
+        @app.on_event("shutdown")
+        def _stop_settlement_worker() -> None:
+            worker.stop()
 
     _mount_frontend(app, settings.dist_dir)
     return app

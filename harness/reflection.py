@@ -3,8 +3,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from harness import settlement
 from harness.config import HarnessConfig
-from harness.delphi.client import DelphiClientProtocol, DelphiError, HttpDelphiClient
+from harness.delphi.client import DelphiClientProtocol, HttpDelphiClient
 from harness.llm.base import LLMClient
 from harness.store.models import Step, Trade
 from harness.store.repository import Repository
@@ -13,13 +14,9 @@ from harness.store.repository import Repository
 Agent memory: learn from settled trades and curate a bounded journal of lessons.
 
 The learning signal is REALIZED — a bet is "won/lost" only once its market resolves
-(asynchronously). 
+(asynchronously). Determining that is `harness.settlement`'s job; this module is only
+the learning layer on top of it.
 """
-
-# A winning share redeems for ~1 USDC of collateral; a losing share for 0. The exact
-# redeemed amount lives behind the /redeem route — this approximation is plenty
-# for a learning signal.
-_WINNING_SHARE_USDC = 1.0
 
 
 @dataclass
@@ -66,30 +63,14 @@ def settle_trades(
     repo: Repository, client: DelphiClientProtocol, agent_name: str
 ) -> list[Trade]:
     """Backfill won/lost on the agent's filled-but-unsettled trades; return the
-    ones that resolved this pass (with `won`/`payout_usdc` populated in-memory)."""
+    ones that resolved this pass (with `won`/`payout_usdc` populated in-memory).
+
+    Thin wrapper over `harness.settlement` so this path and the background poller
+    share one settlement rule (and one payout model); asking about a specific agent's
+    bets is explicit, so it bypasses the poller's per-market schedule.
+    """
     pending = repo.get_agent_trades(agent_name, status="filled", settled=False)
-    newly: list[Trade] = []
-    for t in pending:
-        try:
-            market = client.get_market(t.market_address)
-        except DelphiError:
-            continue  # market not readable yet — re-check next pass
-        widx = market.winning_outcome_idx
-        if widx is None:
-            continue  # not resolved yet
-        won = t.outcome_idx == widx
-        payout = round((t.shares or 0.0) * _WINNING_SHARE_USDC if won else 0.0, 6)
-        repo.update_trade_settlement(
-            t.trade_id,
-            market_settled=True,
-            winning_outcome_idx=widx,
-            won=won,
-            payout_usdc=payout,
-        )
-        # Enrich the detached object so the caller sees the result.
-        t.market_settled, t.winning_outcome_idx, t.won, t.payout_usdc = True, widx, won, payout
-        newly.append(t)
-    return newly
+    return settlement.settle_now(repo, client, pending)
 
 
 # Reflection

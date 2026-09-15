@@ -199,6 +199,56 @@
         }
       }
     },
+    "/api/settlement": {
+      "get": {
+        "tags": [
+          "read"
+        ],
+        "summary": "Settlement Status",
+        "description": "What settlement is still waiting on, and when the chain gets asked next. Lets the\nUI say \"pending because the market hasn't resolved yet\", not just \"pending\".",
+        "operationId": "settlement_status_api_settlement_get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettlementStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/runs/{run_id}": {
       "get": {
         "tags": [
@@ -1134,6 +1184,66 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/WatchStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settle": {
+      "post": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Settle Now",
+        "description": "Ask the chain, right now, which unsettled markets have resolved \u2014 the manual\ncounterpart to the background poll. Reads only (no funds move, no LLM call), so it's\nsafe to press any time; it just ignores the per-market schedule.",
+        "operationId": "settle_now_api_settle_post",
+        "parameters": [
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettleResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -3044,6 +3154,108 @@
           "config_hash"
         ],
         "title": "SaveConfigResponse"
+      },
+      "SettleRequest": {
+        "properties": {
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          }
+        },
+        "type": "object",
+        "title": "SettleRequest"
+      },
+      "SettleResult": {
+        "properties": {
+          "checked": {
+            "type": "integer",
+            "title": "Checked"
+          },
+          "settled_markets": {
+            "type": "integer",
+            "title": "Settled Markets"
+          },
+          "settled_trades": {
+            "type": "integer",
+            "title": "Settled Trades"
+          },
+          "pending_markets": {
+            "type": "integer",
+            "title": "Pending Markets"
+          },
+          "errors": {
+            "type": "integer",
+            "title": "Errors"
+          },
+          "still_unsettled": {
+            "type": "integer",
+            "title": "Still Unsettled"
+          }
+        },
+        "type": "object",
+        "required": [
+          "checked",
+          "settled_markets",
+          "settled_trades",
+          "pending_markets",
+          "errors",
+          "still_unsettled"
+        ],
+        "title": "SettleResult",
+        "description": "Outcome of a settlement pass \u2014 what the chain said about unsettled markets."
+      },
+      "SettlementStatus": {
+        "properties": {
+          "polling": {
+            "type": "boolean",
+            "title": "Polling"
+          },
+          "unsettled_trades": {
+            "type": "integer",
+            "title": "Unsettled Trades"
+          },
+          "unsettled_markets": {
+            "type": "integer",
+            "title": "Unsettled Markets"
+          },
+          "next_check_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Check At"
+          },
+          "last_checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Checked At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "polling",
+          "unsettled_trades",
+          "unsettled_markets"
+        ],
+        "title": "SettlementStatus",
+        "description": "What the standing poll is waiting on, for the dashboard's settlement panel."
       },
       "SidecarStartRequest": {
         "properties": {

@@ -6,7 +6,13 @@ import { EquityChart } from "../components/EquityChart";
 import { ErrorBox, Loading, StatCard, modeBadge, statusBadge } from "../components/common";
 import { num, pct, pnlClass, shortAddr, ts, usd } from "../fmt";
 import { useAsync } from "../hooks";
-import type { RunMetrics, TrajStep, TrajTrade, Trajectory } from "../types";
+import type {
+  RunMetrics,
+  SettlementStatus,
+  TrajStep,
+  TrajTrade,
+  Trajectory,
+} from "../types";
 
 export function RunDetail() {
   const { runId } = useParams();
@@ -132,6 +138,13 @@ export function RunDetail() {
       ) : null}
 
       <h2>Trades ({traj.data.trades.length})</h2>
+      <SettlementBar
+        runId={id}
+        onSettled={() => {
+          traj.reload();
+          metrics.reload();
+        }}
+      />
       {traj.data.trades.length ? (
         <TradesTable trades={traj.data.trades} />
       ) : (
@@ -235,6 +248,73 @@ function AgentConfigSummary({ run }: { run: Trajectory["run"] }) {
         </dl>
       </div>
     </>
+  );
+}
+
+/** Why a trade still reads "pending", and a way to ask the chain right now.
+ *
+ * Settlement is a poll — a market resolves long after the run ends — so this says when
+ * the next automatic check is due and lets you jump the queue. Reads only; no funds move.
+ */
+function SettlementBar({ runId, onSettled }: { runId: string; onSettled: () => void }) {
+  const status = useAsync<SettlementStatus>(
+    () => api.settlementStatus(runId),
+    [runId],
+    undefined,
+    `settlement:${runId}`,
+  );
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  const pending = status.data?.unsettled_trades ?? 0;
+  if (!status.data || pending === 0) return null;
+
+  async function settleNow() {
+    setBusy(true);
+    setErr(null);
+    setMsg(null);
+    try {
+      const r = await api.settle(runId);
+      setMsg(
+        r.settled_trades > 0
+          ? `Settled ${r.settled_trades} trade(s) across ${r.settled_markets} market(s).`
+          : r.errors > 0
+            ? `No outcomes available — ${r.errors} market(s) couldn't be read (is the sidecar up and on the right network?).`
+            : `Checked ${r.checked} market(s); the chain hasn't published an outcome yet.`,
+      );
+      status.reload();
+      onSettled();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="toolbar" style={{ marginBottom: 8 }}>
+      <span className="muted" style={{ fontSize: 13 }}>
+        {pending} trade(s) awaiting an on-chain outcome across {status.data.unsettled_markets}{" "}
+        market(s).{" "}
+        {status.data.polling
+          ? status.data.next_check_at
+            ? `Next automatic check ${ts(status.data.next_check_at)}.`
+            : "Due on the next automatic check."
+          : "Automatic checks are off in this dashboard."}
+      </span>
+      <span className="spacer" />
+      <button
+        className="btn"
+        disabled={busy}
+        title="Ask the chain now whether these markets have resolved. Reads only — no funds move."
+        onClick={() => void settleNow()}
+      >
+        {busy ? "Checking…" : "Check settlement now"}
+      </button>
+      {msg ? <div className="okbox">{msg}</div> : null}
+      {err ? <ErrorBox message={err} /> : null}
+    </div>
   );
 }
 

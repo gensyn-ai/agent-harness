@@ -84,6 +84,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settlement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Settlement Status
+         * @description What settlement is still waiting on, and when the chain gets asked next. Lets the
+         *     UI say "pending because the market hasn't resolved yet", not just "pending".
+         */
+        get: operations["settlement_status_api_settlement_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{run_id}": {
         parameters: {
             query?: never;
@@ -468,6 +489,28 @@ export interface paths {
         get: operations["watch_status_api_watch_status_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Settle Now
+         * @description Ask the chain, right now, which unsettled markets have resolved — the manual
+         *     counterpart to the background poll. Reads only (no funds move, no LLM call), so it's
+         *     safe to press any time; it just ignores the per-market schedule.
+         */
+        post: operations["settle_now_api_settle_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1175,6 +1218,45 @@ export interface components {
             /** Config Hash */
             config_hash: string;
         };
+        /** SettleRequest */
+        SettleRequest: {
+            /** Run Id */
+            run_id?: string | null;
+        };
+        /**
+         * SettleResult
+         * @description Outcome of a settlement pass — what the chain said about unsettled markets.
+         */
+        SettleResult: {
+            /** Checked */
+            checked: number;
+            /** Settled Markets */
+            settled_markets: number;
+            /** Settled Trades */
+            settled_trades: number;
+            /** Pending Markets */
+            pending_markets: number;
+            /** Errors */
+            errors: number;
+            /** Still Unsettled */
+            still_unsettled: number;
+        };
+        /**
+         * SettlementStatus
+         * @description What the standing poll is waiting on, for the dashboard's settlement panel.
+         */
+        SettlementStatus: {
+            /** Polling */
+            polling: boolean;
+            /** Unsettled Trades */
+            unsettled_trades: number;
+            /** Unsettled Markets */
+            unsettled_markets: number;
+            /** Next Check At */
+            next_check_at?: string | null;
+            /** Last Checked At */
+            last_checked_at?: string | null;
+        };
         /** SidecarStartRequest */
         SidecarStartRequest: {
             /**
@@ -1447,6 +1529,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActivityEvent"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    settlement_status_api_settlement_get: {
+        parameters: {
+            query?: {
+                run_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettlementStatus"];
                 };
             };
             /** @description Validation Error */
@@ -2067,6 +2180,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WatchStatus"];
+                };
+            };
+        };
+    };
+    settle_now_api_settle_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettleRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettleResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

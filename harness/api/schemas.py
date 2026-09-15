@@ -182,6 +182,31 @@ class LiquidateActionResult(BaseModel):
     total_tokens_out_usdc: float
 
 
+class SettleRequest(BaseModel):
+    run_id: Optional[str] = None  # scope the sweep to one run; None = every unsettled trade
+
+
+class SettleResult(BaseModel):
+    """Outcome of a settlement pass — what the chain said about unsettled markets."""
+
+    checked: int              # markets queried on the chain
+    settled_markets: int
+    settled_trades: int
+    pending_markets: int      # queried; the chain hasn't named a winner yet
+    errors: int               # markets the chain couldn't read
+    still_unsettled: int      # filled trades still awaiting an outcome after this pass
+
+
+class SettlementStatus(BaseModel):
+    """What the standing poll is waiting on, for the dashboard's settlement panel."""
+
+    polling: bool                       # background poller running in this process
+    unsettled_trades: int
+    unsettled_markets: int
+    next_check_at: Optional[str] = None  # earliest scheduled chain query (ISO-8601 UTC)
+    last_checked_at: Optional[str] = None
+
+
 class WalletInfo(BaseModel):
     available: bool                       # False when the sidecar is unreachable
     error: Optional[str] = None
