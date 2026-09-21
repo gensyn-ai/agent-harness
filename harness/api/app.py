@@ -123,9 +123,18 @@ def _mount_frontend(app: FastAPI, dist_dir: Optional[str]) -> None:
     if assets.is_dir():
         app.mount("/assets", StaticFiles(directory=str(assets)), name="assets")
 
+    # index.html must never be cached: it's the pointer to the hashed asset bundle. A
+    # cached shell keeps referencing an old bundle after a rebuild, so UI fixes silently
+    # don't show up until a hard refresh. The hashed /assets files themselves are safe
+    # to cache (a rebuild changes their names).
+    _NO_CACHE = {"Cache-Control": "no-cache, no-store, must-revalidate"}
+
+    def _index_response() -> FileResponse:
+        return FileResponse(str(index), headers=_NO_CACHE)
+
     @app.get("/", include_in_schema=False)
     def _spa_root() -> FileResponse:
-        return FileResponse(str(index))
+        return _index_response()
 
     # Client-side routing fallback: any non-/api path returns index.html.
     @app.get("/{full_path:path}", include_in_schema=False)
@@ -140,4 +149,4 @@ def _mount_frontend(app: FastAPI, dist_dir: Optional[str]) -> None:
         candidate = dist / full_path
         if full_path and candidate.is_file():
             return FileResponse(str(candidate))
-        return FileResponse(str(index))
+        return _index_response()
