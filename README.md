@@ -77,6 +77,20 @@ That's a full paper run. To place a **real testnet trade** (fund a wallet, start
 - The **TypeScript sidecar** is the only component that touches the chain. 
 - The harness reaches the chain only through `harness/delphi/client.py`
 
+### Risk controls
+
+The risk gate separates turnover from portfolio capacity:
+
+- `max_trade_usdc`: maximum size of one fill.
+- `max_position_per_market_usdc`: maximum cost basis in one market.
+- `max_buys` / `max_sells`: filled transaction caps for one evaluation. Continuous agents
+  reset these counters on each wake; a sell does not replenish the buy counter.
+- `max_open_markets`: concurrent unique-market slots (`-1` = unlimited). Fully exiting all
+  outcomes in a market frees its slot; adding to an already-held market uses no new slot.
+
+Use `max_open_markets` for a rotating N-market portfolio and `max_buys` to bound model-driven
+turnover, API calls, and live transaction/gas activity.
+
 ## Environment & secrets
 | Process | Reads | Purpose |
 |---|---|---|

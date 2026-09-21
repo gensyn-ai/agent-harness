@@ -67,6 +67,7 @@ interface FormState {
   maxPosUsdc: number;
   maxBuys: number;
   maxSells: number;
+  maxOpenMarkets: number;
   slippage: number;
   startingCash: number;
 }
@@ -98,6 +99,7 @@ const DEFAULTS: FormState = {
   maxPosUsdc: 20,
   maxBuys: 10,
   maxSells: -1,
+  maxOpenMarkets: -1,
   slippage: 2,
   startingCash: 1000,
 };
@@ -156,6 +158,7 @@ function buildConfig(f: FormState): Record<string, unknown> {
       max_position_per_market_usdc: f.maxPosUsdc,
       max_buys: f.maxBuys,
       max_sells: f.maxSells,
+      max_open_markets: f.maxOpenMarkets,
       slippage_pct: f.slippage,
     },
     paper: { starting_cash_usdc: f.startingCash },
@@ -287,6 +290,7 @@ function formFromConfig(c: any): FormState {
     maxPosUsdc: asNum(r?.max_position_per_market_usdc, DEFAULTS.maxPosUsdc),
     maxBuys: asNum(r?.max_buys ?? r?.max_trades, DEFAULTS.maxBuys),
     maxSells: asNum(r?.max_sells, DEFAULTS.maxSells),
+    maxOpenMarkets: asNum(r?.max_open_markets, DEFAULTS.maxOpenMarkets),
     slippage: asNum(r?.slippage_pct, DEFAULTS.slippage),
     startingCash: asNum(paper?.starting_cash_usdc, DEFAULTS.startingCash),
   };
@@ -569,29 +573,44 @@ export function ConfigureLaunch() {
             </FieldHint>
           </div>
           <div className="field">
-            <label>Max buys (−1 = unlimited)</label>
+            <label>Max filled buys / evaluation (−1 = unlimited)</label>
             <NumberField
               min="-1"
               value={f.maxBuys}
-              title="Cap on filled buys (new exposure). Sells do not count. −1 = unlimited."
+              title="Filled buy transactions allowed in one evaluation. Continuous agents reset this counter on each wake."
               onChange={(n) => set("maxBuys", n)}
             />
             <FieldHint>
-              The run stops opening new positions after this many filled buys. Sells (exits)
-              don't count against it. −1 = unlimited.
+              Turnover/API/gas guard for one evaluation. Continuous agents reset it on every
+              timer or price-move wake. Selling does not replenish it; use Max open markets
+              below for slots that are freed by exits.
             </FieldHint>
           </div>
           <div className="field">
-            <label>Max sells (−1 = unlimited)</label>
+            <label>Max filled sells / evaluation (−1 = unlimited)</label>
             <NumberField
               min="-1"
               value={f.maxSells}
-              title="Cap on filled sells (exits). Default −1 so exiting never eats the buy budget."
+              title="Filled sell transactions allowed in one evaluation. Default −1 keeps exits available."
               onChange={(n) => set("maxSells", n)}
             />
             <FieldHint>
-              Cap on filled sells (exits). Keep at −1 so the agent can always exit a bad
-              position without eating the buy budget.
+              Exit transactions allowed in one evaluation. Keep at −1 so the agent can always
+              reduce risk; sells never consume or restore the separate buy counter.
+            </FieldHint>
+          </div>
+          <div className="field">
+            <label>Max open markets (−1 = unlimited)</label>
+            <NumberField
+              min="-1"
+              value={f.maxOpenMarkets}
+              title="Most distinct markets the agent may hold at once. Fully exiting a market frees its slot."
+              onChange={(n) => set("maxOpenMarkets", n)}
+            />
+            <FieldHint>
+              Portfolio-capacity limit. All outcomes in one market share one slot. Adding to
+              an already-held market is allowed; fully selling every outcome frees the slot
+              for a different market. −1 preserves unlimited behavior.
             </FieldHint>
           </div>
           <div className="field" style={{ gridColumn: "1 / -1" }}>
@@ -678,7 +697,7 @@ export function ConfigureLaunch() {
             </FieldHint>
           </div>
           <div className="field">
-            <label>Max markets per step</label>
+            <label>Markets shown per decision</label>
             <NumberField
               min="1"
               value={f.limit}
@@ -686,8 +705,8 @@ export function ConfigureLaunch() {
               onChange={(n) => set("limit", n)}
             />
             <FieldHint>
-              How many markets (after filters and ranking) appear in the prompt each decision
-              step. More = broader view, but a longer, costlier prompt.
+              Prompt breadth only—not a position limit. More markets broaden the scan but make
+              each model request longer and costlier.
             </FieldHint>
           </div>
         </div>

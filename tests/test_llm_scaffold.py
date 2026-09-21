@@ -100,6 +100,33 @@ def test_scaffold_build_prompt_mentions_market():
     assert d is not None and d.action == "buy"
 
 
+def test_every_scaffold_receives_enforced_trade_permissions():
+    cfg = load_config(EXAMPLE)
+    observation = _obs(
+        trade_permissions={
+            "buys_done": 3,
+            "max_buys": 3,
+            "buys_remaining": 0,
+            "buys_enabled": False,
+            "sells_done": 0,
+            "max_sells": -1,
+            "sells_remaining": None,
+            "open_markets": 1,
+            "max_open_markets": 1,
+            "open_market_slots_remaining": 0,
+        }
+    )
+    observation["markets"][0]["buy_allowed"] = False
+    observation["markets"][0]["buy_block_reason"] = "max_buys reached"
+
+    for archetype in ("base", "single_market_analyst", "research_value", "plan_execute"):
+        cfg.scaffold.archetype = archetype
+        prompt = get_scaffold(cfg).build_prompt(observation).user
+        assert "BUY is disabled" in prompt, archetype
+        assert 'action="sell"' in prompt, archetype
+        assert "BUY DISABLED: max_buys reached" in prompt, archetype
+
+
 def _obs(**extra):
     base = {
         "markets": [

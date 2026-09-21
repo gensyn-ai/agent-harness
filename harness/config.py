@@ -155,6 +155,9 @@ class MarketSelectionCfg(_Strict):
 class RiskCfg(_Strict):
     max_trade_usdc: float = Field(gt=0)
     max_position_per_market_usdc: float = Field(gt=0)
+    # Distinct market addresses with positive shares. Unlike max_buys, this is a
+    # concurrent exposure limit: fully exiting a market frees its slot.
+    max_open_markets: int = Field(-1, ge=-1)
     # Separate caps so exits don't eat the "new positions" budget. -1 = unlimited.
     max_buys: int = Field(3, ge=-1)
     max_sells: int = Field(-1, ge=-1)  # default unlimited — don't punish risk reduction

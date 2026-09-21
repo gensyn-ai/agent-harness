@@ -112,6 +112,14 @@ class VirtualPortfolio:
     def market_invested(self, market_address: str) -> float:
         return self.invested.get(market_address.lower(), 0.0)
 
+    def open_market_ids(self) -> set[str]:
+        """Unique markets with any positive shares across their outcomes."""
+        return {
+            market_address
+            for (market_address, _outcome_idx), position in self.positions.items()
+            if position.get("shares", 0.0) > 1e-12
+        }
+
     def apply_buy(self, market_address: str, outcome_idx: int, shares: float, cost: float) -> None:
         self.cash -= cost
         market_address = market_address.lower()

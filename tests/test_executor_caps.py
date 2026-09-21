@@ -22,6 +22,19 @@ CAP = 5.0
 IMPACT = 0.16
 
 
+def test_open_market_slots_are_unique_and_free_only_after_every_outcome_exits():
+    portfolio = VirtualPortfolio(starting_cash=100.0)
+    portfolio.apply_buy(MOCK_MARKET, 0, shares=2.0, cost=1.0)
+    portfolio.apply_buy(MOCK_MARKET, 1, shares=3.0, cost=1.0)
+    assert portfolio.open_market_ids() == {MOCK_MARKET.lower()}
+
+    portfolio.apply_sell(MOCK_MARKET, 0, shares=2.0, proceeds=1.0)
+    assert portfolio.open_market_ids() == {MOCK_MARKET.lower()}
+
+    portfolio.apply_sell(MOCK_MARKET, 1, shares=3.0, proceeds=1.0)
+    assert portfolio.open_market_ids() == set()
+
+
 def test_paper_fill_capped_under_price_impact():
     client = MockDelphiClient(price_impact=IMPACT)
     market = client.get_market(MOCK_MARKET)

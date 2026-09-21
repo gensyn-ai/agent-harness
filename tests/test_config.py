@@ -130,6 +130,23 @@ def test_legacy_max_trades_aliases_to_max_buys(tmp_path):
     cfg = load_config(p)
     assert cfg.risk.max_buys == 7
     assert cfg.risk.max_sells == -1  # default unlimited exits
+    assert cfg.risk.max_open_markets == -1  # backward-compatible unlimited capacity
+
+
+def test_max_open_markets_validates_and_round_trips(tmp_path):
+    p = _write(
+        tmp_path,
+        """
+        agent: {name: a}
+        model: {provider: openrouter}
+        scaffold: {archetype: single_market_analyst}
+        risk:
+          max_trade_usdc: 5
+          max_position_per_market_usdc: 20
+          max_open_markets: 4
+        """,
+    )
+    assert load_config(p).risk.max_open_markets == 4
 
 
 def test_max_buys_wins_over_legacy_max_trades(tmp_path):

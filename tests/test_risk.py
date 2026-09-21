@@ -47,6 +47,51 @@ def test_unlimited_max_buys_never_caps_on_count():
     assert rr.approved and rr.size_usdc == 5.0
 
 
+def test_max_open_markets_blocks_only_a_new_market():
+    cfg = _cfg()
+    cfg.risk.max_open_markets = 2
+
+    blocked = risk.enforce(
+        _buy(5),
+        cfg,
+        available_usdc=1000,
+        current_position_usdc=0,
+        buys_done=0,
+        current_open_markets=2,
+        target_market_is_open=False,
+    )
+    assert not blocked.approved
+    assert blocked.code == "max_open_markets"
+
+    # Capacity limits breadth, not depth: adding to either existing market remains
+    # legal and is still bounded by max_position_per_market_usdc.
+    existing = risk.enforce(
+        _buy(5),
+        cfg,
+        available_usdc=1000,
+        current_position_usdc=10,
+        buys_done=0,
+        current_open_markets=2,
+        target_market_is_open=True,
+    )
+    assert existing.approved and existing.size_usdc == 5.0
+
+
+def test_unlimited_open_markets_preserves_existing_behavior():
+    cfg = _cfg()
+    cfg.risk.max_open_markets = -1
+    rr = risk.enforce(
+        _buy(5),
+        cfg,
+        available_usdc=1000,
+        current_position_usdc=0,
+        buys_done=0,
+        current_open_markets=999,
+        target_market_is_open=False,
+    )
+    assert rr.approved
+
+
 def test_rejects_zero_budget():
     rr = risk.enforce(_buy(5), _cfg(), available_usdc=0.0, current_position_usdc=0, buys_done=0)
     assert not rr.approved

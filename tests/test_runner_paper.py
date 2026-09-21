@@ -292,6 +292,28 @@ def test_paper_run_respects_max_buys():
     assert len(filled) == 1
 
 
+def test_max_buys_violation_ends_evaluation_instead_of_spamming_rejections():
+    cfg = _paper_config()
+    cfg.risk.max_buys = 1
+    cfg.scaffold.params["max_steps"] = -1
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+    llm = MockLLMClient(
+        responses=[
+            example_buy_decision(MOCK_MARKET, 0, 5.0),
+            example_buy_decision(MOCK_MARKET, 0, 5.0),
+            example_buy_decision(MOCK_MARKET, 0, 5.0),
+        ]
+    )
+
+    result = runner.run(cfg, client=client, llm=llm, repo=repo)
+    traj = repo.get_trajectory(result.run_id)
+    assert len(traj["steps"]) == 2
+    assert traj["steps"][-1]["action_result_json"]["policy_code"] == "max_buys"
+    assert sum(t["status"] == "rejected" for t in traj["trades"]) == 1
+    assert any("evaluation complete" in note for note in result.notes)
+
+
 def test_sell_still_allowed_after_max_buys():
     from harness.scaffolds.single_market_analyst import example_sell_decision
 
@@ -313,6 +335,96 @@ def test_sell_still_allowed_after_max_buys():
     traj = repo.get_trajectory(result.run_id)
     sides = [t["side"] for t in traj["trades"] if t["status"] == "filled"]
     assert sides == ["buy", "sell"]
+
+
+def test_full_exit_frees_open_market_slot_for_a_new_entry():
+    from harness.scaffolds.single_market_analyst import example_sell_decision
+
+    cfg = _paper_config()
+    cfg.risk.max_buys = 3
+    cfg.risk.max_open_markets = 1
+    cfg.scaffold.params["max_steps"] = 3
+    repo = Repository(make_engine(":memory:"))
+    result = runner.run(
+        cfg,
+        client=MockDelphiClient(),
+        llm=MockLLMClient(
+            responses=[
+                example_buy_decision(MOCK_MARKET, 0, 5.0),
+                example_sell_decision(MOCK_MARKET, 0, 50.0),
+                example_buy_decision(OTHER_MARKET, 0, 5.0),
+            ]
+        ),
+        repo=repo,
+    )
+
+    filled = [t for t in repo.get_trajectory(result.run_id)["trades"] if t["status"] == "filled"]
+    assert [(t["side"], t["market_address"]) for t in filled] == [
+        ("buy", MOCK_MARKET),
+        ("sell", MOCK_MARKET),
+        ("buy", OTHER_MARKET),
+    ]
+
+
+def test_partial_exit_does_not_free_open_market_slot():
+    from harness.scaffolds.single_market_analyst import example_sell_decision
+
+    cfg = _paper_config()
+    cfg.risk.max_buys = 3
+    cfg.risk.max_open_markets = 1
+    cfg.scaffold.params["max_steps"] = 5
+    repo = Repository(make_engine(":memory:"))
+    result = runner.run(
+        cfg,
+        client=MockDelphiClient(),
+        llm=MockLLMClient(
+            responses=[
+                example_buy_decision(MOCK_MARKET, 0, 5.0),
+                example_sell_decision(MOCK_MARKET, 0, 1.0),
+                example_buy_decision(OTHER_MARKET, 0, 5.0),
+                example_buy_decision(OTHER_MARKET, 0, 5.0),
+            ]
+        ),
+        repo=repo,
+    )
+
+    traj = repo.get_trajectory(result.run_id)
+    assert len(traj["steps"]) == 3  # one policy rejection ends this evaluation
+    assert traj["steps"][-1]["action_result_json"]["policy_code"] == "max_open_markets"
+    assert sum(t["status"] == "rejected" for t in traj["trades"]) == 1
+
+
+def test_new_evaluation_resets_buy_count_but_reconstructs_open_slots():
+    cfg = _paper_config()
+    cfg.risk.max_buys = 1
+    cfg.risk.max_open_markets = 1
+    cfg.scaffold.params["max_steps"] = 1
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+
+    first = runner.run(
+        cfg,
+        client=client,
+        llm=MockLLMClient(responses=[example_buy_decision(MOCK_MARKET, 0, 5.0)]),
+        repo=repo,
+    )
+    second = runner.run(
+        cfg,
+        client=client,
+        llm=MockLLMClient(responses=[example_buy_decision(MOCK_MARKET, 0, 5.0)]),
+        repo=repo,
+    )
+    third = runner.run(
+        cfg,
+        client=client,
+        llm=MockLLMClient(responses=[example_buy_decision(OTHER_MARKET, 0, 5.0)]),
+        repo=repo,
+    )
+
+    assert first.trades == 1
+    assert second.trades == 1  # max_buys reset for the new wake/evaluation
+    third_step = repo.get_trajectory(third.run_id)["steps"][0]
+    assert third_step["action_result_json"]["policy_code"] == "max_open_markets"
 
 
 def test_sell_without_position_is_rejected():
