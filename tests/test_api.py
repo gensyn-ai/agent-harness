@@ -3,6 +3,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
+from harness.api import jobs
 from harness.api.app import create_app
 from harness.config import load_config
 from harness.runner import RunResult
@@ -56,6 +57,16 @@ def app_ctx(tmp_path):
         dist_dir=None,  # no SPA in tests
     )
     return TestClient(app), rid, db, str(tmp_path)
+
+
+@pytest.fixture
+def clean_jobs():
+    """The job registry is process-global; a test that seeds a fake live job would
+    otherwise leave the live-wallet guard closed for every test after it."""
+    before = dict(jobs._JOBS)
+    yield
+    jobs._JOBS.clear()
+    jobs._JOBS.update(before)
 
 
 @pytest.fixture
@@ -841,8 +852,83 @@ def test_sidecar_start_stop_blocked_while_live_run_active(app_ctx):
     repo.start_run(cfg, "m", wallet_address="0xW")  # status defaults to "running"
     repo.engine.dispose()
 
-    assert client.post("/api/sidecar/start", json={"network": "mainnet"}).status_code == 409
-    assert client.post("/api/sidecar/stop", json={}).status_code == 409
+    for r in (
+        client.post("/api/sidecar/start", json={"network": "mainnet"}),
+        client.post("/api/sidecar/stop", json={}),
+    ):
+        assert r.status_code == 409
+        # The block must name what's holding the wallet and how to clear it — "a live run
+        # is in progress" sent users hunting for an agent they couldn't see.
+        detail = r.json()["detail"]
+        assert "live agent holds the shared wallet" in detail
+        assert "still marked running in the database" in detail
+        assert "Stop all" in detail
+
+
+def test_force_stop_sidecar_breaks_out_of_a_wedged_live_agent(app_ctx, monkeypatch, clean_jobs):
+    """A live agent whose worker is wedged (stuck in an RPC call) keeps its run at
+    `running`, which keeps the live-wallet guard closed — so the sidecar, the very thing
+    whose death would unblock that RPC call, can never be stopped. `force=true` is the
+    way out: it finalizes the run and stops the sidecar anyway."""
+    client, _rid, db, _tmp = app_ctx
+    cfg = load_config(EXAMPLE)
+    cfg.mode = "live"
+    cfg.agent.name = "wedged-agent"
+    cfg.model.model_identifier = "m"
+    repo = Repository.from_sqlite(db)
+    rid = repo.start_run(cfg, "m", wallet_address="0xW")
+    repo.engine.dispose()
+
+    # An in-memory job that looks alive: the stop signal lands, but the thread is blocked
+    # in a call that never returns, so it never finalizes its run.
+    import threading
+
+    job_id = jobs.create_job("run", "wedged-agent", mode="live", status="running")
+    jobs.record_run(job_id, rid)
+    jobs.register_stop(job_id, threading.Event())
+
+    monkeypatch.setattr(
+        "harness.api.routers.control.daemon.status", lambda pid_file: (False, None)
+    )
+    stopped_sidecar: dict = {}
+    monkeypatch.setattr(
+        "harness.api.routers.control.sidecar.stop",
+        lambda db_path, base_url: stopped_sidecar.setdefault("hit", True)
+        and {"running": False, "healthy": False, "pid": None, "base_url": base_url,
+             "message": "stopped"},
+    )
+
+    # A plain stop-all can't clear it: the job looks alive, so the run is left alone.
+    client.post("/api/jobs/stop-all")
+    assert client.post("/api/sidecar/stop").status_code == 409
+
+    r = client.post("/api/sidecar/stop?force=true")
+    assert r.status_code == 200
+    assert stopped_sidecar.get("hit") is True
+    repo = Repository.from_sqlite(db)
+    run = next(x for x in repo.list_runs() if x.run_id == rid)
+    repo.engine.dispose()
+    assert run.status == "stopped"
+    assert jobs.get_job(job_id)["finished_at"] is not None
+
+
+def test_force_stop_all_finalizes_a_run_whose_worker_looks_alive(app_ctx, monkeypatch, clean_jobs):
+    client, _rid, db, _tmp = app_ctx
+    import threading
+
+    rid = _seed_running_run(db, agent="wedged-agent")
+    job_id = jobs.create_job("run", "wedged-agent", mode="live", status="running")
+    jobs.record_run(job_id, rid)
+    jobs.register_stop(job_id, threading.Event())
+    monkeypatch.setattr(
+        "harness.api.routers.control.daemon.status", lambda pid_file: (False, None)
+    )
+
+    assert client.post("/api/jobs/stop-all").json()["finalized_runs"] == 0
+
+    body = client.post("/api/jobs/stop-all?force=true").json()
+    assert body["finalized_runs"] == 1
+    assert "force-finalized" in body["message"]
 
 
 def test_auth_guards_write_endpoints(tmp_path):

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { api } from "../api";
+import { ApiError, api } from "../api";
 import { CredentialSetup } from "../CredentialSetup";
 import { ActivityFeed } from "../components/ActivityFeed";
 import {
@@ -46,6 +46,11 @@ function SidecarControl({ onChange }: { onChange: () => void }) {
     }
   }, [nets.data?.current_network, nets.data?.testnet_configured, nets.data?.mainnet_configured]);
 
+  // A stop blocked by the live-wallet guard is a dead end unless we offer the way out:
+  // the agent holding the guard may be wedged in an RPC call that only dies with the
+  // sidecar. Surface "Force stop" once the polite stop has actually been refused.
+  const [blocked, setBlocked] = useState(false);
+
   async function act(fn: () => Promise<SidecarStatus>) {
     setBusy(true);
     setErr(null);
@@ -53,10 +58,12 @@ function SidecarControl({ onChange }: { onChange: () => void }) {
     try {
       const r = await fn();
       setMsg(r.message ?? "done");
+      setBlocked(false);
       status.reload();
       onChange();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
+      setBlocked(e instanceof ApiError && e.status === 409);
     } finally {
       setBusy(false);
     }
@@ -138,9 +145,31 @@ function SidecarControl({ onChange }: { onChange: () => void }) {
             </button>
           </>
         ) : (
-          <button className="btn" disabled={busy} onClick={() => act(() => api.sidecarStop())}>
-            Stop sidecar
-          </button>
+          <>
+            <button className="btn" disabled={busy} onClick={() => act(() => api.sidecarStop())}>
+              Stop sidecar
+            </button>
+            {blocked ? (
+              <button
+                className="btn btn-danger"
+                disabled={busy}
+                title="Stop every live agent and the sidecar, even if an agent is wedged"
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      "Force stop? This marks every live agent stopped — including one whose " +
+                        "worker is still mid-step — and kills the chain-access process. An " +
+                        "in-flight transaction may still land on chain.",
+                    )
+                  ) {
+                    void act(() => api.sidecarStop(true));
+                  }
+                }}
+              >
+                Force stop
+              </button>
+            ) : null}
+          </>
         )}
       </div>
       {startingMainnetTrades && !mainnetAllowed ? (
@@ -739,6 +768,7 @@ export function LivePanel() {
   const [stoppingAll, setStoppingAll] = useState(false);
   const [stoppingDaemon, setStoppingDaemon] = useState(false);
   const [stopErr, setStopErr] = useState<string | null>(null);
+  const [stopTried, setStopTried] = useState(false);
 
   const aliveJobs = (jobs.data ?? []).filter((j) => !j.finished_at);
   const liveRuns = live.data ?? [];
@@ -812,13 +842,16 @@ export function LivePanel() {
     }
   }
 
-  async function stopAll() {
+  async function stopAll(force = false) {
     setStopErr(null);
     setStoppingAll(true);
     try {
-      const r = await api.stopAllAgents();
+      const r = await api.stopAllAgents(force);
       // Surface the outcome — especially force-clears of jobs that had no stop Event.
       if (r.message) setStopErr(r.message);
+      // A polite stop only signals; a wedged worker never gets to the check, so offer
+      // the force pass once the user has seen the normal one leave agents running.
+      setStopTried(true);
     } catch (e) {
       setStopErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -893,6 +926,26 @@ export function LivePanel() {
                 ? "Stopping…"
                 : `Stop all (${stoppableCount})`}
             </button>
+            {stopTried ? (
+              <button
+                className="btn btn-danger"
+                disabled={stoppingAll}
+                title="Mark every live run stopped even if its worker thread is wedged"
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      "Force stop? Agents that ignored the normal stop are marked stopped in " +
+                        "the database even though their worker may still be mid-step. Use this " +
+                        "when an agent is stuck in an RPC or model call.",
+                    )
+                  ) {
+                    void stopAll(true);
+                  }
+                }}
+              >
+                Force stop all
+              </button>
+            ) : null}
           </div>
           {stopErr ? <ErrorBox message={stopErr} /> : null}
         </div>

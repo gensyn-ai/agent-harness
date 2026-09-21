@@ -90,15 +90,24 @@ def _build_fleet_items(configs_dir: str, names: list[str] | None):
     return batch.load_fleet(configs_dir)
 
 
-def _live_run_active_in_db(db_path: str) -> bool:
-    """True if a live run is currently `running` per the shared DB."""
+def _live_runs_in_db(db_path: str) -> list[tuple[str, str]]:
+    """(run_id, agent_name) for every live run still marked `running` in the shared DB."""
     if not Path(db_path).exists():
-        return False
+        return []
     repo = Repository.from_sqlite(db_path)
     try:
-        return any(r.status == "running" and is_live_mode(r.mode) for r in repo.list_runs())
+        return [
+            (r.run_id, r.agent_name or "?")
+            for r in repo.list_runs()
+            if r.status == "running" and is_live_mode(r.mode)
+        ]
     finally:
         repo.engine.dispose()
+
+
+def _live_run_active_in_db(db_path: str) -> bool:
+    """True if a live run is currently `running` per the shared DB."""
+    return bool(_live_runs_in_db(db_path))
 
 
 def _batch_pid_log(settings: Settings) -> tuple[Path, Path]:
@@ -124,6 +133,39 @@ def _live_active(db_path: str) -> bool:
         jobs.has_active_live_job()
         or _live_run_active_in_db(db_path)
         or _live_watch_active(db_path)
+    )
+
+
+def _live_blockers(db_path: str) -> list[str]:
+    """Every distinct reason the live-wallet guard is closed, in the user's words.
+
+    The guard has three independent sources, and a bare "a live run is in progress"
+    leaves the user hunting for an agent that may not be visible on the page they're
+    looking at (an orphaned DB row, or the detached daemon). Name them.
+    """
+    reasons: list[str] = []
+    for j in jobs.list_jobs():
+        if is_live_mode(j.get("mode")) and j.get("status") in ("queued", "running"):
+            reasons.append(
+                f"live agent {j.get('label') or '?'} ({j.get('status')}) in this dashboard"
+            )
+    for run_id, agent in _live_runs_in_db(db_path):
+        reasons.append(f"run {run_id} (agent {agent}) is still marked running in the database")
+    if _live_watch_active(db_path):
+        _running, pid = daemon.status(Path(db_path).parent / "batch.pid")
+        reasons.append(f"the background fleet daemon (pid {pid}) was started with a live agent")
+    return reasons
+
+
+def _live_block_detail(action: str, db_path: str) -> str:
+    """409 body for a blocked action: what is blocking it, and how to clear it."""
+    reasons = _live_blockers(db_path) or ["a live run is in progress"]
+    return (
+        f"Can't {action} while a live agent holds the shared wallet. Blocked by: "
+        + "; ".join(reasons)
+        + ". Clear it with 'Stop all' on the Live page. If an agent is wedged (stuck in an "
+        "RPC or model call) and Stop all leaves it running, use the force option — it marks "
+        "the run stopped even though its worker may still be mid-step."
     )
 
 
@@ -344,8 +386,11 @@ def launch_run(req: LaunchRunRequest, settings: Settings = Depends(get_settings)
             if _live_active(settings.db_path):
                 raise HTTPException(
                     status_code=409,
-                    detail="a live run is already in progress; only one live "
-                    "trader is allowed on the shared wallet",
+                    detail=_live_block_detail(
+                        "start another live agent (only one live trader is allowed on the "
+                        "shared wallet)",
+                        settings.db_path,
+                    ),
                 )
             job_id = _spawn()
     else:
@@ -420,8 +465,11 @@ def launch_batch(req: LaunchBatchRequest, settings: Settings = Depends(get_setti
             if _live_active(settings.db_path):
                 raise HTTPException(
                     status_code=409,
-                    detail="a live run is already in progress; only one live "
-                    "trader is allowed on the shared wallet",
+                    detail=_live_block_detail(
+                        "start another live agent (only one live trader is allowed on the "
+                        "shared wallet)",
+                        settings.db_path,
+                    ),
                 )
             job_id = _spawn()
     else:
@@ -486,9 +534,21 @@ def _find_alive_job_for_run(run_id: str, agent_name: str | None = None) -> dict 
     response_model=StopAllResponse,
     dependencies=[Depends(require_auth)],
 )
-def stop_all_runs(settings: Settings = Depends(get_settings)) -> StopAllResponse:
+def stop_all_runs(
+    force: bool = False, settings: Settings = Depends(get_settings)
+) -> StopAllResponse:
     """Stop every live job, the background fleet daemon if one is up, and finalize
-    every DB run still marked `running`. "Stop all" must mean ALL of them."""
+    every DB run still marked `running`. "Stop all" must mean ALL of them.
+
+    `force=true` also finalizes runs whose worker thread still looks alive. That is the
+    escape hatch for a wedged agent (blocked in an RPC/model call that never returns):
+    without it, the run stays `running` forever, which keeps the live-wallet guard closed
+    and makes the sidecar unstoppable from the UI.
+    """
+    return _stop_all(settings, force=force)
+
+
+def _stop_all(settings: Settings, *, force: bool) -> StopAllResponse:
     signaled = 0
     forced = 0
     for j in jobs.list_jobs():
@@ -519,13 +579,30 @@ def stop_all_runs(settings: Settings = Depends(get_settings)) -> StopAllResponse
             signaled += 1
 
     finalized = 0
+    wedged = 0
     repo = Repository.from_sqlite(settings.db_path)
     try:
         for run in repo.list_runs():
             if run.status != "running":
                 continue
-            # Already signaled via a live job above — let the thread finalize itself.
-            if _find_alive_job_for_run(run.run_id, run.agent_name) is not None:
+            # Already signaled via a live job above — let the thread finalize itself,
+            # unless the caller asked us to force it (the thread may never get there).
+            alive_job = _find_alive_job_for_run(run.run_id, run.agent_name)
+            if alive_job is not None:
+                if not force:
+                    continue
+                jobs.update_job(
+                    alive_job["job_id"],
+                    status="stopped",
+                    finished_at=jobs._now(),
+                    error="stopped: force-stopped by user (worker may still be mid-step)",
+                )
+                repo.finalize_run(
+                    run.run_id,
+                    "stopped",
+                    error="stopped: force-stopped by user (worker may still be mid-step)",
+                )
+                wedged += 1
                 continue
             repo.finalize_run(
                 run.run_id,
@@ -542,6 +619,12 @@ def stop_all_runs(settings: Settings = Depends(get_settings)) -> StopAllResponse
     if forced:
         parts.append(f"force-cleared {forced} unstoppable job(s)")
     parts.append(f"finalized {finalized} orphaned run(s)")
+    if wedged:
+        parts.append(
+            f"force-finalized {wedged} run(s) whose worker was still alive — if one is "
+            "wedged mid-call it can still finish that call before it notices"
+        )
+    finalized += wedged
     return StopAllResponse(
         ok=True,
         signaled_jobs=signaled,
@@ -752,8 +835,11 @@ def watch_start(
             if _live_active(settings.db_path):
                 raise HTTPException(
                     status_code=409,
-                    detail="a live run is already in progress; only one live "
-                    "trader is allowed on the shared wallet",
+                    detail=_live_block_detail(
+                        "start another live agent (only one live trader is allowed on the "
+                        "shared wallet)",
+                        settings.db_path,
+                    ),
                 )
             pid = _start()
     else:
@@ -783,8 +869,7 @@ def _reject_if_live_active(settings: Settings) -> None:
     if _live_active(settings.db_path):
         raise HTTPException(
             status_code=409,
-            detail="a live run is in progress; stop it before redeeming/liquidating on "
-            "the shared wallet",
+            detail=_live_block_detail("redeem/liquidate on the shared wallet", settings.db_path),
         )
 
 
@@ -869,8 +954,9 @@ def sidecar_start(
         if _live_active(settings.db_path):
             raise HTTPException(
                 status_code=409,
-                detail="a live run is in progress; stop it before (re)starting or switching "
-                "the sidecar network",
+                detail=_live_block_detail(
+                    "(re)start or switch the network of the sidecar", settings.db_path
+                ),
             )
         try:
             info = sidecar.start(
@@ -883,13 +969,26 @@ def sidecar_start(
 
 
 @router.post("/sidecar/stop", response_model=SidecarStatus, dependencies=[Depends(require_auth)])
-def sidecar_stop(settings: Settings = Depends(get_settings)) -> SidecarStatus:
+def sidecar_stop(
+    force: bool = False, settings: Settings = Depends(get_settings)
+) -> SidecarStatus:
+    """Stop the chain-access sidecar.
+
+    Guarded while a live agent holds the shared wallet, so a trade can't lose its chain
+    connection mid-flight. `force=true` stops every live agent first and then stops the
+    sidecar anyway: killing the sidecar is often the only way to unblock an agent wedged
+    in an RPC call, and that agent is exactly what keeps the guard closed.
+    """
     with jobs.LIVE_LOCK:
         if _live_active(settings.db_path):
-            raise HTTPException(
-                status_code=409,
-                detail="a live run is in progress; stop it before stopping the sidecar",
-            )
+            if not force:
+                raise HTTPException(
+                    status_code=409, detail=_live_block_detail("stop the sidecar", settings.db_path)
+                )
+            stopped = _stop_all(settings, force=True)
+            info = sidecar.stop(settings.db_path, settings.sidecar_base_url)
+            info["message"] = f"{info.get('message', 'stopped')} (forced — {stopped.message})"
+            return SidecarStatus(**info)
         return SidecarStatus(**sidecar.stop(settings.db_path, settings.sidecar_base_url))
 
 

@@ -151,10 +151,12 @@ export const api = {
       `/runs/${runId}/stop`,
       { method: "POST" },
     ),
-  /** Stop every live job + finalize every DB run still marked running. */
-  stopAllAgents: () =>
+  /** Stop every live job + finalize every DB run still marked running.
+   *  `force` also finalizes runs whose worker still looks alive — the escape hatch for
+   *  an agent wedged in an RPC/model call that never returns. */
+  stopAllAgents: (force = false) =>
     http<{ ok: boolean; signaled_jobs: number; finalized_runs: number; message: string }>(
-      "/jobs/stop-all",
+      `/jobs/stop-all${force ? "?force=true" : ""}`,
       { method: "POST" },
     ),
   watchStatus: () => http<WatchStatus>("/watch/status"),
@@ -178,7 +180,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ allow_trades, network: network ?? null }),
     }),
-  sidecarStop: () => http<SidecarStatus>("/sidecar/stop", { method: "POST" }),
+  /** `force` stops every live agent first, then stops the sidecar even though the
+   *  live-wallet guard is closed (the only way out when an agent is wedged). */
+  sidecarStop: (force = false) =>
+    http<SidecarStatus>(`/sidecar/stop${force ? "?force=true" : ""}`, { method: "POST" }),
   // Credential setup (in-dashboard onboarding). Secrets are write-only: the server
   // persists + returns booleans, never echoes the keys back.
   credentialsStatus: () => http<CredentialsStatus>("/credentials/status"),
