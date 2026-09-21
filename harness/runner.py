@@ -301,8 +301,13 @@ def run(
                     notes.append(stop_reason)
                     break
 
-                # OBSERVE
-                markets = scaffold.select_markets(client)
+                # OBSERVE. Once this evaluation's buy budget is exhausted, only show held
+                # markets: new opportunities are not actionable, and continuing to advertise
+                # them caused unbounded rejected-buy loops instead of exit management.
+                buys_exhausted = (
+                    config.risk.max_buys >= 0 and buys_done >= config.risk.max_buys
+                )
+                markets = [] if buys_exhausted else scaffold.select_markets(client)
                 # Always observe markets the agent already holds, even if they fall outside
                 # the scaffold's top-N selection, so it can assess (e.g. hold) existing
                 # positions instead of being blind to them.
@@ -321,7 +326,14 @@ def run(
                     portfolio.cash if config.mode == "paper" else health.token
                 )
                 observation = _build_observation(
-                    config, markets, portfolio, available_usdc, scaffold, journal_text
+                    config,
+                    markets,
+                    portfolio,
+                    available_usdc,
+                    scaffold,
+                    journal_text,
+                    buys_done=buys_done,
+                    sells_done=sells_done,
                 )
 
                 # THINK
@@ -375,6 +387,7 @@ def run(
                 action_result: dict[str, Any] = {}
                 tx_hash: Optional[str] = None
                 trade_row: Optional[dict[str, Any]] = None
+                stop_after_policy_rejection = False
 
                 if decision.action == "hold":
                     # Hold = no trade this step. Keep looping until fill caps / max_steps /
@@ -394,6 +407,11 @@ def run(
                         latency_ms=latency_ms,
                     )
                     _write_snapshot(repo, run_id, portfolio, markets, realized_pnl_usdc=realized_to_date)
+                    if buys_exhausted:
+                        notes.append(
+                            f"step {step_idx}: hold with buy budget exhausted — evaluation complete"
+                        )
+                        break
                     notes.append(f"step {step_idx}: hold — continuing")
                     continue
 
@@ -439,7 +457,12 @@ def run(
                         sells_done=sells_done,
                     )
                     if not rr.approved:
-                        action_result = {"status": "rejected", "reason": rr.reason}
+                        action_result = {
+                            "status": "rejected",
+                            "reason": rr.reason,
+                            "policy_code": rr.code,
+                        }
+                        stop_after_policy_rejection = rr.code == "max_sells"
                         trade_row = {
                             "market_address": market.id,
                             "market_question": market.question,
@@ -520,9 +543,20 @@ def run(
                         available_usdc=available_usdc,
                         current_position_usdc=current_pos_usdc,
                         buys_done=buys_done,
+                        current_open_markets=len(portfolio.open_market_ids()),
+                        target_market_is_open=market.id.lower() in portfolio.open_market_ids(),
                     )
                     if not rr.approved:
-                        action_result = {"status": "rejected", "reason": rr.reason}
+                        action_result = {
+                            "status": "rejected",
+                            "reason": rr.reason,
+                            "policy_code": rr.code,
+                        }
+                        stop_after_policy_rejection = rr.code in {
+                            "max_buys",
+                            "max_open_markets",
+                            "no_room",
+                        }
                         trade_row = {
                             "market_address": market.id,
                             "market_question": market.question,
@@ -601,6 +635,12 @@ def run(
                     trade=trade_row,
                 )
                 _write_snapshot(repo, run_id, portfolio, markets, realized_pnl_usdc=realized_to_date)
+                if stop_after_policy_rejection:
+                    notes.append(
+                        f"step {step_idx}: non-retryable policy rejection "
+                        f"({action_result.get('policy_code')}) — evaluation complete"
+                    )
+                    break
         except LLMAuthError as e:
             err = f"LLM provider rejected the API key: {e}"
             repo.finalize_run(run_id, "failed", error=err)
@@ -804,9 +844,53 @@ def _build_observation(
     available_usdc: float,
     scaffold: Scaffold,
     journal: str = "",
+    *,
+    buys_done: int = 0,
+    sells_done: int = 0,
 ) -> dict[str, Any]:
+    risk_cfg = config.risk
+    open_market_ids = portfolio.open_market_ids()
+    buys_remaining = (
+        None if risk_cfg.max_buys < 0 else max(0, risk_cfg.max_buys - buys_done)
+    )
+    sells_remaining = (
+        None if risk_cfg.max_sells < 0 else max(0, risk_cfg.max_sells - sells_done)
+    )
+    sells_enabled = sells_remaining is None or sells_remaining > 0
+    open_market_slots_remaining = (
+        None
+        if risk_cfg.max_open_markets < 0
+        else max(0, risk_cfg.max_open_markets - len(open_market_ids))
+    )
+    buys_enabled = buys_remaining is None or buys_remaining > 0
     market_views = []
     for m in markets:
+        market_id = m.id.lower()
+        already_open = market_id in open_market_ids
+        slot_available = (
+            already_open
+            or open_market_slots_remaining is None
+            or open_market_slots_remaining > 0
+        )
+        position_room = max(
+            0.0,
+            risk_cfg.max_position_per_market_usdc - portfolio.market_invested(m.id),
+        )
+        buy_allowed = (
+            buys_enabled
+            and slot_available
+            and available_usdc >= risk.MIN_TRADE_USDC
+            and position_room >= risk.MIN_TRADE_USDC
+        )
+        buy_block_reason = None
+        if not buys_enabled:
+            buy_block_reason = "max_buys reached for this evaluation"
+        elif not slot_available:
+            buy_block_reason = "max_open_markets reached; fully exit a market first"
+        elif position_room < risk.MIN_TRADE_USDC:
+            buy_block_reason = "max_position_per_market_usdc reached"
+        elif available_usdc < risk.MIN_TRADE_USDC:
+            buy_block_reason = "insufficient available USDC"
         positions = [
             {"outcome_idx": o, "shares": round(portfolio.position_shares(m.id, o), 8)}
             for o in range(len(m.outcomes))
@@ -822,6 +906,9 @@ def _build_observation(
                 "spot_prices": m.spot_prices,
                 "prompt_context": m.prompt_context,
                 "position": positions or None,
+                "buy_allowed": buy_allowed,
+                "buy_block_reason": buy_block_reason,
+                "position_room_usdc": round(position_room, 6),
             }
         )
     return {
@@ -831,11 +918,25 @@ def _build_observation(
         "budget_usdc": round(available_usdc, 6),
         "journal": journal,
         "web_search": config.model.web_search,  # gates the scaffold's web-search prompt block
+        "trade_permissions": {
+            "buys_done": buys_done,
+            "max_buys": risk_cfg.max_buys,
+            "buys_remaining": buys_remaining,
+            "buys_enabled": buys_enabled,
+            "sells_done": sells_done,
+            "max_sells": risk_cfg.max_sells,
+            "sells_remaining": sells_remaining,
+            "sells_enabled": sells_enabled,
+            "open_markets": len(open_market_ids),
+            "max_open_markets": risk_cfg.max_open_markets,
+            "open_market_slots_remaining": open_market_slots_remaining,
+        },
         "risk": {
-            "max_trade_usdc": config.risk.max_trade_usdc,
-            "max_position_per_market_usdc": config.risk.max_position_per_market_usdc,
-            "max_buys": config.risk.max_buys,
-            "max_sells": config.risk.max_sells,
+            "max_trade_usdc": risk_cfg.max_trade_usdc,
+            "max_position_per_market_usdc": risk_cfg.max_position_per_market_usdc,
+            "max_open_markets": risk_cfg.max_open_markets,
+            "max_buys": risk_cfg.max_buys,
+            "max_sells": risk_cfg.max_sells,
             "edge_threshold": float(config.scaffold.params.get("edge_threshold", 0.08)),
         },
     }
@@ -862,6 +963,8 @@ def _fill_caps_stop_reason(
             return f"stopped: max_buys ({config.risk.max_buys}) reached and book is flat"
         if sells_capped:
             return f"stopped: max_buys ({config.risk.max_buys}) reached"
+    if config.risk.max_open_markets == 0 and not portfolio.open_market_ids():
+        return "stopped: max_open_markets (0) permits no entries and book is flat"
     return None
 
 

@@ -89,8 +89,9 @@ decided, and why), the trades it placed, the performance **metrics**, and the **
   the diagonal line. The plot appears once enough bets have settled.
 - **Paper vs Live** — simulated fills vs real on-chain orders (see top section).
 - **Testnet vs Mainnet** — practice chain with play money vs the real chain with real money.
-- **Fleet** — several agents running at once. To stay safe on one shared wallet, **at most one
-  agent may be live at a time**; the rest run in paper. This is the "≤1 live trader" rule.
+- **Fleet** — several agents running at once. Multiple agents may trade live through one
+  wallet; the sidecar serializes state-changing transactions so signer/nonce sequences do
+  not overlap.
 - **One-shot run vs Continuous (watch) mode** — a *run* evaluates once and stops. A
   *continuous* agent stays awake and re-checks whenever a watched market's price moves enough
   or a timer elapses, so it reacts to changes over time.
@@ -105,39 +106,45 @@ decided, and why), the trades it placed, the performance **metrics**, and the **
 - **edge_threshold** — minimum edge to act (see glossary).
 - **max_trade_usdc** — the most USDC a single trade may use.
 - **max_position_per_market_usdc** — the most total USDC held in one market.
-- **max_buys** (on screen: "**Max buys (−1 = unlimited)**") — cap on filled **buys** (new
-  exposure). Sells do not count against this. Set **-1 for unlimited**. (`0` means no buys.)
-- **max_sells** (on screen: "**Max sells (−1 = unlimited)**") — cap on filled **sells** (exits).
-  Defaults to **-1 (unlimited)** so exiting a bad position never eats the buy budget.
+- **max_buys** (on screen: "**Max filled buys / evaluation**") — turnover cap on filled
+  buys in one `runner.run` evaluation. Continuous agents reset it on every wake. Sells do
+  not consume or replenish it. Set **-1 for unlimited**. (`0` means no buys.)
+- **max_sells** (on screen: "**Max filled sells / evaluation**") — cap on filled sells in
+  one evaluation. Defaults to **-1 (unlimited)** so exiting a bad position is not blocked.
   Legacy YAML `max_trades` is accepted as an alias for `max_buys`.
+- **max_open_markets** — how many distinct markets may have positive shares at once.
+  Defaults to **-1 (unlimited)** for backward compatibility. Multiple outcomes in one
+  market use one slot; fully exiting every outcome frees that slot. Adding to a market
+  already held does not need a new slot.
 - **slippage_pct** — allowed slippage on the fill price.
 - **market_selection** — which markets the agent looks at: a *filter* (categories, keywords,
-  sort order, max markets per step) or an *explicit* list of market IDs.
+  sort order, markets shown per decision) or an *explicit* list of market IDs.
   - **categories** — leave empty for all Delphi categories, or pick among Crypto/Web3
     (`crypto`), Culture, Economics, Finance, Miscellaneous, Politics, Sports, Tech.
   - **keywords** — optional but strict; if set, ONLY markets whose question matches a keyword
     are shown (matches outside selected categories are still allowed).
   - **order_by** — prioritize by high liquidity, most recently created, or closing soon.
-  - **limit** — how many markets the agent sees each step after filtering and ranking.
+  - **limit** — prompt breadth: how many markets the agent sees each decision after
+    filtering and ranking. It is not a position/open-market limit.
   - **verifiable** — default **true** (only markets with verifiable settlement). Set false for
     legacy non-verifiable markets only, or null to include both.
 
-The risk limits only ever **shrink** a trade to fit, never grow it.
+Size limits only **shrink** a trade to fit, never grow it. Transaction and
+open-market limits reject actions that are not permitted.
 
 ## Advanced settings (model & tuning knobs)
 
 These live under "**Advanced settings**" on **Configure & Launch** (click to expand). They all
 have sensible defaults, so a beginner can ignore them.
 
-- **Max steps** (on screen: "**Max Steps (-1 = Infinite)**") — how many times the agent repeats
+- **Max steps** (on screen: "**Max steps (−1 = unlimited)**") — how many times the agent repeats
   its think-and-act loop **in a single run** (default 20). Each step is one full cycle: look at the
   markets, ask the AI model for a decision, then buy, sell, or hold. So Max steps is the most "thinking
   turns" (and AI calls) one run is allowed — the agent may trade, hold, or re-examine across these
   steps, and the run ends once they're used up. It is **not** the number of trades (a step can
-  decide to hold and trade nothing) — that's **max_buys** / **max_sells**. Set buys to **-1 for no
-  cap**: a one-shot
-  run then keeps looping with no step limit, and a continuous (watch) agent runs indefinitely each
-  time it wakes. For a one-shot run this is otherwise the hard ceiling on its length; for a
+  decide to hold and trade nothing) — that's **max_buys** / **max_sells**. A non-retryable
+  risk-policy rejection ends the evaluation rather than spending unbounded model calls on the
+  same impossible action. For a one-shot run Max steps is otherwise the hard ceiling; for a
   continuous (watch) agent it caps the work done **each time it wakes**, and the agent then wakes
   again later. Raise it to let an agent reconsider more within one run; lower it to keep runs short
   and cheap.
@@ -151,7 +158,8 @@ have sensible defaults, so a beginner can ignore them.
   often to wake on a timer, and how big a market price move wakes the agent early.
 
 On the main **Configure & Launch** form (not Advanced): **Categories**, **Keywords to prioritize**,
-**Prioritize markets by**, and **Max markets per step** control which markets enter each decision.
+**Prioritize markets by**, and **Markets shown per decision** control which markets enter each
+decision.
 
 ## Mainnet & safety
 

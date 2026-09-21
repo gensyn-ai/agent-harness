@@ -37,6 +37,10 @@ def render_market_lines(markets: list[dict[str, Any]]) -> str:
         pos = m.get("position")
         if pos:
             lines.append(f"  your_position_shares: {pos}")
+        if m.get("buy_allowed") is False:
+            lines.append(f"  BUY DISABLED: {m.get('buy_block_reason') or 'risk policy'}")
+        elif m.get("position_room_usdc") is not None:
+            lines.append(f"  buy_room_usdc: {m['position_room_usdc']}")
     return "\n".join(lines) if lines else "  (none)"
 
 
@@ -71,6 +75,53 @@ def render_held_review_block(observation: dict[str, Any]) -> str:
         "Keep every note inside the reasoning string — still respond with ONLY the JSON "
         "object described above.\n\n"
     )
+
+
+def render_trade_permissions_block(observation: dict[str, Any]) -> str:
+    """Render dynamic, enforced action permissions for this exact decision step."""
+    p = observation.get("trade_permissions") or {}
+    buys_remaining = p.get("buys_remaining")
+    sells_remaining = p.get("sells_remaining")
+    slots_remaining = p.get("open_market_slots_remaining")
+
+    buys = "unlimited" if buys_remaining is None else str(buys_remaining)
+    sells = "unlimited" if sells_remaining is None else str(sells_remaining)
+    slots = "unlimited" if slots_remaining is None else str(slots_remaining)
+    rules = [
+        "Hard trade permissions for THIS evaluation:",
+        f"- filled buys remaining: {buys}",
+        f"- filled sells remaining: {sells}",
+        (
+            f"- open markets: {p.get('open_markets', 0)}; "
+            f"new-market slots remaining: {slots}"
+        ),
+    ]
+    buys_enabled = p.get("buys_enabled") is not False
+    sells_enabled = p.get("sells_enabled") is not False
+    if not buys_enabled and not sells_enabled:
+        rules.append(
+            '- BUY and SELL are disabled. You MUST choose action="hold". Do not propose a trade.'
+        )
+    elif not buys_enabled:
+        rules.append(
+            '- BUY is disabled. You MUST choose action="sell" for a held position or '
+            'action="hold". Do not propose a buy.'
+        )
+    elif not sells_enabled:
+        rules.append(
+            '- SELL is disabled. You may BUY only a market marked buy_allowed, or choose '
+            'action="hold". Do not propose a sell.'
+        )
+    elif slots_remaining == 0:
+        rules.append(
+            "- Do not BUY an unheld market. You may add to an already-held market if that "
+            "market says buy_allowed, or SELL/HOLD. Fully exiting a market frees one slot."
+        )
+    else:
+        rules.append(
+            "- BUY only a market marked buy_allowed. SELL only shares you currently hold."
+        )
+    return "\n".join(rules) + "\n\n"
 
 
 DECISION_JSON_CONTRACT = '''Respond with ONLY a single JSON object, no prose and no code fences:

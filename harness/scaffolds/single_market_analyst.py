@@ -7,6 +7,7 @@ from harness.scaffolds.base import (
     Scaffold,
     register,
     render_held_review_block,
+    render_trade_permissions_block,
     render_web_search_block,
 )
 
@@ -67,6 +68,10 @@ class SingleMarketAnalyst(Scaffold):
             pos = m.get("position")
             if pos:
                 lines.append(f"  your_position_shares: {pos}")
+            if m.get("buy_allowed") is False:
+                lines.append(f"  BUY DISABLED: {m.get('buy_block_reason') or 'risk policy'}")
+            elif m.get("position_room_usdc") is not None:
+                lines.append(f"  buy_room_usdc: {m['position_room_usdc']}")
             # NOTE: market `metadata.model.prompt_context` is deliberately NOT injected.
             # On the live testnet it carries *settlement-judge* instructions ("output
             # exactly one and nothing else: Yes/No") that hijack the analyst into
@@ -78,6 +83,7 @@ class SingleMarketAnalyst(Scaffold):
             f"max_trade_usdc: {risk.get('max_trade_usdc')}\n"
             f"max_position_per_market_usdc: {risk.get('max_position_per_market_usdc')}\n"
             f"virtual_cash_usdc: {portfolio.get('cash_usdc')}\n\n"
+            + render_trade_permissions_block(observation)
             # Lessons curated from how past bets actually settled (won/lost). Empty on a
             # fresh agent, in which case the prompt is identical to the no-memory case.
             + (

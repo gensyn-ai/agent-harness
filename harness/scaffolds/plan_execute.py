@@ -8,6 +8,7 @@ from harness.scaffolds.base import (
     render_held_review_block,
     render_journal_block,
     render_market_lines,
+    render_trade_permissions_block,
     render_web_search_block,
 )
 
@@ -55,6 +56,7 @@ class PlanExecute(Scaffold):
             f"max_position_per_market_usdc: {risk.get('max_position_per_market_usdc')}\n"
             f"virtual_cash_usdc: {portfolio.get('cash_usdc')}\n"
             f"invested_per_market_usdc: {portfolio.get('invested_per_market_usdc')}\n\n"
+            + render_trade_permissions_block(observation)
             + render_journal_block(observation)
             + render_web_search_block(observation)
             + "Open markets:\n"

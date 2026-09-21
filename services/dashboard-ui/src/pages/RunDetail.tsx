@@ -240,6 +240,8 @@ function AgentConfigSummary({ run }: { run: Trajectory["run"] }) {
         ? risk.max_trades
         : null;
   const maxSells = typeof risk.max_sells === "number" ? risk.max_sells : null;
+  const maxOpenMarkets =
+    typeof risk.max_open_markets === "number" ? risk.max_open_markets : -1;
   const limit = typeof ms.limit === "number" ? ms.limit : null;
   const webSearch = model.web_search !== false;
   const searchMaxResults =
@@ -297,16 +299,18 @@ function AgentConfigSummary({ run }: { run: Trajectory["run"] }) {
           <dd>{fmtOrderBy(ms.order_by)}</dd>
           <dt>Settlement</dt>
           <dd>{fmtVerifiable(ms.verifiable)}</dd>
-          <dt>Max markets / step</dt>
+          <dt>Markets shown / decision</dt>
           <dd>{limit ?? "—"}</dd>
           <dt>Edge threshold</dt>
           <dd>{edge ?? "—"}</dd>
           <dt>Max trade</dt>
           <dd>{maxTrade != null ? `$${maxTrade}` : "—"}</dd>
-          <dt>Max buys</dt>
+          <dt>Max filled buys / evaluation</dt>
           <dd>{maxBuys == null ? "—" : maxBuys < 0 ? "unlimited" : maxBuys}</dd>
-          <dt>Max sells</dt>
+          <dt>Max filled sells / evaluation</dt>
           <dd>{maxSells == null ? "—" : maxSells < 0 ? "unlimited" : maxSells}</dd>
+          <dt>Max open markets</dt>
+          <dd>{maxOpenMarkets < 0 ? "unlimited" : maxOpenMarkets}</dd>
           <dt>Network / mode</dt>
           <dd>
             {typeof cfg?.network === "string" ? cfg.network : "—"} · {run.mode}
