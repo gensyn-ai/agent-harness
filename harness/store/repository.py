@@ -256,12 +256,18 @@ class Repository:
         *,
         status: Optional[str] = "filled",
         settled: Optional[bool] = None,
+        mode: Optional[str] = None,
+        network: Optional[str] = None,
+        wallet_address: Optional[str] = None,
     ) -> list[Trade]:
         """Trades placed by an agent across all of its runs.
 
         `status` filters Trade.status (None = any). `settled` filters on the
         settlement backfill: None = no filter, False = not yet settled
         (`market_settled IS NULL`), True = settled (`market_settled IS NOT NULL`).
+        `mode`, `network`, and `wallet_address` scope portfolio replay so a paper
+        experiment, another chain, or another signer that reused the same agent name
+        cannot masquerade as a position held by the current live wallet.
         """
         with Session(self.engine) as s:
             stmt = (
@@ -271,6 +277,12 @@ class Repository:
             )
             if status is not None:
                 stmt = stmt.where(Trade.status == status)
+            if mode is not None:
+                stmt = stmt.where(Run.mode == mode)
+            if network is not None:
+                stmt = stmt.where(Run.network == network)
+            if wallet_address is not None:
+                stmt = stmt.where(Run.wallet_address == wallet_address)
             if settled is True:
                 stmt = stmt.where(Trade.market_settled.is_not(None))
             elif settled is False:

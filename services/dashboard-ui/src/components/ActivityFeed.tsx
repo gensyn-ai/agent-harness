@@ -30,7 +30,12 @@ function EventLine({ ev }: { ev: ActivityEvent }) {
           open →
         </Link>
       </div>
-      {ev.reasoning ? <div className="ev-why">{ev.reasoning}</div> : null}
+      {ev.reasoning ? (
+        <div className="ev-why">
+          <span className="muted">Portfolio review + action rationale: </span>
+          {ev.reasoning}
+        </div>
+      ) : null}
     </li>
   );
 }

@@ -256,7 +256,12 @@ def run(
             # Without this a restarted/woken live agent is blind to what it already holds:
             # the decision prompt would show no positions, and the per-market position cap
             # would count from zero (lettable over-fill across wakes). Cash is untouched.
-            _seed_live_portfolio(repo, config, portfolio)
+            _seed_live_portfolio(
+                repo,
+                config,
+                portfolio,
+                wallet_address=health.wallet_address,
+            )
         executor = (
             PaperExecutor(portfolio)
             if config.mode == "paper"
@@ -668,7 +673,13 @@ def _seed_paper_portfolio(
     try:
         prior = [
             t.model_dump()
-            for t in repo.get_agent_trades(config.agent.name, status="filled", settled=None)
+            for t in repo.get_agent_trades(
+                config.agent.name,
+                status="filled",
+                settled=None,
+                mode="paper",
+                network=config.network,
+            )
             if t.run_id != current_run_id
         ]
         if not prior:
@@ -689,17 +700,30 @@ def _seed_live_portfolio(
     repo: Repository,
     config: HarnessConfig,
     portfolio: VirtualPortfolio,
+    *,
+    wallet_address: str,
 ) -> None:
-    """Seed a live run's VirtualPortfolio with the agent's currently-held positions
-    (shares + store-derived cost basis) so the decision prompt and the per-market position
-    cap both reflect what the wallet already holds. Cash is deliberately NOT set — the chain
-    (`health.token`) is the source of truth for a live run's spendable USDC; only positions
-    need the store, since on-chain positions carry no cost basis. Open == filled & unsettled
-    buys. Best-effort: seeding must never block a run."""
+    """Seed a live run with this agent's positions on this network and signer.
+
+    Scoping all four dimensions matters: an agent name can be reused by paper tests,
+    across testnet/mainnet, or against another wallet. Mixing any of those histories
+    makes the prompt claim the agent holds shares it cannot actually sell.
+
+    Cash is deliberately NOT set — the chain (`health.token`) is the source of truth
+    for spendable USDC; only cost basis/attribution comes from the store. Best-effort:
+    seeding must never block a run.
+    """
     try:
         trades = [
             t.model_dump()
-            for t in repo.get_agent_trades(config.agent.name, status="filled", settled=False)
+            for t in repo.get_agent_trades(
+                config.agent.name,
+                status="filled",
+                settled=False,
+                mode="live",
+                network=config.network,
+                wallet_address=wallet_address,
+            )
         ]
         for (mkt, idx), pos in open_positions_from_trades(trades).items():
             # `mkt` is already lowercased by open_positions_from_trades; VirtualPortfolio
