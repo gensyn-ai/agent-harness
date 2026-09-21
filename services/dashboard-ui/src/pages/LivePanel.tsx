@@ -395,7 +395,7 @@ function PositionRow({
             {busy ? "…" : "Liquidate"}
           </button>
         ) : null}
-        {err ? <div className="neg" style={{ fontSize: 12, marginTop: 4 }}>{err}</div> : null}
+        {err ? <ErrorBox message={err} /> : null}
       </td>
     </tr>
   );

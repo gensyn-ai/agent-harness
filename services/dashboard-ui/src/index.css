@@ -736,6 +736,40 @@ label {
   padding: 10px 12px;
   background: var(--surface-muted);
   margin: 10px 0;
+  /* Long tx hashes / provider JSON must wrap down, never scroll the page sideways. */
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.errorbox-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.errorbox-head .linkbtn {
+  color: var(--neg);
+  text-decoration: underline;
+  white-space: nowrap;
+}
+.errorbox-preview {
+  margin-top: 6px;
+  font-size: 12px;
+  opacity: 0.85;
+}
+/* Full error text: keeps the original line breaks, wraps anything longer than the
+   box (base64 blobs, RPC URLs), and scrolls vertically past ~14 lines. */
+.errorbox-full {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  max-height: 280px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  font-family: var(--font-body);
+  font-size: 12px;
+  line-height: 1.5;
+  border: 1px dashed var(--neg);
+  background: var(--surface);
 }
 .okbox {
   color: var(--pos);
@@ -743,6 +777,8 @@ label {
   padding: 10px 12px;
   background: var(--surface-muted);
   margin: 10px 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* ------------------------------------------------------ trajectory steps ---- */
