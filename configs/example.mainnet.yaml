@@ -36,9 +36,10 @@ market_selection:
 risk:
   max_trade_usdc: 5.0
   max_position_per_market_usdc: 20.0
-  max_open_markets: -1         # concurrent market slots; full exit frees one; -1 = unlimited
+  max_open_markets: 8          # concurrent market slots; full exit frees one; -1 = unlimited (needs watch.allow_indefinite)
   max_buys: 3                  # filled buys per evaluation/wake; -1 = unlimited
   max_sells: -1                # filled sells per evaluation/wake; -1 = unlimited (default)
+  max_session_buys: 50
   slippage_pct: 2.0
 
 paper:

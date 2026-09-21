@@ -45,6 +45,9 @@ class Repository:
         model_identifier: str,
         wallet_address: Optional[str] = None,
         starting_capital_usdc: Optional[float] = None,
+        session_id: Optional[str] = None,
+        wake_reason: Optional[str] = None,
+        cycle_idx: Optional[int] = None,
     ) -> str:
         run_id = uuid.uuid4().hex
         run = Run(
@@ -61,11 +64,35 @@ class Repository:
             started_at=_utcnow(),
             starting_capital_usdc=starting_capital_usdc,
             tags_json=list(config.logging.tags),
+            session_id=session_id,
+            wake_reason=wake_reason,
+            cycle_idx=cycle_idx,
         )
         with Session(self.engine) as s:
             s.add(run)
             s.commit()
         return run_id
+
+    def session_stats(self, session_id: str) -> dict[str, float]:
+        """Return the filled-buy count for a continuous session."""
+        empty = {"filled_buys": 0.0}
+        if not session_id:
+            return empty
+        with Session(self.engine) as s:
+            runs = s.exec(select(Run).where(Run.session_id == session_id)).all()
+            run_ids = [r.run_id for r in runs]
+            if not run_ids:
+                return empty
+            trades = list(
+                s.exec(
+                    select(Trade).where(
+                        Trade.run_id.in_(run_ids),  # type: ignore[attr-defined]
+                        Trade.status == "filled",
+                        Trade.side == "buy",
+                    )
+                ).all()
+            )
+        return {"filled_buys": float(len(trades))}
 
     def finalize_run(
         self,

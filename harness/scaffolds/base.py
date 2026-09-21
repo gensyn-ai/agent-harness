@@ -165,8 +165,10 @@ class Scaffold(ABC):
 
         ms = self.config.market_selection
         if ms.mode == "explicit":
-            return [client.get_market(mid, with_prices=True) for mid in ms.market_ids]
-        return select_filter_markets(client, ms)
+            markets = [client.get_market(mid, with_prices=True) for mid in ms.market_ids]
+        else:
+            markets = select_filter_markets(client, ms)
+        return [m for m in markets if (m.status or "open").lower() == "open"]
 
     @abstractmethod
     def build_prompt(self, observation: dict[str, Any]) -> Prompt: ...

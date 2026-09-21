@@ -43,7 +43,13 @@ from harness.api.schemas import (
     ValidateResponse,
     WatchStatus,
 )
-from harness.config import HarnessConfig, is_live_mode, load_config
+from harness.config import (
+    ConfigError,
+    HarnessConfig,
+    assert_continuous_session_bounds,
+    is_live_mode,
+    load_config,
+)
 from harness.delphi import preflight
 from harness.delphi.client import DelphiError, HttpDelphiClient
 from harness.scaffolds import REGISTRY
@@ -270,6 +276,11 @@ def launch_run(req: LaunchRunRequest, settings: Settings = Depends(get_settings)
     except ValidationError as e:
         raise HTTPException(status_code=422, detail=[fe.model_dump() for fe in _field_errors(e)])
     _reject_unacked_mainnet(config)
+    if req.continuous:
+        try:
+            assert_continuous_session_bounds(config)
+        except ConfigError as e:
+            raise HTTPException(status_code=422, detail=str(e))
     _require_sidecar_up(settings)
     config.logging.sqlite_path = settings.db_path  # launched runs land in the dashboard DB
 
@@ -723,6 +734,11 @@ def watch_start(
         batch.resolve_modes(items, all_paper=(req.live is None), live=req.live)
         for _, cfg in items:
             _reject_unacked_mainnet(cfg)
+            if req.continuous:
+                try:
+                    assert_continuous_session_bounds(cfg)
+                except ConfigError as e:
+                    raise HTTPException(status_code=422, detail=str(e))
         _require_sidecar_up(settings)
     except HTTPException:
         raise

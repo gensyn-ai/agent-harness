@@ -130,7 +130,7 @@ def test_legacy_max_trades_aliases_to_max_buys(tmp_path):
     cfg = load_config(p)
     assert cfg.risk.max_buys == 7
     assert cfg.risk.max_sells == -1  # default unlimited exits
-    assert cfg.risk.max_open_markets == -1  # backward-compatible unlimited capacity
+    assert cfg.risk.max_open_markets == 8  # sane default concurrent slots
 
 
 def test_max_open_markets_validates_and_round_trips(tmp_path):
@@ -299,3 +299,59 @@ def test_finance_and_tech_categories_allowed(tmp_path):
     assert ms.categories == ["finance", "crypto", "tech"]
     assert ms.verifiable is True
     assert ms.keywords == ["gold"]
+
+
+def test_omitted_watch_and_risk_session_fields_use_sane_defaults(tmp_path):
+    p = _write(
+        tmp_path,
+        """
+        agent: {name: a}
+        model: {provider: openrouter}
+        scaffold: {archetype: single_market_analyst}
+        risk: {max_trade_usdc: 5, max_position_per_market_usdc: 20}
+        """,
+    )
+    cfg = load_config(p)
+    assert cfg.watch.max_cycles == 24
+    assert cfg.watch.max_runtime_seconds == 43200
+    assert cfg.watch.min_wake_interval_seconds == 900
+    assert cfg.watch.allow_indefinite is False
+    assert cfg.risk.max_open_markets == 8
+    assert cfg.risk.max_session_buys == 50
+
+
+def test_allow_indefinite_permits_unbounded_continuous():
+    from harness.config import assert_continuous_session_bounds
+
+    cfg = load_config(EXAMPLE)
+    cfg.mode = "live"
+    cfg.mainnet_ack = True
+    cfg.watch.allow_indefinite = True
+    cfg.watch.max_cycles = None
+    cfg.watch.max_runtime_seconds = None
+    cfg.scaffold.params["max_steps"] = -1
+    cfg.risk.max_open_markets = -1
+    assert_continuous_session_bounds(cfg)
+
+
+def test_live_continuous_without_stop_is_refused():
+    from harness.config import assert_continuous_session_bounds
+
+    cfg = load_config(EXAMPLE)
+    cfg.mode = "live"
+    cfg.mainnet_ack = True
+    cfg.watch.allow_indefinite = False
+    cfg.watch.max_cycles = None
+    cfg.watch.max_runtime_seconds = None
+    with pytest.raises(ConfigError, match="live continuous"):
+        assert_continuous_session_bounds(cfg)
+
+
+def test_live_continuous_unlimited_steps_need_the_flag():
+    from harness.config import assert_continuous_session_bounds
+
+    cfg = load_config(EXAMPLE)
+    cfg.mode = "live"
+    cfg.scaffold.params["max_steps"] = -1
+    with pytest.raises(ConfigError, match="max_steps"):
+        assert_continuous_session_bounds(cfg)

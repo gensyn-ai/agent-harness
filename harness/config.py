@@ -157,15 +157,18 @@ class RiskCfg(_Strict):
     max_position_per_market_usdc: float = Field(gt=0)
     # Distinct market addresses with positive shares. Unlike max_buys, this is a
     # concurrent exposure limit: fully exiting a market frees its slot.
-    max_open_markets: int = Field(-1, ge=-1)
+    max_open_markets: int = Field(8, ge=-1)
     # Separate caps so exits don't eat the "new positions" budget. -1 = unlimited.
     max_buys: int = Field(3, ge=-1)
     max_sells: int = Field(-1, ge=-1)  # default unlimited — don't punish risk reduction
+    # Session = one continuous `watch` process. This does not reset between
+    # wakes. -1 = unlimited.
+    max_session_buys: int = Field(50, ge=-1)
     slippage_pct: float = Field(2.0, ge=0, le=100)
     # The portfolio baseline every agent starts from. For paper this seeds the
     # VirtualPortfolio; for real money it's overridden on the Run by a one-time
     # snapshot of the wallet's actual USDC at run start, so
-    # % return is comparable across money models.
+    # % return is comparable across money models. It is not a spend ceiling.
     starting_capital_usdc: float = Field(10_000.0, gt=0)
 
     @model_validator(mode="before")
@@ -215,7 +218,10 @@ class WatchCfg(_Strict):
     price_move_points: float = Field(0.10, gt=0, le=1)   # absolute prob-point swing that wakes a run
     timer_seconds: int = Field(43200, ge=1)              # heartbeat re-eval (default 12h)
     evaluate_on_start: bool = True                       # run once immediately on launch
-    max_cycles: int | None = Field(None, ge=1)           # stop after N evaluations (None = forever)
+    max_cycles: int | None = Field(24, ge=1)             # stop after N evaluations (None = forever)
+    max_runtime_seconds: int | None = Field(43200, ge=1)  # wall-clock cap for the session
+    min_wake_interval_seconds: int = Field(900, ge=0)    # cooldown between evaluations
+    allow_indefinite: bool = False                       # required for null/-1/0 unbounded knobs on live continuous
 
 
 class DisplayCfg(_Strict):
@@ -234,6 +240,54 @@ def is_live_mode(mode: str | None) -> bool:
     """True if `mode` denotes a real on-chain trade rather than paper simulation.
     """
     return mode == "live"
+
+
+def configured_max_steps(config: "HarnessConfig") -> int:
+    """Effective per-evaluation step cap; omitted params default to 20, not unlimited."""
+    raw = config.scaffold.params.get("max_steps", 20)
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return 20
+
+
+def has_finite_session_stop(config: "HarnessConfig") -> bool:
+    """True if at least one session-level stop condition is finite."""
+    watch = config.watch
+    return any(
+        (
+            watch.max_cycles is not None and watch.max_cycles > 0,
+            watch.max_runtime_seconds is not None and watch.max_runtime_seconds > 0,
+        )
+    )
+
+
+def assert_continuous_session_bounds(config: "HarnessConfig") -> None:
+    """Refuse a continuous session that would run unbounded without an explicit opt-in.
+
+    YAML may still load unlimited values (saved library files stay readable). The
+    watch / live-continuous launch path calls this so a sep_15-style week-long
+    burn cannot start unless `watch.allow_indefinite` is set.
+    """
+    if config.watch.allow_indefinite:
+        return
+    problems: list[str] = []
+    if configured_max_steps(config) < 0:
+        problems.append("scaffold.params.max_steps=-1 requires watch.allow_indefinite")
+    if config.risk.max_open_markets < 0:
+        problems.append("risk.max_open_markets=-1 requires watch.allow_indefinite")
+    if is_live_mode(config.mode) and config.watch.min_wake_interval_seconds <= 0:
+        problems.append(
+            "watch.min_wake_interval_seconds=0 on a live continuous agent "
+            "requires watch.allow_indefinite"
+        )
+    if is_live_mode(config.mode) and not has_finite_session_stop(config):
+        problems.append(
+            "live continuous requires a finite stop: max_cycles or max_runtime_seconds "
+            "(or set watch.allow_indefinite)"
+        )
+    if problems:
+        raise ConfigError("continuous session is unbounded:\n  - " + "\n  - ".join(problems))
 
 
 class HarnessConfig(_Strict):

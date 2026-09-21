@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from harness import runner, watcher, wallets
-from harness.config import HarnessConfig, is_live_mode, load_config
+from harness.config import HarnessConfig, assert_continuous_session_bounds, is_live_mode, load_config
 from harness.delphi.client import HttpDelphiClient
 from harness.store.repository import Repository
 from harness.wallets import WalletEntry
@@ -227,6 +227,8 @@ def run_batch_watch(
 
     A config with a `wallet` label in `manifest` watches against that wallet's own
     sidecar (pool); otherwise it uses the shared default sidecar."""
+    for _, cfg in items:
+        assert_continuous_session_bounds(cfg)
     if db_path is not None:
         _set_db(items, db_path)
     manifest = manifest or {}

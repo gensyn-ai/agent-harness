@@ -61,7 +61,7 @@ def _recording_run_fn(records, *, raises=None):
     """
     raises = raises or {}
 
-    def run_fn(config, *, client, llm, repo, stop_event=None):
+    def run_fn(config, *, client, llm, repo, stop_event=None, **_kw):
         i = len(records)
         records.append(i)
         if i in raises:
@@ -79,6 +79,7 @@ def _cfg(**watch_overrides):
     cfg.watch.price_move_points = 0.10
     cfg.watch.timer_seconds = 10**9       # effectively disabled unless overridden
     cfg.watch.poll_interval_seconds = 1
+    cfg.watch.min_wake_interval_seconds = 0  # isolate trigger tests from the cooldown default
     for k, v in watch_overrides.items():
         setattr(cfg.watch, k, v)
     return cfg
@@ -221,8 +222,10 @@ def test_stop_event_is_forwarded_into_each_evaluation():
     stop = threading.Event()
     seen: dict[str, object] = {}
 
-    def run_fn(config, *, client, llm, repo, stop_event=None):
+    def run_fn(config, *, client, llm, repo, stop_event=None, **_kw):
         seen["stop_event"] = stop_event
+        seen["session_id"] = _kw.get("session_id")
+        seen["wake_reason"] = _kw.get("wake_reason")
         return RunResult("run-0", "completed", config.mode, 0, None)
 
     watcher.watch(
@@ -231,6 +234,8 @@ def test_stop_event_is_forwarded_into_each_evaluation():
         stop_event=stop,
     )
     assert seen["stop_event"] is stop
+    assert seen["wake_reason"] == "startup"
+    assert seen["session_id"]
 
 
 def test_pre_set_stop_event_returns_without_evaluating():
@@ -329,3 +334,60 @@ def test_later_transient_error_is_tolerated():
     assert len(records) == 3       # run_fn invoked three times
     assert len(results) == 2       # only the two successful evals count
     assert [r.run_id for r in results] == ["run-0", "run-2"]
+
+
+def test_cooldown_blocks_price_and_timer_wakes():
+    cfg = _cfg(
+        evaluate_on_start=True,
+        max_cycles=2,
+        timer_seconds=1,
+        min_wake_interval_seconds=100,
+    )
+    client = MockDelphiClient()
+    records: list[int] = []
+    clock = Clock()
+    sleeper = Sleeper(clock, advance=10.0, stop_after=4)
+    with pytest.raises(StopWatch):
+        _watch(cfg, client, records, sleeper, clock)
+    assert records == [0]
+
+
+def test_wake_after_cooldown_elapses():
+    cfg = _cfg(
+        evaluate_on_start=True,
+        max_cycles=2,
+        timer_seconds=1,
+        min_wake_interval_seconds=50,
+    )
+    client = MockDelphiClient()
+    records: list[int] = []
+    clock = Clock()
+    sleeper = Sleeper(clock, advance=50.0)
+    results = _watch(cfg, client, records, sleeper, clock)
+    assert len(records) == 2
+    assert len(results) == 2
+
+
+def test_runtime_cap_stops_the_session():
+    cfg = _cfg(evaluate_on_start=True, max_cycles=99, max_runtime_seconds=5)
+    cfg.watch.min_wake_interval_seconds = 0
+    client = MockDelphiClient()
+    records: list[int] = []
+    clock = Clock()
+
+    def run_fn(config, *, client, llm, repo, stop_event=None, **_kw):
+        records.append(len(records))
+        clock.t += 10  # evaluation itself burns the runtime budget
+        return RunResult(f"run-{records[-1]}", "completed", config.mode, 0, None)
+
+    results = watcher.watch(
+        cfg,
+        client=client,
+        llm=object(),
+        repo=object(),
+        run_fn=run_fn,
+        sleep=Sleeper(clock, advance=1.0, stop_after=8),
+        monotonic=clock,
+        max_cycles=99,
+    )
+    assert len(results) == 1
