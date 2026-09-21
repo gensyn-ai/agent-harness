@@ -752,7 +752,11 @@ export function LivePanel() {
     const list = jobs.data ?? [];
     return (
       list.find((j) => !j.finished_at && (j.run_id === runId || (j.run_ids ?? []).includes(runId))) ||
-      list.find((j) => !j.finished_at && j.label === agentName)
+      list.find(
+        (j) =>
+          !j.finished_at &&
+          (j.label === agentName || (j.agent_names ?? []).includes(agentName)),
+      )
     );
   }
 
@@ -977,9 +981,12 @@ export function LivePanel() {
                   <td>
                     {r.agent_name}
                     {!job ? (
-                      <span className="muted" title="No live worker — leftover after dashboard restart">
+                      <span
+                        className="muted"
+                        title="This row is still marked running in the database, but this dashboard process has no worker for it — usually leftover after a restart. Stop clears the stale row."
+                      >
                         {" "}
-                        (orphaned)
+                        (no worker)
                       </span>
                     ) : null}
                   </td>
@@ -994,7 +1001,7 @@ export function LivePanel() {
                         title={
                           job
                             ? "Stop this agent after the current step finishes"
-                            : "Clear this orphaned run (no live worker after restart)"
+                            : "Clear this stale row (no worker in this dashboard process)"
                         }
                         onClick={() => void stopRun(r.run_id)}
                       >

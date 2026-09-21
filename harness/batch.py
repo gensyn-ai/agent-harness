@@ -14,11 +14,9 @@ from harness.wallets import WalletEntry
 Parallel multi-agent execution.
 
 A "fleet" is a directory of YAML configs. A single command runs them concurrently
-against ONE shared sidecar/wallet. Because Delphi has no sub-wallets, the safety
-rule is: at most ONE agent may be live (`mode: live`); all others are `paper`.
-Only `LiveExecutor` touches `/trade`, so exactly one agent ever mutates the
-wallet and its trades are sequential within its own run — no combined live-wallet
-state to track across parallel decisions.
+against one or more sidecars/wallets. Several agents may trade live through the same
+sidecar: the sidecar serializes wallet mutations to prevent signer/nonce races, while
+the harness attributes each fill to the agent/run that requested it.
 
 Two shapes:
 - one-shot: each agent runs once (`run_batch`, a thread pool).
@@ -31,12 +29,7 @@ orchestration is exercised fully offline in tests.
 
 
 class BatchError(Exception):
-    """Raised when a fleet violates the single-wallet / one-live invariant."""
-
-
-# Delphi has no sub-wallets yet, so concurrent live traders on one wallet would corrupt
-# portfolio attribution. The default is the strict global invariant
-ALLOW_MULTI_LIVE = False
+    """Raised when a fleet selection or wallet mapping is invalid."""
 
 
 @dataclass
@@ -69,54 +62,40 @@ def resolve_modes(
     items: list[FleetItem],
     *,
     all_paper: bool = False,
-    live: Optional[str] = None,
+    live: Optional[str | list[str]] = None,
     manifest: Optional[dict[str, WalletEntry]] = None,
 ) -> None:
-    """Enforce the live-trader invariant in place.
+    """Resolve which fleet members trade live, in place.
 
     Precedence:
-    - `live=<label>` makes exactly that agent `live` and every other `paper`
-      (an explicit "pick the one live trader"). Errors if the label isn't in the fleet.
+    - `live=<label or labels>` makes those agents `live` and every other agent `paper`.
+      Errors if any requested label isn't in the fleet.
     - else `all_paper=True` forces every agent to paper.
-    - else the saved per-config modes are used, subject to the live-trader rule below.
+    - else the saved per-config modes are used.
 
-    Default rule (`ALLOW_MULTI_LIVE = False`): at most ONE live agent in the whole fleet,
-    regardless of `wallet` labels. Delphi has no sub-wallets yet, so several real traders
-    sharing one wallet would corrupt portfolio attribution. Everything beyond the single
-    live agent must be `paper`.
-
-    Dormant extension (`ALLOW_MULTI_LIVE = True`): the original per-wallet relaxation —
-    at most one live agent per resolved sidecar (`base_url`), so N agents with distinct
-    `wallet` labels (each → its own sidecar via the manifest) may all be live concurrently.
-    Grouping is by the RESOLVED sidecar, not the raw label, so two labels pointing at the
-    same sidecar still collide. A live agent whose label is missing from the manifest is
-    rejected (else it silently trades on the shared default sidecar). This path is opt-in
-    via the wallet manifest and is gated off by default; see `ALLOW_MULTI_LIVE`.
+    Wallet-less agents share the default sidecar. Agents with wallet labels use the
+    corresponding manifest entry; a missing entry is rejected for live trading rather
+    than silently sending real-money orders through the default wallet.
     """
     manifest = manifest or {}
     if live is not None:
+        requested = [live] if isinstance(live, str) else list(live)
         labels = [label for label, _ in items]
-        if live not in labels:
-            raise BatchError(f"live config not found in fleet: {live} (have: {', '.join(labels)})")
+        missing = [label for label in requested if label not in labels]
+        if missing:
+            raise BatchError(
+                f"live config(s) not found in fleet: {', '.join(missing)} "
+                f"(have: {', '.join(labels)})"
+            )
+        requested_set = set(requested)
         for label, cfg in items:
-            cfg.mode = "live" if label == live else "paper"
+            cfg.mode = "live" if label in requested_set else "paper"
     elif all_paper:
         for _, cfg in items:
             cfg.mode = "paper"
 
-    if not ALLOW_MULTI_LIVE:
-        # Strict global invariant: at most one live agent across the whole fleet.
-        live_labels = [label for label, cfg in items if is_live_mode(cfg.mode)]
-        if len(live_labels) > 1:
-            raise BatchError(
-                f"more than one live agent in the fleet: {', '.join(live_labels)}. At most one "
-                "live trader is allowed for now (Delphi has no sub-wallets). Set all but one to "
-                "mode: paper, pass --all-paper, or use --live <label> to pick the single trader."
-            )
-        return
-
-    # Group live agents by their resolved sidecar (None = the shared default sidecar).
-    live_by_sidecar: dict[Optional[str], list[str]] = {}
+    # A named wallet must resolve explicitly; silently falling back to the default signer
+    # would send a real-money order from the wrong wallet.
     for label, cfg in items:
         if not is_live_mode(cfg.mode):
             continue
@@ -128,25 +107,6 @@ def resolve_modes(
                     "wallet manifest. Add it to configs/wallets.yaml (or set WALLET_MANIFEST), "
                     "or set the agent to mode: paper."
                 )
-            sidecar: Optional[str] = entry.base_url  # the resolved wallet/sidecar identity
-        else:
-            sidecar = None
-        live_by_sidecar.setdefault(sidecar, []).append(label)
-
-    shared = live_by_sidecar.get(None, [])
-    if len(shared) > 1:
-        raise BatchError(
-            "more than one live agent shares the default wallet (no `wallet` label): "
-            f"{', '.join(shared)}. Give each its own `wallet` label (one sidecar/wallet "
-            "each), set all but one to mode: paper, or pass --all-paper."
-        )
-    for sidecar, labels in live_by_sidecar.items():
-        if sidecar is not None and len(labels) > 1:
-            raise BatchError(
-                f"agents {', '.join(labels)} are all live on the same sidecar ({sidecar}) — two "
-                "live agents on one wallet would corrupt portfolio attribution. Give each its "
-                "own `wallet` label mapping to a distinct sidecar. One live agent per wallet."
-            )
 
 
 def _set_db(items: list[FleetItem], db_path: str) -> None:
@@ -178,6 +138,7 @@ def run_batch(
     max_workers: Optional[int] = None,
     manifest: Optional[dict[str, WalletEntry]] = None,
     stop_event: Optional[threading.Event] = None,
+    on_started: Optional[Callable[[str], None]] = None,
 ) -> list[AgentResult]:
     """Run each agent once, concurrently. Crash-isolated: one config's failure
     becomes its own `AgentResult(status="error")` and never aborts the fleet.
@@ -188,6 +149,10 @@ def run_batch(
 
     `stop_event` (optional) is checked before each agent starts and forwarded to
     `run_fn` so a dashboard Stop can end in-flight runs between steps.
+
+    `on_started` (optional) is forwarded to `run_fn` and fired as soon as each
+    agent's run row exists, so a dashboard job can attach run ids while the
+    fleet is still trading.
     """
     if db_path is not None:
         _set_db(items, db_path)
@@ -199,6 +164,8 @@ def run_batch(
             kwargs["client"] = client
         if stop_event is not None:
             kwargs["stop_event"] = stop_event
+        if on_started is not None:
+            kwargs["on_started"] = on_started
         if not kwargs:
             return run_fn(cfg)
         try:

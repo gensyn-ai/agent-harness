@@ -298,7 +298,8 @@ class LaunchRunRequest(BaseModel):
 class LaunchBatchRequest(BaseModel):
     configs_dir: Optional[str] = None   # defaults to the settings configs dir
     names: Optional[list[str]] = None   # subset to launch (filename stems); None = whole dir
-    live: Optional[str] = None          # which config trades live (mode=live); None = all paper
+    # Configs that trade live. A string remains accepted for older dashboard clients.
+    live: Optional[str | list[str]] = None
     all_paper: bool = False             # ignored when `live` is set
     continuous: bool = False            # background launch only: True = watch daemon, False = one-shot
 
@@ -340,6 +341,7 @@ class JobInfo(BaseModel):
     status: str             # queued | running | idle | stopping | stopped | completed | failed | error
     run_id: Optional[str] = None        # latest wake's run (continuous jobs); the run for a one-shot
     run_ids: list[str] = []             # full ordered history of wake runs (continuous jobs only)
+    agent_names: list[str] = []         # fleet members this job owns (batch), else [label]
     error: Optional[str] = None
     last_wake_error: Optional[str] = None
     started_at: Optional[str] = None

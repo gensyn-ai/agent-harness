@@ -155,10 +155,8 @@ export function RosterBuilder({ onLaunched }: { onLaunched: () => void }) {
     const names = agents.map((a) => a.name.trim());
     if (names.some((n) => !n)) return "Every agent needs a name.";
     if (new Set(names).size !== names.length) return "Agent names must be unique.";
-    if (liveCount > 1)
-      return "At most one live trader is allowed for now — set the others to paper.";
     if (anyMainnetLive && !fleet.mainnetAck)
-      return "Tick “acknowledge real money” to run a live agent on mainnet.";
+      return "Tick “acknowledge real money” to run live agents on mainnet.";
     return null;
   }
 

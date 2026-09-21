@@ -990,6 +990,11 @@ export interface components {
              * @default []
              */
             run_ids: string[];
+            /**
+             * Agent Names
+             * @default []
+             */
+            agent_names: string[];
             /** Error */
             error?: string | null;
             /** Last Wake Error */

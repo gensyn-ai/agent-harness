@@ -28,7 +28,7 @@ export function Library() {
   const watch = useAsync<WatchStatus>(() => api.watchStatus(), [], 5000, "watch:status");
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [live, setLive] = useState<string>(""); // fleet live trader (must be among selected)
+  const [live, setLive] = useState<Set<string>>(new Set()); // live traders, all within selection
   const [continuous, setContinuous] = useState(false); // background launch: watch vs one-shot
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -41,25 +41,40 @@ export function Library() {
   const resolvedDir = list.data?.dir ?? dir;
   const validNames = useMemo(() => configs.filter((c) => c.valid).map((c) => c.name), [configs]);
   const selNames = Array.from(selected);
+  const liveNames = Array.from(live);
   const cfgOf = (name: string) => configs.find((c) => c.name === name);
   const isMainnet = (name: string) => !!name && cfgOf(name)?.network === "mainnet";
   // A mainnet live trader that hasn't acknowledged real money can't run (runner -> 422),
   // so block the launch up front rather than letting it error out.
   const blockedMainnet = (name: string) => isMainnet(name) && cfgOf(name)?.mainnet_ack !== true;
-  // Run `go` directly, unless `liveName` is a mainnet config — then gate on typed MAINNET.
-  function guardLive(liveName: string, go: () => void) {
-    if (isMainnet(liveName)) {
+  const blockedMainnetNames = liveNames.filter(blockedMainnet);
+  // Run `go` directly unless at least one selected live trader is on mainnet.
+  function guardLive(liveNames: string[], go: () => void) {
+    const mainnetNames = liveNames.filter(isMainnet);
+    if (mainnetNames.length > 0) {
       setConfirmText("");
-      setConfirm({ label: liveName, go });
+      setConfirm({ label: mainnetNames.join(", "), go });
     } else {
       go();
     }
   }
 
-  // The fleet live trader must stay within the current selection.
+  // Live traders must stay within the current fleet selection.
   useEffect(() => {
-    if (live && !selected.has(live)) setLive("");
-  }, [selected, live]);
+    setLive((current) => {
+      const next = new Set([...current].filter((name) => selected.has(name)));
+      return next.size === current.size ? current : next;
+    });
+  }, [selected]);
+
+  function toggleLive(name: string) {
+    setLive((current) => {
+      const next = new Set(current);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  }
 
   function toggle(name: string) {
     setSelected((s) => {
@@ -208,23 +223,41 @@ export function Library() {
 
       {configs.length > 0 ? (
         <div className="toolbar" style={{ marginTop: 12 }}>
-          <div className="field" style={{ marginBottom: 0, minWidth: 240 }}>
-            <label>Live trader (real funds)</label>
-            <select
-              value={live}
-              disabled={selNames.length === 0}
-              onChange={(e) => setLive(e.target.value)}
-              title="At most one agent can trade live on the shared wallet; the rest run paper."
-            >
-              <option value="">none — all paper</option>
-              {configs
-                .filter((c) => c.valid && selected.has(c.name))
-                .map((c) => (
-                  <option key={c.name} value={c.name}>
-                    {c.name} (live trade{c.network === "mainnet" ? " · MAINNET" : ""})
-                  </option>
-                ))}
-            </select>
+          <div className="field" style={{ marginBottom: 0, minWidth: 280 }}>
+            <label>Live traders (real funds)</label>
+            {selNames.length === 0 ? (
+              <span className="muted">Select fleet configs first.</span>
+            ) : (
+              <div
+                className="card"
+                style={{ padding: 10, display: "grid", gap: 7 }}
+                title="Selected agents trade real funds. Wallet writes are queued to prevent nonce collisions."
+              >
+                {configs
+                  .filter((c) => c.valid && selected.has(c.name))
+                  .map((c) => (
+                    <label
+                      key={c.name}
+                      style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 13 }}
+                    >
+                      <input
+                        type="checkbox"
+                        style={{ width: "auto", boxShadow: "none" }}
+                        checked={live.has(c.name)}
+                        onChange={() => toggleLive(c.name)}
+                      />
+                      <span className="mono">{c.name}</span>
+                      <span className="muted">
+                        {c.network === "mainnet" ? "MAINNET · real money" : "live trade"}
+                      </span>
+                    </label>
+                  ))}
+              </div>
+            )}
+            <span className="field-hint">
+              Choose any number. Unchecked agents run in paper mode. Live orders share the
+              configured wallet and execute one at a time.
+            </span>
           </div>
           <label
             className="muted"
@@ -241,17 +274,17 @@ export function Library() {
           </label>
           <span className="spacer" />
           <button
-            className={live && isMainnet(live) ? "btn btn-danger" : "btn btn-primary"}
-            disabled={busy || selNames.length === 0 || blockedMainnet(live)}
+            className={liveNames.some(isMainnet) ? "btn btn-danger" : "btn btn-primary"}
+            disabled={busy || selNames.length === 0 || blockedMainnetNames.length > 0}
             title={
-              blockedMainnet(live)
-                ? "This mainnet config needs mainnet_ack: true — edit it and tick the acknowledgement."
-                : "Run the checked configs in parallel, once each, in-process. The chosen live trader trades for real; everyone else paper."
+              blockedMainnetNames.length > 0
+                ? "Every mainnet live config needs mainnet_ack: true — edit and acknowledge them."
+                : "Run the checked configs in parallel. Selected live traders use real funds; unchecked agents run paper."
             }
             onClick={() =>
-              guardLive(live, () =>
+              guardLive(liveNames, () =>
                 run(
-                  () => api.launchBatch(resolvedDir, selNames, live || null),
+                  () => api.launchBatch(resolvedDir, selNames, liveNames),
                   (j) =>
                     // The fleet reports on Live from here on — follow it there.
                     navigate("/live", {
@@ -266,21 +299,26 @@ export function Library() {
             {busy ? "Launching…" : `Launch Fleet (${selNames.length})`}
           </button>
           <button
-            className={live && isMainnet(live) ? "btn btn-danger" : "btn"}
-            disabled={busy || selNames.length === 0 || blockedMainnet(live) || !!watch.data?.running}
+            className={liveNames.some(isMainnet) ? "btn btn-danger" : "btn"}
+            disabled={
+              busy ||
+              selNames.length === 0 ||
+              blockedMainnetNames.length > 0 ||
+              !!watch.data?.running
+            }
             title={
               watch.data?.running
                 ? "A background fleet is already running — stop it first."
-                : blockedMainnet(live)
-                  ? "This mainnet config needs mainnet_ack: true — edit it and tick the acknowledgement."
+                : blockedMainnetNames.length > 0
+                  ? "Every mainnet live config needs mainnet_ack: true — edit and acknowledge them."
                   : continuous
                     ? "Run the checked configs continuously as a detached daemon (survives a dashboard restart) until stopped."
                     : "Run the checked configs once as a detached daemon (survives a dashboard restart), then exit."
             }
             onClick={() =>
-              guardLive(live, () =>
+              guardLive(liveNames, () =>
                 run(
-                  () => api.launchBackground(resolvedDir, selNames, live || null, continuous),
+                  () => api.launchBackground(resolvedDir, selNames, liveNames, continuous),
                   () =>
                     navigate("/live", {
                       state: {
@@ -293,9 +331,10 @@ export function Library() {
           >
             {busy ? "Launching…" : `Launch Fleet in Background (${selNames.length})`}
           </button>
-          {blockedMainnet(live) ? (
+          {blockedMainnetNames.length > 0 ? (
             <span className="neg" style={{ fontSize: 12 }}>
-              {live} needs <span className="mono">mainnet_ack</span> — edit &amp; acknowledge.
+              {blockedMainnetNames.join(", ")} need <span className="mono">mainnet_ack</span> —
+              edit &amp; acknowledge.
             </span>
           ) : null}
         </div>
@@ -334,8 +373,9 @@ export function Library() {
           <div className="card modal" onClick={(e) => e.stopPropagation()}>
             <h3 className="neg">⚠ Real-money mainnet trade</h3>
             <p>
-              <span className="mono">{confirm.label}</span> is a <b>mainnet</b> config. Launching it
-              live trades <b>REAL money</b>. The config must have <span className="mono">mainnet_ack: true</span>{" "}
+              <span className="mono">{confirm.label}</span> includes <b>mainnet</b> live traders.
+              Launching them trades <b>REAL money</b>. Every config must have{" "}
+              <span className="mono">mainnet_ack: true</span>{" "}
               and the sidecar must run with <span className="mono">ALLOW_MAINNET=1</span>, or the run
               is blocked.
             </p>

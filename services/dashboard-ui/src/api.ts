@@ -131,7 +131,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ config, continuous }),
     }),
-  launchBatch: (configs_dir: string | null, names?: string[], live?: string | null) =>
+  launchBatch: (configs_dir: string | null, names?: string[], live?: string[] | null) =>
     http<JobInfo>("/batch/launch", {
       method: "POST",
       body: JSON.stringify({ configs_dir, names: names ?? null, live: live ?? null }),
@@ -163,7 +163,7 @@ export const api = {
   launchBackground: (
     configs_dir: string | null,
     names: string[],
-    live: string | null,
+    live: string[] | null,
     continuous: boolean,
   ) =>
     http<WatchStatus>("/watch/start", {

@@ -22,7 +22,14 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def create_job(kind: str, label: str, *, mode: Optional[str] = None, status: str = "queued") -> str:
+def create_job(
+    kind: str,
+    label: str,
+    *,
+    mode: Optional[str] = None,
+    status: str = "queued",
+    agent_names: Optional[list[str]] = None,
+) -> str:
     job_id = uuid.uuid4().hex
     with _LOCK:
         _JOBS[job_id] = {
@@ -33,6 +40,7 @@ def create_job(kind: str, label: str, *, mode: Optional[str] = None, status: str
             "status": status,
             "run_id": None,
             "run_ids": [],
+            "agent_names": list(agent_names or []),
             "error": None,
             "last_wake_error": None,
             "started_at": _now(),
@@ -58,7 +66,8 @@ def record_run(job_id: str, run_id: str) -> None:
         j = _JOBS.get(job_id)
         if j is not None:
             j["run_id"] = run_id
-            j["run_ids"].append(run_id)
+            if run_id not in j["run_ids"]:
+                j["run_ids"].append(run_id)
 
 
 def get_job(job_id: str) -> Optional[dict]:

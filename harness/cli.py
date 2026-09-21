@@ -379,7 +379,7 @@ def _cmd_run_batch(args: argparse.Namespace) -> int:
         print("run-batch: --configs-dir or --config is required", file=sys.stderr)
         return EXIT_CONFIG
 
-    # Load + validate the fleet and enforce the single-wallet invariant up front.
+    # Load + validate the fleet and resolve its live/paper selection up front.
     # Explicit --config paths (a chosen subset) take precedence over --configs-dir.
     try:
         if args.configs:
@@ -397,7 +397,7 @@ def _cmd_run_batch(args: argparse.Namespace) -> int:
         return EXIT_CONFIG
 
     live = [label for label, cfg in items if is_live_mode(cfg.mode)]
-    live_desc = live[0] if live else "(none — all paper)"
+    live_desc = ", ".join(live) if live else "(none — all paper)"
     fleet_desc = ", ".join(f"{label}[{cfg.scaffold.archetype}/{cfg.mode}]" for label, cfg in items)
 
     # The fleet source, forwarded verbatim when a daemon re-spawns its --foreground body:
@@ -415,7 +415,9 @@ def _cmd_run_batch(args: argparse.Namespace) -> int:
         if args.all_paper:
             argv.append("--all-paper")
         if args.live is not None:
-            argv += ["--live", args.live]
+            live_names = [args.live] if isinstance(args.live, str) else args.live
+            for live_name in live_names:
+                argv += ["--live", live_name]
         if args.max_cycles is not None:
             argv += ["--max-cycles", str(args.max_cycles)]
         return argv
@@ -941,7 +943,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     pb = sub.add_parser(
         "run-batch",
-        help="run a fleet of configs in parallel (one shared wallet; <=1 live, rest paper)",
+        help="run a fleet of configs in parallel (multiple agents may trade live)",
     )
     pb.add_argument("--configs-dir", dest="configs_dir", help="dir of YAML configs (the fleet)")
     pb.add_argument(
@@ -954,8 +956,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="force every agent to paper mode (cautious: nobody trades live)",
     )
     pb.add_argument(
-        "--live", default=None,
-        help="config (filename stem) that trades live (mode=live); all others run paper",
+        "--live", action="append", default=None,
+        help="config (filename stem) that trades live; repeat for multiple agents; all others paper",
     )
     pb.add_argument(
         "--max-workers", type=int, default=None, dest="max_workers",

@@ -278,7 +278,13 @@ def launch_run(req: LaunchRunRequest, settings: Settings = Depends(get_settings)
             # Continuous: keep a long-running watcher up (one normal run per wake).
             # In-process thread + a stop Event; the job stays "running" (so it also
             # counts toward the <=1-live-trader guard) until stopped or it errors.
-            job_id = jobs.create_job("watch", config.agent.name, mode=config.mode, status="running")
+            job_id = jobs.create_job(
+                "watch",
+                config.agent.name,
+                mode=config.mode,
+                status="running",
+                agent_names=[config.agent.name],
+            )
             stop = threading.Event()
             wake = threading.Event()
             jobs.register_stop(job_id, stop)
@@ -314,7 +320,13 @@ def launch_run(req: LaunchRunRequest, settings: Settings = Depends(get_settings)
             threading.Thread(target=_work, name=f"watch-{job_id}", daemon=True).start()
             return job_id
 
-        job_id = jobs.create_job("run", config.agent.name, mode=config.mode, status="running")
+        job_id = jobs.create_job(
+            "run",
+            config.agent.name,
+            mode=config.mode,
+            status="running",
+            agent_names=[config.agent.name],
+        )
         stop = threading.Event()
         jobs.register_stop(job_id, stop)
 
@@ -338,15 +350,10 @@ def launch_run(req: LaunchRunRequest, settings: Settings = Depends(get_settings)
         threading.Thread(target=_work, name=f"launch-{job_id}", daemon=True).start()
         return job_id
 
-    # Enforce <=1 live trader: serialize the check + start for live launches.
+    # Serialize launch against sidecar start/stop/network switching. Multiple live agents
+    # are allowed; the sidecar serializes their wallet mutations.
     if config.mode == "live":
         with jobs.LIVE_LOCK:
-            if _live_active(settings.db_path):
-                raise HTTPException(
-                    status_code=409,
-                    detail="a live run is already in progress; only one live "
-                    "trader is allowed on the shared wallet",
-                )
             job_id = _spawn()
     else:
         job_id = _spawn()
@@ -360,7 +367,7 @@ def launch_batch(req: LaunchBatchRequest, settings: Settings = Depends(get_setti
         items = _build_fleet_items(configs_dir, req.names)
         if not items:
             raise batch.BatchError("no configs selected")
-        # The dashboard model: pick one live trader (or none = all paper).
+        # The dashboard can select any number of live traders (or none = all paper).
         batch.resolve_modes(items, all_paper=(req.live is None), live=req.live)
         for _, cfg in items:
             _reject_unacked_mainnet(cfg)
@@ -372,22 +379,34 @@ def launch_batch(req: LaunchBatchRequest, settings: Settings = Depends(get_setti
     except Exception as e:  # noqa: BLE001 — config load/validation errors
         raise HTTPException(status_code=400, detail=f"{type(e).__name__}: {e}")
 
-    has_live = req.live is not None
+    has_live = bool(req.live)
 
     def _spawn() -> str:
         label = Path(configs_dir).name
         job_id = jobs.create_job(
-            "batch", label, mode="live" if has_live else "paper", status="running"
+            "batch",
+            label,
+            mode="live" if has_live else "paper",
+            status="running",
+            agent_names=[cfg.agent.name for _, cfg in items],
         )
         stop = threading.Event()
         jobs.register_stop(job_id, stop)
 
         def _work() -> None:
             try:
+                def _on_started(run_id: str) -> None:
+                    # Attach each agent as soon as its run row exists — otherwise the Live
+                    # page treats in-flight fleet members as "orphaned" until the whole
+                    # batch returns.
+                    jobs.record_run(job_id, run_id)
+
                 results = batch.run_batch(
-                    items, db_path=settings.db_path, stop_event=stop
+                    items,
+                    db_path=settings.db_path,
+                    stop_event=stop,
+                    on_started=_on_started,
                 )
-                # Surface the last run id when the fleet only ran one agent (common UI path).
                 for r in results:
                     if r.run_id:
                         jobs.record_run(job_id, r.run_id)
@@ -417,12 +436,6 @@ def launch_batch(req: LaunchBatchRequest, settings: Settings = Depends(get_setti
 
     if has_live:
         with jobs.LIVE_LOCK:
-            if _live_active(settings.db_path):
-                raise HTTPException(
-                    status_code=409,
-                    detail="a live run is already in progress; only one live "
-                    "trader is allowed on the shared wallet",
-                )
             job_id = _spawn()
     else:
         job_id = _spawn()
@@ -476,7 +489,10 @@ def _find_alive_job_for_run(run_id: str, agent_name: str | None = None) -> dict 
             return j
     if agent_name:
         for j in jobs.list_jobs():
-            if not j.get("finished_at") and j.get("label") == agent_name:
+            if j.get("finished_at"):
+                continue
+            names = j.get("agent_names") or []
+            if j.get("label") == agent_name or agent_name in names:
                 return j
     return None
 
@@ -717,7 +733,7 @@ def watch_start(
 
     pid_file, log_file = _batch_pid_log(settings)
     marker = _live_marker(settings.db_path)
-    has_live = req.live is not None
+    has_live = bool(req.live)
     argv = [
         sys.executable, "-m", "harness.cli", "run-batch",
         "--watch" if req.continuous else "--background", "--foreground",
@@ -729,8 +745,10 @@ def watch_start(
             argv += ["--config", str(_resolve_in_dir(configs_dir, n))]
     else:
         argv += ["--configs-dir", configs_dir]
-    if req.live is not None:
-        argv += ["--live", req.live]
+    if req.live:
+        live_names = [req.live] if isinstance(req.live, str) else req.live
+        for live_name in live_names:
+            argv += ["--live", live_name]
     else:
         argv.append("--all-paper")
 
@@ -746,15 +764,10 @@ def watch_start(
             marker.unlink(missing_ok=True)
         return started
 
-    # A live fleet must obey the shared-wallet invariant: serialize the check+start.
+    # Serialize launch against sidecar start/stop/network switching. Wallet writes from
+    # the fleet itself are serialized inside the sidecar.
     if has_live:
         with jobs.LIVE_LOCK:
-            if _live_active(settings.db_path):
-                raise HTTPException(
-                    status_code=409,
-                    detail="a live run is already in progress; only one live "
-                    "trader is allowed on the shared wallet",
-                )
             pid = _start()
     else:
         pid = _start()

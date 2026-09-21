@@ -449,8 +449,8 @@ export function ConfigureLaunch() {
       <p className="subtitle">
         Build an agent config, validate it, optionally save it to the library, and launch it.
         Pick a <b>network</b> (testnet / mainnet) and a <b>mode</b> (paper simulation / live real
-        trade) — four combinations, with mainnet+live spending real money. One live trader at a
-        time on the shared wallet.
+        trade) — four combinations, with mainnet+live spending real money. Multiple live agents
+        may share the wallet; their on-chain writes execute one at a time.
       </p>
 
       <div className="field" style={{ maxWidth: 360 }}>
