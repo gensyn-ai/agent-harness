@@ -531,3 +531,67 @@ def test_run_aborts_on_network_mismatch():
     llm = MockLLMClient(responses=['{"action":"hold","reasoning":"x"}'])
     with pytest.raises(runner.NetworkMismatchError):
         runner.run(cfg, client=client, llm=llm, repo=repo)
+
+
+def test_closed_market_is_one_rejection_not_a_retry_loop():
+    cfg = _paper_config()
+    cfg.scaffold.params["max_steps"] = 4
+    cfg.risk.max_buys = 10
+    repo = Repository(make_engine(":memory:"))
+
+    class ClosedOnFetch(MockDelphiClient):
+        def get_market(self, market_id, *, with_prices=True):
+            m = super().get_market(market_id, with_prices=with_prices)
+            return m.model_copy(update={"status": "closed"})
+
+    result = runner.run(
+        cfg,
+        client=ClosedOnFetch(),
+        llm=MockLLMClient(
+            responses=[
+                example_buy_decision(MOCK_MARKET, 0, 5.0),
+                example_buy_decision(MOCK_MARKET, 0, 5.0),
+                example_buy_decision(MOCK_MARKET, 0, 5.0),
+            ]
+        ),
+        repo=repo,
+    )
+    traj = repo.get_trajectory(result.run_id)
+    codes = [(s.get("action_result_json") or {}).get("policy_code") for s in traj["steps"]]
+    assert codes.count("market_not_open") == 1
+    assert sum(t["status"] == "rejected" for t in traj["trades"]) == 1
+
+
+def test_session_buy_cap_does_not_reset_across_evaluations():
+    cfg = _paper_config()
+    cfg.risk.max_buys = 10
+    cfg.risk.max_session_buys = 1
+    cfg.scaffold.params["max_steps"] = 1
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+    session = "sess-fixed"
+
+    first = runner.run(
+        cfg,
+        client=client,
+        llm=MockLLMClient(responses=[example_buy_decision(MOCK_MARKET, 0, 5.0)]),
+        repo=repo,
+        session_id=session,
+        wake_reason="startup",
+        cycle_idx=1,
+    )
+    second = runner.run(
+        cfg,
+        client=client,
+        llm=MockLLMClient(responses=[example_buy_decision(OTHER_MARKET, 0, 5.0)]),
+        repo=repo,
+        session_id=session,
+        wake_reason="timer",
+        cycle_idx=2,
+    )
+    assert first.trades == 1
+    assert second.trades == 0
+    assert any("max_session_buys" in n for n in second.notes)
+    traj = repo.get_trajectory(first.run_id)
+    assert traj["run"]["session_id"] == session
+    assert traj["run"]["wake_reason"] == "startup"

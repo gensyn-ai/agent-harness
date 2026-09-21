@@ -1,5 +1,6 @@
 import threading
 import time
+import uuid
 from typing import Any, Callable, Optional
 
 from harness import runner
@@ -125,6 +126,42 @@ def _wait_between_polls(
             sleep(slice_s)
 
 
+def _wake_key(reason: str, moved_id: Optional[str] = None) -> str:
+    if reason.startswith("startup"):
+        return "startup"
+    if reason.startswith("manual"):
+        return "manual"
+    if moved_id:
+        return f"price:{moved_id}"
+    if "timer" in reason:
+        return "timer"
+    return reason[:80]
+
+
+def _session_cap_reason(
+    config: HarnessConfig,
+    *,
+    repo: Optional[Repository],
+    session_id: str,
+    evaluations_done: int,
+    elapsed_s: float,
+    cycle_cap: Optional[int],
+) -> Optional[str]:
+    """Return a stop note when a session-level count or clock is exhausted."""
+    if cycle_cap is not None and evaluations_done >= cycle_cap:
+        return f"stopped: max_cycles ({cycle_cap}) reached"
+    runtime = config.watch.max_runtime_seconds
+    if runtime is not None and elapsed_s >= runtime:
+        return f"stopped: max_runtime_seconds ({runtime}) reached"
+    if not isinstance(repo, Repository) or not session_id:
+        return None
+    stats = repo.session_stats(session_id)
+    buy_cap = config.risk.max_session_buys
+    if buy_cap >= 0 and stats["filled_buys"] >= buy_cap:
+        return f"stopped: max_session_buys ({buy_cap}) reached"
+    return None
+
+
 def watch(
     config: HarnessConfig,
     *,
@@ -167,22 +204,37 @@ def watch(
         client = HttpDelphiClient(base_url=base_url)
 
     cap = max_cycles if max_cycles is not None else config.watch.max_cycles
+    session_id = uuid.uuid4().hex
+    session_started = monotonic()
+    cycle_idx = 0
+    cooldown = max(0, int(config.watch.min_wake_interval_seconds or 0))
 
     results: list[RunResult] = []
     state: dict[str, Any] = {}  # holds monitored/baseline/last_eval (mutated by _run_once)
 
-    def _run_once(reason: str) -> None:
-        _log(f"waking — {reason}")
+    def _run_once(reason: str, *, moved_id: Optional[str] = None) -> None:
+        nonlocal cycle_idx
+        cycle_idx += 1
+        wake_reason = _wake_key(reason, moved_id)
+        _log(f"waking — {reason} (session={session_id[:8]} cycle={cycle_idx})")
         # Forward the stop event INTO the evaluation: a wake can run many steps
         # (max_steps=-1 by default), so without this a stop request sits unseen
         # until the whole evaluation finishes instead of ending it between steps.
-        result = run_fn(config, client=client, llm=llm, repo=repo, stop_event=stop_event)
+        result = run_fn(
+            config,
+            client=client,
+            llm=llm,
+            repo=repo,
+            stop_event=stop_event,
+            session_id=session_id,
+            wake_reason=wake_reason,
+            cycle_idx=cycle_idx,
+        )
         results.append(result)
-        # Surface why a wake failed (e.g. a 429) 
-        reason = f" — {result.error}" if result.status != "completed" and result.error else ""
+        suffix = f" — {result.error}" if result.status != "completed" and result.error else ""
         _log(
             f"run {result.run_id} {result.status} "
-            f"(trades={result.trades}, evaluations={len(results)}){reason}"
+            f"(trades={result.trades}, evaluations={len(results)}){suffix}"
         )
         # Positions and the open top-N can change after a trade — re-derive.
         state["monitored"], state["baseline"] = _snapshot_selected(config, client)
@@ -198,28 +250,66 @@ def watch(
             repo = Repository.from_sqlite(config.logging.sqlite_path)
 
         state["monitored"], state["baseline"] = _snapshot_selected(config, client)
-        state["last_eval"] = monotonic()
+        state["last_eval"] = None  # cooldown starts only after a completed evaluation
         _log(
-            f"started — monitoring {len(state['monitored'])} market(s); "
-            f"move>={config.watch.price_move_points} or timer>={config.watch.timer_seconds}s"
+            f"started — session={session_id[:8]} monitoring {len(state['monitored'])} market(s); "
+            f"move>={config.watch.price_move_points} or timer>={config.watch.timer_seconds}s; "
+            f"cooldown>={cooldown}s"
         )
 
         def _stopping() -> bool:
             return stop_event is not None and stop_event.is_set()
 
+        def _should_stop_session() -> Optional[str]:
+            return _session_cap_reason(
+                config,
+                repo=repo if isinstance(repo, Repository) else None,
+                session_id=session_id,
+                evaluations_done=len(results),
+                elapsed_s=monotonic() - session_started,
+                cycle_cap=cap,
+            )
+
         if config.watch.evaluate_on_start and not _stopping():
             _run_once("startup")  # outside the try below: first eval fails fast
+            stop_note = _should_stop_session()
+            if stop_note:
+                _log(stop_note)
+                return results
 
         while (cap is None or len(results) < cap) and not _stopping():
+            stop_note = _should_stop_session()
+            if stop_note:
+                _log(stop_note)
+                break
+
+            last_eval = state.get("last_eval")
+            remaining_cooldown = 0.0
+            if last_eval is not None and cooldown > 0:
+                remaining_cooldown = max(0.0, cooldown - (monotonic() - last_eval))
+            wait_s = config.watch.poll_interval_seconds
+            if remaining_cooldown > 0:
+                wait_s = min(wait_s, remaining_cooldown)
+
             _wait_between_polls(
-                config.watch.poll_interval_seconds,
+                wait_s,
                 stop_event=stop_event,
-                wake_event=wake_event,
+                # Ignore manual wake during cooldown so the event stays set until it can run.
+                wake_event=None if remaining_cooldown > 0 else wake_event,
                 sleep=sleep,
                 monotonic=monotonic,
             )
             if _stopping():
                 break  # stop set during the wait -> shut down
+
+            last_eval = state.get("last_eval")
+            in_cooldown = (
+                last_eval is not None
+                and cooldown > 0
+                and (monotonic() - last_eval) < cooldown
+            )
+            if in_cooldown:
+                continue
 
             # A manual wake forces an evaluation now, independent of move/timer.
             forced = wake_event is not None and wake_event.is_set()
@@ -228,7 +318,8 @@ def watch(
 
             current = _read_prices(client, state["monitored"])
             moved_id = _moved(state["baseline"], current, config.watch.price_move_points)
-            elapsed = monotonic() - state["last_eval"]
+            anchor = last_eval if last_eval is not None else session_started
+            elapsed = monotonic() - anchor
             timer = elapsed >= config.watch.timer_seconds
 
             if not (forced or moved_id or timer):
@@ -242,10 +333,10 @@ def watch(
                 else f"{int(elapsed)}s timer"
             )
             if not results:
-                _run_once(reason)  # still the first eval — fail fast
+                _run_once(reason, moved_id=moved_id)  # still the first eval — fail fast
                 continue
             try:
-                _run_once(reason)
+                _run_once(reason, moved_id=moved_id)
             except DelphiError as e:  # transient sidecar/chain blip — keep watching
                 _log(f"evaluation skipped — transient error: {e}")
 

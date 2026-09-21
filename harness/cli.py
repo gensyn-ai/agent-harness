@@ -5,7 +5,7 @@ import sys
 from typing import Optional
 
 from harness import settlement
-from harness.config import ConfigError, HarnessConfig, is_live_mode, load_config
+from harness.config import ConfigError, HarnessConfig, assert_continuous_session_bounds, is_live_mode, load_config
 
 EXIT_OK = 0
 EXIT_RUNTIME = 1
@@ -274,6 +274,7 @@ def _cmd_watch(args: argparse.Namespace) -> int:
         return EXIT_CONFIG
     try:
         config = load_config(args.config)
+        assert_continuous_session_bounds(config)
     except ConfigError as e:
         print(f"config error:\n{e}", file=sys.stderr)
         return EXIT_CONFIG
@@ -399,6 +400,14 @@ def _cmd_run_batch(args: argparse.Namespace) -> int:
     live = [label for label, cfg in items if is_live_mode(cfg.mode)]
     live_desc = ", ".join(live) if live else "(none — all paper)"
     fleet_desc = ", ".join(f"{label}[{cfg.scaffold.archetype}/{cfg.mode}]" for label, cfg in items)
+
+    if args.watch:
+        try:
+            for _, cfg in items:
+                assert_continuous_session_bounds(cfg)
+        except ConfigError as e:
+            print(f"config error:\n{e}", file=sys.stderr)
+            return EXIT_CONFIG
 
     # The fleet source, forwarded verbatim when a daemon re-spawns its --foreground body:
     # the chosen subset of paths if given, else the whole directory.

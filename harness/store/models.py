@@ -49,6 +49,10 @@ class Run(SQLModel, table=True):
     final_pnl_usdc: Optional[float] = None
     error: Optional[str] = None
     tags_json: Optional[list[str]] = Field(default=None, sa_column=Column(JSON))
+    # Continuous-session identity (nullable for one-shot / pre-migration rows).
+    session_id: Optional[str] = Field(default=None, index=True)
+    wake_reason: Optional[str] = None
+    cycle_idx: Optional[int] = None
 
 
 class Step(SQLModel, table=True):

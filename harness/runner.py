@@ -69,6 +69,32 @@ def _market_by_id(markets: list[Market], market_id: str) -> Optional[Market]:
     return None
 
 
+def _market_is_open(market: Market) -> bool:
+    return (market.status or "open").lower() == "open"
+
+
+def _is_market_not_open_error(err: str | None) -> bool:
+    if not err:
+        return False
+    compact = err.lower().replace("_", "")
+    return "marketnotopen" in compact or "market is not open" in compact
+
+
+def _refresh_open_market(
+    client: DelphiClientProtocol, market: Market
+) -> tuple[Optional[Market], Optional[str]]:
+    """Re-read status before a buy. Closed / missing markets are not actionable."""
+    try:
+        fresh = client.get_market(market.id, with_prices=True)
+    except DelphiError as e:
+        if _is_market_not_open_error(f"{e.code}: {e.message}"):
+            return None, "market is not open"
+        raise
+    if not _market_is_open(fresh):
+        return None, f"market status is {fresh.status or 'unknown'}"
+    return fresh, None
+
+
 def _outcome_label(market: Market, outcome_idx: Optional[int]) -> Optional[str]:
     """The named outcome (e.g. "Yes") for an index, or None if metadata is absent."""
     outcomes = market.outcomes or []
@@ -156,6 +182,9 @@ def run(
     repo: Optional[Repository] = None,
     stop_event: Optional[threading.Event] = None,
     on_started: Optional[Callable[[str], None]] = None,
+    session_id: Optional[str] = None,
+    wake_reason: Optional[str] = None,
+    cycle_idx: Optional[int] = None,
 ) -> RunResult:
     model_identifier = config.model.resolve_model_identifier()
 
@@ -216,6 +245,9 @@ def run(
             model_identifier,
             wallet_address=health.wallet_address,
             starting_capital_usdc=starting_capital,
+            session_id=session_id,
+            wake_reason=wake_reason,
+            cycle_idx=cycle_idx,
         )
         if on_started is not None:
             try:
@@ -281,6 +313,7 @@ def run(
         max_steps = int(config.scaffold.params.get("max_steps", 20))
         buys_done = 0
         sells_done = 0
+        skipped_closed: set[str] = set()
         status = "completed"
         interrupted: Optional[str] = None  # transient provider failure after partial progress
 
@@ -300,6 +333,12 @@ def run(
                 if stop_reason:
                     notes.append(stop_reason)
                     break
+                session_stop = _session_caps_stop_reason(
+                    config, repo=repo, session_id=session_id, wake_buys_done=buys_done
+                )
+                if session_stop:
+                    notes.append(session_stop)
+                    break
 
                 # OBSERVE. Once this evaluation's buy budget is exhausted, only show held
                 # markets: new opportunities are not actionable, and continuing to advertise
@@ -308,10 +347,17 @@ def run(
                     config.risk.max_buys >= 0 and buys_done >= config.risk.max_buys
                 )
                 markets = [] if buys_exhausted else scaffold.select_markets(client)
+                markets = [m for m in markets if _market_is_open(m)]
                 # Always observe markets the agent already holds, even if they fall outside
                 # the scaffold's top-N selection, so it can assess (e.g. hold) existing
                 # positions instead of being blind to them.
                 markets = _include_held_markets(client, markets, portfolio)
+                held_ids = portfolio.open_market_ids()
+                markets = [
+                    m
+                    for m in markets
+                    if m.id.lower() in held_ids or m.id.lower() not in skipped_closed
+                ]
                 if config.mode == "live":
                     # Re-probe the chain each step — and re-assert the network, so a sidecar
                     # restarted out-of-band onto a different chain mid-run can't keep trading
@@ -536,26 +582,19 @@ def run(
                                 + (f" tx={fill.tx_hash}" if fill.tx_hash else " (paper)")
                             )
                 else:
-                    current_pos_usdc = portfolio.market_invested(market.id)
-                    rr = risk.enforce(
-                        decision,
-                        config,
-                        available_usdc=available_usdc,
-                        current_position_usdc=current_pos_usdc,
-                        buys_done=buys_done,
-                        current_open_markets=len(portfolio.open_market_ids()),
-                        target_market_is_open=market.id.lower() in portfolio.open_market_ids(),
-                    )
-                    if not rr.approved:
+                    closed_reason = None
+                    if market.id.lower() in skipped_closed:
+                        closed_reason = "market is not open"
+                    else:
+                        fresh, closed_reason = _refresh_open_market(client, market)
+                        if fresh is not None:
+                            market = fresh
+                    if closed_reason:
+                        skipped_closed.add(market.id.lower())
                         action_result = {
                             "status": "rejected",
-                            "reason": rr.reason,
-                            "policy_code": rr.code,
-                        }
-                        stop_after_policy_rejection = rr.code in {
-                            "max_buys",
-                            "max_open_markets",
-                            "no_room",
+                            "reason": closed_reason,
+                            "policy_code": "market_not_open",
                         }
                         trade_row = {
                             "market_address": market.id,
@@ -572,53 +611,117 @@ def run(
                             "simulated": config.mode == "paper",
                             "tx_hash": None,
                             "status": "rejected",
-                            "error": rr.reason,
+                            "error": closed_reason,
                         }
                     else:
-                        fill = _execute_buy(
-                            executor, client, market, decision.outcome_idx, rr
+                        current_pos_usdc = portfolio.market_invested(market.id)
+                        rr = risk.enforce(
+                            decision,
+                            config,
+                            available_usdc=available_usdc,
+                            current_position_usdc=current_pos_usdc,
+                            buys_done=buys_done,
+                            current_open_markets=len(portfolio.open_market_ids()),
+                            target_market_is_open=market.id.lower() in portfolio.open_market_ids(),
                         )
-                        tx_hash = fill.tx_hash
-                        action_result = {
-                            "status": "filled" if fill.ok else "failed",
-                            "shares": fill.shares,
-                            "fill_usdc": fill.fill_usdc,
-                            "quoted_usdc": fill.quoted_usdc,
-                            "tx_hash": fill.tx_hash,
-                            "approval_tx_hash": fill.approval_tx_hash,
-                            "error": fill.error,
-                            "approved_size_usdc": rr.size_usdc,
-                        }
-                        trade_row = {
-                            "market_address": market.id,
-                            "market_question": market.question,
-                            "outcome_idx": decision.outcome_idx,
-                            "outcome_label": _outcome_label(market, decision.outcome_idx),
-                            "market_url": market.market_url,
-                            "side": "buy",
-                            "shares": fill.shares,
-                            "quoted_usdc": fill.quoted_usdc,
-                            "fill_usdc": fill.fill_usdc,
-                            "slippage_pct": rr.slippage_pct,
-                            "mode": config.mode,
-                            "simulated": fill.simulated,
-                            "tx_hash": fill.tx_hash,
-                            "status": "filled" if fill.ok else "failed",
-                            "error": fill.error,
-                        }
-                        if fill.ok:
-                            buys_done += 1
-                            label = _outcome_label(market, decision.outcome_idx)
-                            mkt_desc = f'"{market.question}"' if market.question else market.id
-                            oc_desc = f"outcome {decision.outcome_idx}" + (
-                                f' "{label}"' if label else ""
+                        if not rr.approved:
+                            action_result = {
+                                "status": "rejected",
+                                "reason": rr.reason,
+                                "policy_code": rr.code,
+                            }
+                            stop_after_policy_rejection = rr.code in {
+                                "max_buys",
+                                "max_open_markets",
+                                "no_room",
+                            }
+                            trade_row = {
+                                "market_address": market.id,
+                                "market_question": market.question,
+                                "outcome_idx": decision.outcome_idx,
+                                "outcome_label": _outcome_label(market, decision.outcome_idx),
+                                "market_url": market.market_url,
+                                "side": "buy",
+                                "shares": 0.0,
+                                "quoted_usdc": None,
+                                "fill_usdc": None,
+                                "slippage_pct": config.risk.slippage_pct,
+                                "mode": config.mode,
+                                "simulated": config.mode == "paper",
+                                "tx_hash": None,
+                                "status": "rejected",
+                                "error": rr.reason,
+                            }
+                        else:
+                            fill = _execute_buy(
+                                executor, client, market, decision.outcome_idx, rr
                             )
-                            notes.append(
-                                f"step {step_idx}: bought {fill.shares:.4f} sh of "
-                                f"{mkt_desc} {oc_desc} for "
-                                f"{fill.fill_usdc:.4f} USDC"
-                                + (f" tx={fill.tx_hash}" if fill.tx_hash else " (paper)")
-                            )
+                            tx_hash = fill.tx_hash
+                            if not fill.ok and _is_market_not_open_error(fill.error):
+                                skipped_closed.add(market.id.lower())
+                                action_result = {
+                                    "status": "rejected",
+                                    "reason": fill.error,
+                                    "policy_code": "market_not_open",
+                                }
+                                trade_row = {
+                                    "market_address": market.id,
+                                    "market_question": market.question,
+                                    "outcome_idx": decision.outcome_idx,
+                                    "outcome_label": _outcome_label(market, decision.outcome_idx),
+                                    "market_url": market.market_url,
+                                    "side": "buy",
+                                    "shares": 0.0,
+                                    "quoted_usdc": None,
+                                    "fill_usdc": None,
+                                    "slippage_pct": config.risk.slippage_pct,
+                                    "mode": config.mode,
+                                    "simulated": config.mode == "paper",
+                                    "tx_hash": None,
+                                    "status": "rejected",
+                                    "error": fill.error,
+                                }
+                            else:
+                                action_result = {
+                                    "status": "filled" if fill.ok else "failed",
+                                    "shares": fill.shares,
+                                    "fill_usdc": fill.fill_usdc,
+                                    "quoted_usdc": fill.quoted_usdc,
+                                    "tx_hash": fill.tx_hash,
+                                    "approval_tx_hash": fill.approval_tx_hash,
+                                    "error": fill.error,
+                                    "approved_size_usdc": rr.size_usdc,
+                                }
+                                trade_row = {
+                                    "market_address": market.id,
+                                    "market_question": market.question,
+                                    "outcome_idx": decision.outcome_idx,
+                                    "outcome_label": _outcome_label(market, decision.outcome_idx),
+                                    "market_url": market.market_url,
+                                    "side": "buy",
+                                    "shares": fill.shares,
+                                    "quoted_usdc": fill.quoted_usdc,
+                                    "fill_usdc": fill.fill_usdc,
+                                    "slippage_pct": rr.slippage_pct,
+                                    "mode": config.mode,
+                                    "simulated": fill.simulated,
+                                    "tx_hash": fill.tx_hash,
+                                    "status": "filled" if fill.ok else "failed",
+                                    "error": fill.error,
+                                }
+                                if fill.ok:
+                                    buys_done += 1
+                                    label = _outcome_label(market, decision.outcome_idx)
+                                    mkt_desc = f'"{market.question}"' if market.question else market.id
+                                    oc_desc = f"outcome {decision.outcome_idx}" + (
+                                        f' "{label}"' if label else ""
+                                    )
+                                    notes.append(
+                                        f"step {step_idx}: bought {fill.shares:.4f} sh of "
+                                        f"{mkt_desc} {oc_desc} for "
+                                        f"{fill.fill_usdc:.4f} USDC"
+                                        + (f" tx={fill.tx_hash}" if fill.tx_hash else " (paper)")
+                                    )
 
                 repo.write_step(
                     run_id,
@@ -965,6 +1068,25 @@ def _fill_caps_stop_reason(
             return f"stopped: max_buys ({config.risk.max_buys}) reached"
     if config.risk.max_open_markets == 0 and not portfolio.open_market_ids():
         return "stopped: max_open_markets (0) permits no entries and book is flat"
+    return None
+
+
+def _session_caps_stop_reason(
+    config: HarnessConfig,
+    *,
+    repo: Repository,
+    session_id: Optional[str],
+    wake_buys_done: int,
+) -> Optional[str]:
+    """End this evaluation when the continuous session's buy allowance is gone."""
+    if not session_id:
+        return None
+    stats = repo.session_stats(session_id)
+    buy_cap = config.risk.max_session_buys
+    # stats includes this run's already-persisted fills; wake_buys_done covers the
+    # same run before they are queried again at the top of the next step.
+    if buy_cap >= 0 and max(stats["filled_buys"], float(wake_buys_done)) >= buy_cap:
+        return f"stopped: max_session_buys ({buy_cap}) reached"
     return None
 
 

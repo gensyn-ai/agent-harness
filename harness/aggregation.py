@@ -2,6 +2,7 @@ from typing import Optional
 
 from pydantic import BaseModel
 
+from harness.metrics import realized_pnl
 from harness.store.models import iso_utc
 from harness.store.repository import Repository
 
@@ -23,7 +24,7 @@ class ConfigSummary(BaseModel):
     settled_trades: int        # of those, how many markets resolved
     won_trades: int            # of settled, how many won
     win_rate: Optional[float]  # won/settled in 0..1, or None when nothing settled
-    last_pnl_usdc: Optional[float]   # final_pnl of the newest run (paper unrealized)
+    last_pnl_usdc: Optional[float]   # cumulative settled P&L across this config's trades
     last_run_id: str
     last_started_at: Optional[str]   # ISO timestamp of the newest run
     last_status: str
@@ -46,6 +47,7 @@ def summarize_by_config(repo: Repository) -> list[ConfigSummary]:
         rep = grp[0]  # newest run for this config
         total_trades = settled = won = 0
         run_ids: list[str] = []
+        settled_rows: list[dict] = []
         for run in grp:
             run_ids.append(run.run_id)
             filled = [t for t in repo.get_trades_for_run(run.run_id) if t.status == "filled"]
@@ -54,6 +56,8 @@ def summarize_by_config(repo: Repository) -> list[ConfigSummary]:
                 if t.market_settled:
                     settled += 1
                     won += 1 if t.won else 0
+                    settled_rows.append(t.model_dump())
+        cum_pnl = realized_pnl(settled_rows) if settled_rows else None
         summaries.append(
             ConfigSummary(
                 config_hash=chash,
@@ -66,7 +70,7 @@ def summarize_by_config(repo: Repository) -> list[ConfigSummary]:
                 settled_trades=settled,
                 won_trades=won,
                 win_rate=(won / settled) if settled else None,
-                last_pnl_usdc=rep.final_pnl_usdc,
+                last_pnl_usdc=cum_pnl,
                 last_run_id=rep.run_id,
                 last_started_at=iso_utc(rep.started_at),
                 last_status=rep.status,

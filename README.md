@@ -85,11 +85,18 @@ The risk gate separates turnover from portfolio capacity:
 - `max_position_per_market_usdc`: maximum cost basis in one market.
 - `max_buys` / `max_sells`: filled transaction caps for one evaluation. Continuous agents
   reset these counters on each wake; a sell does not replenish the buy counter.
-- `max_open_markets`: concurrent unique-market slots (`-1` = unlimited). Fully exiting all
+- `max_open_markets`: concurrent unique-market slots (default 8; `-1` = unlimited and requires `watch.allow_indefinite` on a continuous launch). Fully exiting all
   outcomes in a market frees its slot; adding to an already-held market uses no new slot.
+- `max_session_buys`: filled-buy cap for one continuous session. It does not reset on a wake.
+
+Model inference costs are not estimated or gated by the harness; configure model spending
+limits with your model provider. `starting_capital_usdc` is a P&L baseline, not a spend cap.
 
 Use `max_open_markets` for a rotating N-market portfolio and `max_buys` to bound model-driven
-turnover, API calls, and live transaction/gas activity.
+turnover, API calls, and live transaction/gas activity. Continuous agents also stop after
+`watch.max_cycles` (default 24), `watch.max_runtime_seconds` (default 12h), and
+`watch.min_wake_interval_seconds` (default 15 minutes between evaluations). Set
+`watch.allow_indefinite: true` only when you intend a session with none of those bounds.
 
 ## Environment & secrets
 | Process | Reads | Purpose |
@@ -132,7 +139,8 @@ Mainnet is **fail-closed** — a real-money trade needs *all* of: the mainnet cr
 - the **`watch.timer_seconds`** heartbeat elapses (default 12h), to re-evaluate regardless.
 
 All knobs live in the config's `watch:` block (see `configs/example.testnet.yaml`); a one-shot `run`
-ignores them. Start the sidecar first, then:
+ignores them. A continuous live launch is refused unless at least one session stop is finite
+(or `allow_indefinite` is set). Start the sidecar first, then:
 
 ```bash
 uv run --env-file .env harness watch --config configs/example.testnet.yaml   # start (detached)
