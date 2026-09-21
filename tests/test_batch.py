@@ -1,8 +1,7 @@
 """Parallel batch tests — fully offline.
 
-The single-wallet / one-live invariant and the parallel orchestration are tested
-with an injected `run_fn` (no real runs, no network, no DB), matching the
-`run_batch(items, *, run_fn=...)` seam.
+Multi-live mode selection and parallel orchestration are tested with an injected
+`run_fn` (no real runs, no network, no DB), matching the `run_batch` seam.
 """
 
 import textwrap
@@ -124,16 +123,26 @@ def test_cli_run_batch_background_foreground_runs_selected(tmp_path, monkeypatch
     assert not (tmp_path / "batch.live").exists()    # no live trader -> no marker
 
 
-# the single-wallet invariant
-def test_two_live_agents_rejected():
+# Multiple strategies may trade live through the same sidecar. The sidecar serializes
+# wallet writes so their signer/nonce sequences cannot overlap.
+def test_two_live_agents_allowed():
     items = _items([
         ("a", "live", "single_market_analyst"),
         ("b", "live", "research_value"),
         ("c", "paper", "plan_execute"),
     ])
-    with pytest.raises(batch.BatchError) as exc:
-        batch.resolve_modes(items, all_paper=False)
-    assert "a" in str(exc.value) and "b" in str(exc.value)
+    batch.resolve_modes(items, all_paper=False)
+    assert [cfg.mode for _, cfg in items] == ["live", "live", "paper"]
+
+
+def test_explicit_live_list_selects_multiple_agents():
+    items = _items([
+        ("a", "paper", "single_market_analyst"),
+        ("b", "paper", "research_value"),
+        ("c", "live", "plan_execute"),
+    ])
+    batch.resolve_modes(items, live=["a", "b"])
+    assert [cfg.mode for _, cfg in items] == ["live", "live", "paper"]
 
 
 def test_one_live_plus_paper_ok():
@@ -184,6 +193,25 @@ def test_run_batch_is_crash_isolated():
     assert by_label["bad"].status == "error" and "boom" in by_label["bad"].error
     assert by_label["ok1"].status == "completed"
     assert by_label["ok2"].status == "completed"  # one crash doesn't abort the fleet
+
+
+def test_run_batch_forwards_on_started_as_each_agent_begins():
+    items = _items([
+        ("a", "paper", "single_market_analyst"),
+        ("b", "paper", "research_value"),
+    ])
+    seen: list[str] = []
+
+    def run_fn(cfg, on_started=None, **_kw):
+        if on_started:
+            on_started(f"run-{cfg.agent.name}")
+        return RunResult(
+            run_id=f"run-{cfg.agent.name}", status="completed", mode=cfg.mode,
+            trades=0, final_pnl_usdc=None,
+        )
+
+    batch.run_batch(items, run_fn=run_fn, on_started=seen.append)
+    assert sorted(seen) == ["run-a", "run-b"]
 
 
 # retrieval by config (repository read methods)

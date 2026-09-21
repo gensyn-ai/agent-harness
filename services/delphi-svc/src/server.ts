@@ -28,6 +28,7 @@ import {
 } from "./units.js";
 import { tradeGateError } from "./tradegate.js";
 import { isRateLimited, upstream } from "./throttle.js";
+import { walletWrites } from "./writequeue.js";
 
 const PORT = Number(process.env.SERVICE_PORT ?? 8787);
 const HOST = "127.0.0.1";
@@ -333,42 +334,44 @@ app.post<{ Body: TradeBody }>(
   "/trade/buy",
   async (req, reply) => {
     if (tradeBlocked(reply)) return reply;
-    try {
-      const { marketAddress, outcomeIdx, shares, slippagePct } = req.body;
-      const sharesOut = sharesToBigint(shares);
-      const { tokensIn } = await client.quoteBuy({ marketAddress, outcomeIdx, sharesOut });
-      const maxTokensIn = applySlippageUp(tokensIn, slippagePct);
-      const approval = await client.ensureTokenApproval({
-        marketAddress,
-        minimumAmount: maxTokensIn,
-      });
-      const { transactionHash } = await client.buyShares({
-        marketAddress,
-        outcomeIdx,
-        sharesOut,
-        maxTokensIn,
-      });
-      const decimals = await getTokenDecimals();
-      return reply.send({
-        transactionHash,
-        marketAddress,
-        outcomeIdx,
-        side: "buy",
-        shares,
-        sharesRaw: sharesOut.toString(),
-        quotedTokensIn: toUsdc(tokensIn, decimals),
-        quotedTokensInRaw: tokensIn.toString(),
-        maxTokensInRaw: maxTokensIn.toString(),
-        slippagePct,
-        tokenDecimals: decimals,
-        approval: {
-          approvalNeeded: approval.approvalNeeded,
-          transactionHash: approval.transactionHash ?? null,
-        },
-      });
-    } catch (err) {
-      return sendError(reply, err);
-    }
+    return walletWrites.run(async () => {
+      try {
+        const { marketAddress, outcomeIdx, shares, slippagePct } = req.body;
+        const sharesOut = sharesToBigint(shares);
+        const { tokensIn } = await client.quoteBuy({ marketAddress, outcomeIdx, sharesOut });
+        const maxTokensIn = applySlippageUp(tokensIn, slippagePct);
+        const approval = await client.ensureTokenApproval({
+          marketAddress,
+          minimumAmount: maxTokensIn,
+        });
+        const { transactionHash } = await client.buyShares({
+          marketAddress,
+          outcomeIdx,
+          sharesOut,
+          maxTokensIn,
+        });
+        const decimals = await getTokenDecimals();
+        return reply.send({
+          transactionHash,
+          marketAddress,
+          outcomeIdx,
+          side: "buy",
+          shares,
+          sharesRaw: sharesOut.toString(),
+          quotedTokensIn: toUsdc(tokensIn, decimals),
+          quotedTokensInRaw: tokensIn.toString(),
+          maxTokensInRaw: maxTokensIn.toString(),
+          slippagePct,
+          tokenDecimals: decimals,
+          approval: {
+            approvalNeeded: approval.approvalNeeded,
+            transactionHash: approval.transactionHash ?? null,
+          },
+        });
+      } catch (err) {
+        return sendError(reply, err);
+      }
+    });
   },
 );
 
@@ -376,34 +379,36 @@ app.post<{ Body: TradeBody }>(
   "/trade/sell",
   async (req, reply) => {
     if (tradeBlocked(reply)) return reply;
-    try {
-      const { marketAddress, outcomeIdx, shares, slippagePct } = req.body;
-      const sharesIn = sharesToBigint(shares);
-      const { tokensOut } = await client.quoteSell({ marketAddress, outcomeIdx, sharesIn });
-      const minTokensOut = applySlippageDown(tokensOut, slippagePct);
-      const { transactionHash } = await client.sellShares({
-        marketAddress,
-        outcomeIdx,
-        sharesIn,
-        minTokensOut,
-      });
-      const decimals = await getTokenDecimals();
-      return reply.send({
-        transactionHash,
-        marketAddress,
-        outcomeIdx,
-        side: "sell",
-        shares,
-        sharesRaw: sharesIn.toString(),
-        quotedTokensOut: toUsdc(tokensOut, decimals),
-        quotedTokensOutRaw: tokensOut.toString(),
-        minTokensOutRaw: minTokensOut.toString(),
-        slippagePct,
-        tokenDecimals: decimals,
-      });
-    } catch (err) {
-      return sendError(reply, err);
-    }
+    return walletWrites.run(async () => {
+      try {
+        const { marketAddress, outcomeIdx, shares, slippagePct } = req.body;
+        const sharesIn = sharesToBigint(shares);
+        const { tokensOut } = await client.quoteSell({ marketAddress, outcomeIdx, sharesIn });
+        const minTokensOut = applySlippageDown(tokensOut, slippagePct);
+        const { transactionHash } = await client.sellShares({
+          marketAddress,
+          outcomeIdx,
+          sharesIn,
+          minTokensOut,
+        });
+        const decimals = await getTokenDecimals();
+        return reply.send({
+          transactionHash,
+          marketAddress,
+          outcomeIdx,
+          side: "sell",
+          shares,
+          sharesRaw: sharesIn.toString(),
+          quotedTokensOut: toUsdc(tokensOut, decimals),
+          quotedTokensOutRaw: tokensOut.toString(),
+          minTokensOutRaw: minTokensOut.toString(),
+          slippagePct,
+          tokenDecimals: decimals,
+        });
+      } catch (err) {
+        return sendError(reply, err);
+      }
+    });
   },
 );
 
@@ -416,22 +421,24 @@ interface RedeemBody {
 
 app.post<{ Body: RedeemBody }>("/redeem", async (req, reply) => {
   if (tradeBlocked(reply)) return reply;
-  try {
-    const { marketAddress } = req.body;
-    const { transactionHash, sharesIn, tokensOut } = await client.redeemMarket({ marketAddress });
-    const decimals = await getTokenDecimals();
-    return reply.send({
-      transactionHash,
-      marketAddress,
-      sharesIn: toShares(sharesIn),
-      sharesInRaw: sharesIn.toString(),
-      tokensOut: toUsdc(tokensOut, decimals),
-      tokensOutRaw: tokensOut.toString(),
-      tokenDecimals: decimals,
-    });
-  } catch (err) {
-    return sendError(reply, err);
-  }
+  return walletWrites.run(async () => {
+    try {
+      const { marketAddress } = req.body;
+      const { transactionHash, sharesIn, tokensOut } = await client.redeemMarket({ marketAddress });
+      const decimals = await getTokenDecimals();
+      return reply.send({
+        transactionHash,
+        marketAddress,
+        sharesIn: toShares(sharesIn),
+        sharesInRaw: sharesIn.toString(),
+        tokensOut: toUsdc(tokensOut, decimals),
+        tokensOutRaw: tokensOut.toString(),
+        tokenDecimals: decimals,
+      });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
 });
 
 // Liquidate positions on an EXPIRED market across one or more outcome indices,
@@ -444,26 +451,28 @@ interface LiquidateBody {
 
 app.post<{ Body: LiquidateBody }>("/liquidate", async (req, reply) => {
   if (tradeBlocked(reply)) return reply;
-  try {
-    const { marketAddress, outcomeIndices } = req.body;
-    const { transactionHash, sharesIn, totalTokensOut } = await client.liquidate({
-      marketAddress,
-      outcomeIndices,
-    });
-    const decimals = await getTokenDecimals();
-    return reply.send({
-      transactionHash,
-      marketAddress,
-      outcomeIndices,
-      sharesIn: sharesIn.map((s) => toShares(s)),
-      sharesInRaw: sharesIn.map((s) => s.toString()),
-      totalTokensOut: toUsdc(totalTokensOut, decimals),
-      totalTokensOutRaw: totalTokensOut.toString(),
-      tokenDecimals: decimals,
-    });
-  } catch (err) {
-    return sendError(reply, err);
-  }
+  return walletWrites.run(async () => {
+    try {
+      const { marketAddress, outcomeIndices } = req.body;
+      const { transactionHash, sharesIn, totalTokensOut } = await client.liquidate({
+        marketAddress,
+        outcomeIndices,
+      });
+      const decimals = await getTokenDecimals();
+      return reply.send({
+        transactionHash,
+        marketAddress,
+        outcomeIndices,
+        sharesIn: sharesIn.map((s) => toShares(s)),
+        sharesInRaw: sharesIn.map((s) => s.toString()),
+        totalTokensOut: toUsdc(totalTokensOut, decimals),
+        totalTokensOutRaw: totalTokensOut.toString(),
+        tokenDecimals: decimals,
+      });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
 });
 
 // Subgraph (read-only historical activity) — no wallet, no gas, no secrets, so

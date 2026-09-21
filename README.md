@@ -143,7 +143,7 @@ cat data/journal/analyst-001.journal.md                                        #
 
 ## Parallel agents
 
-Run a **fleet** of agent configs (a directory of YAMLs) **in parallel** with one command, then compare them.  Currently, the rule is **one shared wallet, at most one live trader**.
+Run a **fleet** of agent configs (a directory of YAMLs) **in parallel** with one command, then compare them. Multiple agents may trade live through the shared wallet; the sidecar queues state-changing transactions so approval and nonce sequences cannot overlap.
 
 Three example archetypes ship in `configs/batch/` so behavior **visibly differs**: `single_market_analyst` (greedy value), `research_value` (conservative base-rate, higher edge bar), `plan_execute` (diversifying allocator).
 
@@ -152,8 +152,13 @@ Three example archetypes ship in `configs/batch/` so behavior **visibly differs*
 uv run --env-file .env harness run-batch --configs-dir configs/batch --all-paper --db data/batch.db
 uv run --env-file .env harness report --by-config --db data/batch.db        # compare scaffoldings
 
-# mixed: set ONE config to mode: live, fund the wallet, and start the sidecar with ALLOW_TRADES=1:
-uv run --env-file .env harness run-batch --configs-dir configs/batch --db data/batch.db   # aborts if >1 live
+# mixed or all-live: set each desired config to mode: live, fund the wallet, and start
+# the sidecar with ALLOW_TRADES=1 (plus ALLOW_MAINNET=1 for mainnet):
+uv run --env-file .env harness run-batch --configs-dir configs/batch --db data/batch.db
+
+# Or override saved modes explicitly (repeat --live; all unlisted configs run paper):
+uv run --env-file .env harness run-batch --configs-dir configs/batch \
+  --live strategy-a --live strategy-b --db data/batch.db
 
 # continuous fleet (one daemon, one watcher per agent, shared wallet/DB):
 uv run --env-file .env harness run-batch --configs-dir configs/batch --watch --db data/batch.db

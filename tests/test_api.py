@@ -1,3 +1,4 @@
+import threading
 import time
 
 import pytest
@@ -221,7 +222,7 @@ def test_save_config_writes_yaml(app_ctx):
     assert Path(body["path"]).is_file()
 
 
-def test_one_live_trader_invariant(app_ctx, sidecar_up):
+def test_second_live_agent_is_allowed(app_ctx, sidecar_up):
     client, _rid, db, _tmp = app_ctx
     # Seed a currently-running testnet run directly in the shared DB.
     cfg = load_config(EXAMPLE)
@@ -232,11 +233,11 @@ def test_one_live_trader_invariant(app_ctx, sidecar_up):
     repo.start_run(cfg, "m", wallet_address="0xW")  # status defaults to "running"
     repo.engine.dispose()
 
-    # A second live launch must be rejected.
+    # A second live strategy may share the wallet. The sidecar serializes writes.
     live_cfg = load_config(EXAMPLE).canonical_dict()
     live_cfg["mode"] = "live"
     r = client.post("/api/runs/launch", json={"config": live_cfg})
-    assert r.status_code == 409
+    assert r.status_code == 200
 
 
 def test_launch_paper_run_executes_via_fake_runner(app_ctx, sidecar_up, monkeypatch):
@@ -346,8 +347,8 @@ def test_unknown_api_path_returns_404_not_spa(tmp_path):
     assert client.get("/api/runs").status_code == 200    # real API still works
 
 
-def test_live_watch_marker_blocks_live_launch(app_ctx, sidecar_up):
-    # A running LIVE watch daemon (separate process) must block a live single launch.
+def test_live_watch_marker_allows_another_live_launch(app_ctx, sidecar_up):
+    # A running live daemon no longer blocks another strategy from sharing the sidecar.
     import os
     from pathlib import Path
 
@@ -357,10 +358,10 @@ def test_live_watch_marker_blocks_live_launch(app_ctx, sidecar_up):
 
     cfg = load_config(EXAMPLE).canonical_dict()
     cfg["mode"] = "live"
-    assert client.post("/api/runs/launch", json={"config": cfg}).status_code == 409
+    assert client.post("/api/runs/launch", json={"config": cfg}).status_code == 200
 
 
-def test_watch_start_rejects_live_fleet_when_run_active(app_ctx, sidecar_up):
+def test_watch_start_allows_live_fleet_when_run_active(app_ctx, sidecar_up, monkeypatch):
     import yaml
     from pathlib import Path
 
@@ -374,14 +375,24 @@ def test_watch_start_rejects_live_fleet_when_run_active(app_ctx, sidecar_up):
     repo.start_run(cfg, "m", wallet_address="0xW")
     repo.engine.dispose()
 
-    # A fleet with an explicitly-chosen live trader must be refused (no daemon is
-    # spawned — the <=1-live-trader 409 fires first).
+    # A fleet with multiple explicitly-chosen live traders may start alongside it.
     fleet = Path(tmp) / "fleet"
     fleet.mkdir()
     cfg2 = load_config(EXAMPLE)
-    (fleet / "live.yaml").write_text(yaml.safe_dump(cfg2.canonical_dict()))
-    r = client.post("/api/watch/start", json={"configs_dir": str(fleet), "live": "live"})
-    assert r.status_code == 409
+    (fleet / "live-a.yaml").write_text(yaml.safe_dump(cfg2.canonical_dict()))
+    cfg2.agent.name = "live-b"
+    (fleet / "live-b.yaml").write_text(yaml.safe_dump(cfg2.canonical_dict()))
+    spawned: dict = {}
+    monkeypatch.setattr(
+        "harness.api.routers.control.daemon.start",
+        lambda argv, **_kw: spawned.setdefault("argv", argv) and 4242,
+    )
+    r = client.post(
+        "/api/watch/start",
+        json={"configs_dir": str(fleet), "live": ["live-a", "live-b"]},
+    )
+    assert r.status_code == 200
+    assert spawned["argv"].count("--live") == 2
 
 
 def test_watch_start_background_scoped_to_selected(app_ctx, sidecar_up, monkeypatch):
@@ -748,6 +759,63 @@ def test_launch_selected_subset(app_ctx, sidecar_up, monkeypatch):
         client.post("/api/batch/launch", json={"names": ["ghost"], "all_paper": True}).status_code
         == 404
     )
+
+
+def test_batch_job_owns_member_runs_while_they_are_still_trading(app_ctx, sidecar_up, monkeypatch):
+    """A fleet is one job; its members must not look ownerless while they trade.
+
+    The dashboard used to attach run ids only after every agent finished, so Live
+    labeled in-flight batch members as orphaned even though the batch job was alive.
+    """
+    from harness.batch import AgentResult
+
+    client, _rid, db, _tmp = app_ctx
+    cfg = load_config(EXAMPLE).canonical_dict()
+    cfg["agent"]["name"] = "alpha-agent"
+    client.post("/api/configs", json={"name": "alpha", "config": cfg})
+    cfg["agent"]["name"] = "beta-agent"
+    client.post("/api/configs", json={"name": "beta", "config": cfg})
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def fake_run_batch(items, *, db_path=None, on_started=None, **_kw):
+        repo = Repository.from_sqlite(db_path)
+        results = []
+        for label, c in items:
+            rid = repo.start_run(c, "m")
+            if on_started:
+                on_started(rid)
+            results.append(
+                AgentResult(
+                    label=label, agent_name=c.agent.name, archetype="x", mode=c.mode,
+                    run_id=rid, status="completed", trades=0,
+                )
+            )
+        started.set()
+        release.wait(timeout=5)
+        repo.engine.dispose()
+        return results
+
+    monkeypatch.setattr("harness.batch.run_batch", fake_run_batch)
+
+    job = client.post("/api/batch/launch", json={"names": ["alpha", "beta"]}).json()
+    try:
+        assert job["agent_names"] == ["alpha-agent", "beta-agent"]
+        assert started.wait(timeout=5)
+
+        body = client.get(f"/api/jobs/{job['job_id']}").json()
+        assert len(body["run_ids"]) == 2
+        live = client.get("/api/live/runs").json()
+        assert {r["agent_name"] for r in live} >= {"alpha-agent", "beta-agent"}
+
+        # Stop one member must signal the still-alive batch job, not finalize an "orphan".
+        rid = body["run_ids"][0]
+        stopped = client.post(f"/api/runs/{rid}/stop").json()
+        assert stopped["mode"] == "signal"
+        assert stopped["job_id"] == job["job_id"]
+    finally:
+        release.set()
 
 
 def test_launch_with_live_selection(app_ctx, sidecar_up, monkeypatch):

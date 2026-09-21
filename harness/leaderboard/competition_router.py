@@ -215,8 +215,8 @@ def competition_status(settings: Settings = Depends(get_settings)) -> Competitio
 def launch_competition(
     req: LaunchCompetitionRequest, settings: Settings = Depends(get_settings)
 ) -> CompetitionStatus:
-    """Validate the roster, enforce the ≤1-live rule, bring the sidecar up, refuse the launch
-    if a live agent can't cover the fleet starting capital, then persist each agent to the
+    """Validate the roster, bring the sidecar up, refuse the launch if the shared live wallet
+    can't cover the fleet starting capital, then persist each agent to the
     roster dir and start one detached watch daemon per agent plus the settle/mark loop.
     Network and starting capital are fleet-level (stamped onto every agent here) so the
     competition is a fair, single-chain race."""

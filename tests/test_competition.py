@@ -182,16 +182,16 @@ def test_reset_on_empty_competition_is_a_noop(client):
     assert r.json()["roster_exists"] is False
 
 
-def test_rejects_two_live_agents(client):
-    # At most one live trader is allowed for now (Delphi has no sub-wallets).
+def test_allows_two_live_agents(client, monkeypatch):
+    # Multiple strategies may share one wallet; sidecar writes are serialized.
     client.post("/api/credentials", json={"openrouter_api_key": "or", "testnet_api_key": "tk",
                                           "testnet_wallet_key": VALID_KEY})
+    monkeypatch.setattr(competition_router, "_wallet_health", lambda _base: _health())
     r = client.post(
         "/api/competition/launch",
         json={"agents": [_cfg("a", mode="live"), _cfg("b", mode="live")]},
     )
-    assert r.status_code == 400
-    assert "live" in r.text.lower()
+    assert r.status_code == 200
 
 
 def test_network_and_capital_are_fleet_level(client, tmp_path):

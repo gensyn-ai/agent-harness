@@ -21,7 +21,8 @@ export function FleetOverview() {
         (j) =>
           j.run_id === r.run_id ||
           (j.run_ids ?? []).includes(r.run_id) ||
-          j.label === r.agent_name,
+          j.label === r.agent_name ||
+          (j.agent_names ?? []).includes(r.agent_name),
       ),
   );
   const [wakingId, setWakingId] = useState<string | null>(null);
@@ -189,8 +190,11 @@ export function FleetOverview() {
                   <td className="muted">{ts(r.started_at)}</td>
                   <td>
                     {r.agent_name}{" "}
-                    <span className="muted" title="No live worker — leftover after dashboard restart">
-                      (orphaned)
+                    <span
+                      className="muted"
+                      title="This row is still marked running in the database, but this dashboard process has no worker for it — usually leftover after a restart."
+                    >
+                      (no worker)
                     </span>
                   </td>
                   <td className="muted">run</td>
@@ -201,7 +205,7 @@ export function FleetOverview() {
                       <button
                         className="btn btn-danger"
                         disabled={stoppingId === r.run_id}
-                        title="Clear this orphaned run (no live worker after restart)"
+                        title="Clear this stale row (no worker in this dashboard process)"
                         onClick={() => void stopOrphan(r.run_id)}
                       >
                         {stoppingId === r.run_id ? "Stopping…" : "Stop"}

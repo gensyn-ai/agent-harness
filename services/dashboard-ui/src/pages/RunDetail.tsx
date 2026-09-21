@@ -103,7 +103,7 @@ export function RunDetail() {
               title={
                 job
                   ? "Stop this agent after the current step finishes"
-                  : "Clear this orphaned run (no live worker after restart)"
+                  : "Clear this stale row (no worker in this dashboard process)"
               }
               onClick={() => void stopAgent()}
             >
