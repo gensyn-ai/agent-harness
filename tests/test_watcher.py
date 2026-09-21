@@ -61,7 +61,7 @@ def _recording_run_fn(records, *, raises=None):
     """
     raises = raises or {}
 
-    def run_fn(config, *, client, llm, repo):
+    def run_fn(config, *, client, llm, repo, stop_event=None):
         i = len(records)
         records.append(i)
         if i in raises:
@@ -208,6 +208,29 @@ def test_first_evaluation_fails_fast():
         _watch(cfg, client, records, sleeper, clock,
                raises={0: FundingError("unfunded")})
     assert records == [0]
+
+
+def test_stop_event_is_forwarded_into_each_evaluation():
+    # A stop clicked mid-evaluation must reach the runner (which checks it between
+    # steps). Without forwarding, an evaluation with max_steps=-1 ignores stop until
+    # its own fill caps end it.
+    cfg = _cfg(evaluate_on_start=True, max_cycles=1)
+    client = MockDelphiClient()
+    clock = Clock()
+    sleeper = Sleeper(clock)
+    stop = threading.Event()
+    seen: dict[str, object] = {}
+
+    def run_fn(config, *, client, llm, repo, stop_event=None):
+        seen["stop_event"] = stop_event
+        return RunResult("run-0", "completed", config.mode, 0, None)
+
+    watcher.watch(
+        cfg, client=client, llm=object(), repo=object(),
+        run_fn=run_fn, sleep=sleeper, monotonic=clock, max_cycles=1,
+        stop_event=stop,
+    )
+    assert seen["stop_event"] is stop
 
 
 def test_pre_set_stop_event_returns_without_evaluating():

@@ -730,10 +730,14 @@ export function LivePanel() {
   const live = useAsync(() => api.liveRuns(), [], 5000, "live:runs");
   const jobs = useAsync(() => api.jobs(), [], 3000, "jobs");
   const runs = useAsync(() => api.runs(), [], 5000, "runs");
+  // The detached background fleet daemon lives outside this process's job list, so it
+  // needs its own status poll — otherwise an idle fleet is invisible (and unstoppable) here.
+  const watch = useAsync(() => api.watchStatus(), [], 5000, "watch:status");
   const runById = new Map((runs.data ?? []).map((r) => [r.run_id, r]));
 
   const [stoppingIds, setStoppingIds] = useState<Set<string>>(new Set());
   const [stoppingAll, setStoppingAll] = useState(false);
+  const [stoppingDaemon, setStoppingDaemon] = useState(false);
   const [stopErr, setStopErr] = useState<string | null>(null);
 
   const aliveJobs = (jobs.data ?? []).filter((j) => !j.finished_at);
@@ -775,7 +779,10 @@ export function LivePanel() {
     setStopErr(null);
     setStoppingIds((prev) => new Set(prev).add(runId));
     try {
-      await api.runStop(runId);
+      const r = await api.runStop(runId);
+      // A daemon-owned agent has no per-agent stop — the whole background fleet was
+      // stopped. Tell the user instead of letting the row just blink out.
+      if (r.mode !== "signal" && r.message) setStopErr(r.message);
     } catch (e) {
       setStopErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -784,6 +791,22 @@ export function LivePanel() {
         next.delete(runId);
         return next;
       });
+      jobs.reload();
+      live.reload();
+      watch.reload();
+    }
+  }
+
+  async function stopDaemon() {
+    setStopErr(null);
+    setStoppingDaemon(true);
+    try {
+      await api.watchStop();
+    } catch (e) {
+      setStopErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setStoppingDaemon(false);
+      watch.reload();
       jobs.reload();
       live.reload();
     }
@@ -803,6 +826,7 @@ export function LivePanel() {
       setStoppingIds(new Set());
       jobs.reload();
       live.reload();
+      watch.reload();
     }
   }
 
@@ -871,6 +895,43 @@ export function LivePanel() {
             </button>
           </div>
           {stopErr ? <ErrorBox message={stopErr} /> : null}
+        </div>
+      ) : null}
+
+      {watch.data?.running ? (
+        <div className="card stop-bar">
+          <div className="toolbar" style={{ marginBottom: 0 }}>
+            <div>
+              <div className="stat-label">Background fleet</div>
+              <div style={{ marginTop: 4 }}>
+                <Badge kind="running">
+                  <span className="live-dot" /> daemon running
+                </Badge>
+                <span className="muted" style={{ marginLeft: 8 }}>
+                  pid {watch.data.pid} — detached process; its agents keep trading even if
+                  this dashboard restarts. Stop shuts down the whole fleet.
+                </span>
+              </div>
+            </div>
+            <span className="spacer" />
+            <button
+              className="btn btn-danger"
+              disabled={stoppingDaemon}
+              title="Stop the detached background fleet daemon (all agents it runs wind down after their current step)"
+              onClick={() => {
+                if (
+                  window.confirm(
+                    "Stop the background fleet daemon? All agents it runs wind down after their current step.",
+                  )
+                ) {
+                  void stopDaemon();
+                }
+              }}
+            >
+              {stoppingDaemon ? "Stopping…" : "Stop background fleet"}
+            </button>
+          </div>
+          {!stoppableCount && stopErr ? <ErrorBox message={stopErr} /> : null}
         </div>
       ) : null}
 

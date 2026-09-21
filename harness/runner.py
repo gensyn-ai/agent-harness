@@ -347,6 +347,14 @@ def run(
                     break
                 latency_ms = int((time.monotonic() - t0) * 1000)
 
+                # A stop requested while the model was thinking (which can take minutes
+                # with web search) must win over the decision it produced — never place
+                # a trade after the user asked the agent to stop.
+                if stop_event is not None and stop_event.is_set():
+                    notes.append("stopped: user requested stop (decision discarded, no trade placed)")
+                    status = "stopped"
+                    break
+
                 # ACT
                 action_type = decision.action
                 action_params: dict[str, Any] = {

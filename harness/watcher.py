@@ -173,7 +173,10 @@ def watch(
 
     def _run_once(reason: str) -> None:
         _log(f"waking — {reason}")
-        result = run_fn(config, client=client, llm=llm, repo=repo)
+        # Forward the stop event INTO the evaluation: a wake can run many steps
+        # (max_steps=-1 by default), so without this a stop request sits unseen
+        # until the whole evaluation finishes instead of ending it between steps.
+        result = run_fn(config, client=client, llm=llm, repo=repo, stop_event=stop_event)
         results.append(result)
         # Surface why a wake failed (e.g. a 429) 
         reason = f" — {result.error}" if result.status != "completed" and result.error else ""

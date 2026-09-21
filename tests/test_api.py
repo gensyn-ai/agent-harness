@@ -463,6 +463,81 @@ def test_launch_continuous_then_stop(app_ctx, sidecar_up, monkeypatch):
     assert status == "completed"
 
 
+def _seed_running_run(db: str, agent: str = "daemon-agent") -> str:
+    """A DB run stuck at status=running with NO in-memory job — how a background
+    fleet daemon's (or orphaned) run looks to the dashboard process."""
+    cfg = load_config(EXAMPLE)
+    cfg.agent.name = agent
+    cfg.model.model_identifier = "m"
+    repo = Repository.from_sqlite(db)
+    rid = repo.start_run(cfg, "m", wallet_address="0xW")
+    repo.engine.dispose()
+    return rid
+
+
+def test_stop_run_of_daemon_owned_agent_stops_the_daemon(app_ctx, monkeypatch):
+    """Stopping a run that belongs to the detached background fleet daemon must stop the
+    DAEMON — not just flip the DB row while the separate process keeps trading."""
+    client, _rid, db, _tmp = app_ctx
+    rid = _seed_running_run(db)
+
+    calls: dict = {}
+    monkeypatch.setattr(
+        "harness.api.routers.control.daemon.status", lambda pid_file: (True, 4242)
+    )
+    monkeypatch.setattr(
+        "harness.api.routers.control.daemon.stop",
+        lambda pid_file: calls.setdefault("stopped", True) and (True, 4242),
+    )
+
+    r = client.post(f"/api/runs/{rid}/stop")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["mode"] == "daemon"
+    assert calls.get("stopped") is True
+    assert "background fleet" in body["message"].lower()
+    # The row is NOT force-finalized — the daemon's own runner finalizes it on exit.
+    repo = Repository.from_sqlite(db)
+    run = next(x for x in repo.list_runs() if x.run_id == rid)
+    repo.engine.dispose()
+    assert run.status == "running"
+
+
+def test_stop_run_without_daemon_finalizes_orphan(app_ctx, monkeypatch):
+    client, _rid, db, _tmp = app_ctx
+    rid = _seed_running_run(db, agent="orphan-agent")
+    monkeypatch.setattr(
+        "harness.api.routers.control.daemon.status", lambda pid_file: (False, None)
+    )
+
+    r = client.post(f"/api/runs/{rid}/stop")
+    assert r.status_code == 200
+    assert r.json()["mode"] == "finalize"
+    repo = Repository.from_sqlite(db)
+    run = next(x for x in repo.list_runs() if x.run_id == rid)
+    repo.engine.dispose()
+    assert run.status == "stopped"
+
+
+def test_stop_all_also_stops_background_daemon(app_ctx, monkeypatch):
+    client, _rid, db, _tmp = app_ctx
+    calls: dict = {}
+    monkeypatch.setattr(
+        "harness.api.routers.control.daemon.status", lambda pid_file: (True, 4242)
+    )
+    monkeypatch.setattr(
+        "harness.api.routers.control.daemon.stop",
+        lambda pid_file: calls.setdefault("stopped", True) and (True, 4242),
+    )
+
+    r = client.post("/api/jobs/stop-all")
+    assert r.status_code == 200
+    body = r.json()
+    assert calls.get("stopped") is True
+    assert "background fleet daemon" in body["message"]
+    assert body["signaled_jobs"] >= 1  # the daemon counts as a signaled stop
+
+
 def test_wake_endpoint_signals_continuous_agent(app_ctx, sidecar_up, monkeypatch):
     """POST /jobs/{id}/wake forces a continuous agent to evaluate now: it sets the wake
     event the watcher waits on — and it works while the agent reads as 'idle' (sleeping),

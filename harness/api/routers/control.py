@@ -487,7 +487,8 @@ def _find_alive_job_for_run(run_id: str, agent_name: str | None = None) -> dict 
     dependencies=[Depends(require_auth)],
 )
 def stop_all_runs(settings: Settings = Depends(get_settings)) -> StopAllResponse:
-    """Stop every live job and finalize every DB run still marked `running`."""
+    """Stop every live job, the background fleet daemon if one is up, and finalize
+    every DB run still marked `running`. "Stop all" must mean ALL of them."""
     signaled = 0
     forced = 0
     for j in jobs.list_jobs():
@@ -505,6 +506,17 @@ def stop_all_runs(settings: Settings = Depends(get_settings)) -> StopAllResponse
                 error="stopped: no cooperative stop handler on this job (marked stopped)",
             )
             forced += 1
+
+    # The detached background fleet daemon is a separate process — in-memory job stops
+    # never reach it, which used to leave its agents trading after a "Stop all".
+    pid_file, _log = _batch_pid_log(settings)
+    daemon_running, _pid = daemon.status(pid_file)
+    daemon_stopped = False
+    if daemon_running:
+        daemon_stopped, _ = daemon.stop(pid_file)
+        _live_marker(settings.db_path).unlink(missing_ok=True)
+        if daemon_stopped:
+            signaled += 1
 
     finalized = 0
     repo = Repository.from_sqlite(settings.db_path)
@@ -525,6 +537,8 @@ def stop_all_runs(settings: Settings = Depends(get_settings)) -> StopAllResponse
         repo.engine.dispose()
 
     parts = [f"Signaled {signaled} live job(s)"]
+    if daemon_stopped:
+        parts.append("stopped the background fleet daemon")
     if forced:
         parts.append(f"force-cleared {forced} unstoppable job(s)")
     parts.append(f"finalized {finalized} orphaned run(s)")
@@ -616,6 +630,29 @@ def stop_run(run_id: str, settings: Settings = Depends(get_settings)) -> StopRun
                 status_code=409,
                 detail=f"run is already {run.get('status')!r} (nothing to stop)",
             )
+
+        # Not one of this process's jobs. If the detached background fleet daemon is up,
+        # this run almost certainly belongs to it — finalizing the row here would only
+        # repaint the UI while the daemon keeps trading (and, if continuous, opens a new
+        # run on its next wake). The daemon has one shared stop signal, so stopping this
+        # agent stops the whole background fleet — say so rather than pretend otherwise.
+        pid_file, _log = _batch_pid_log(settings)
+        daemon_running, _pid = daemon.status(pid_file)
+        if daemon_running:
+            daemon.stop(pid_file)
+            _live_marker(settings.db_path).unlink(missing_ok=True)
+            return StopRunResponse(
+                ok=True,
+                mode="daemon",
+                run_id=run_id,
+                job_id=None,
+                message=(
+                    "This agent runs inside the background fleet daemon, which has one "
+                    "shared stop switch — the daemon was stopped, so every agent in it "
+                    "winds down after its current step."
+                ),
+            )
+
         repo.finalize_run(
             run_id,
             "stopped",

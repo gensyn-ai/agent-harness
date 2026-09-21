@@ -27,6 +27,31 @@ def _paper_config():
     return cfg
 
 
+def test_stop_during_llm_think_discards_decision_and_places_no_trade():
+    # Stop can arrive while the model is thinking (web search can take minutes).
+    # The decision produced by that in-flight call must be discarded — no trade
+    # may be placed after the user asked the agent to stop.
+    import threading
+
+    cfg = _paper_config()
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+    stop = threading.Event()
+
+    def _decide(_system, _user):
+        stop.set()  # the user clicks Stop mid-THINK
+        return example_buy_decision(MOCK_MARKET, 0, 5.0)
+
+    llm = MockLLMClient(responses=_decide)
+    result = runner.run(cfg, client=client, llm=llm, repo=repo, stop_event=stop)
+
+    assert result.status == "stopped"
+    assert result.trades == 0
+    traj = repo.get_trajectory(result.run_id)
+    assert traj["run"]["status"] == "stopped"
+    assert traj["trades"] == []
+
+
 def test_rate_limited_wake_fails_but_is_labelled():
     # A 429 from the LLM must NOT crash the run loop
     from harness.llm.base import LLMRateLimitError
