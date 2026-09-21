@@ -1,11 +1,68 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 export function Loading({ what }: { what?: string }) {
   return <div className="muted pad">Loading{what ? ` ${what}` : ""}…</div>;
 }
 
+// Human-readable buckets for raw error text. Order matters: first match wins, so the
+// more specific transports (RPC provider, sidecar) come before generic HTTP-ish ones.
+const ERROR_CATEGORIES: Array<[RegExp, string]> = [
+  [/rpc|alchemy|provider|eth_[a-z]|nonce|gas|revert|json-rpc/i, "RPC / chain provider error"],
+  [/sidecar|econnrefused|connection refused|fetch failed|unreachable|socket/i, "Sidecar connection error"],
+  [/insufficient|underfunded|balance too low|funding/i, "Funding error"],
+  [/unauthorized|forbidden|401|403|x-dashboard-token|api key|credential/i, "Auth / credentials error"],
+  [/timeout|timed out|deadline/i, "Timeout"],
+  [/not found|404|no such/i, "Not found"],
+  [/validation|invalid|422|unprocessable/i, "Validation error"],
+  [/slippage|tokensinexceedsmax|tokensoutbelowmin|quote/i, "Trade / quote error"],
+];
+
+/** Short label for an error: the sidecar's own `[CODE]` when present, else a pattern match. */
+function categorize(message: string): string {
+  for (const [re, label] of ERROR_CATEGORIES) {
+    if (re.test(message)) return label;
+  }
+  const coded = message.match(/^\s*\[([A-Za-z0-9_.-]{2,40})\]/); // sidecar-style "[CODE] msg"
+  if (coded) return coded[1];
+  return "Error";
+}
+
+// Errors can be one line ("missing run id") or a wall of provider JSON. Short ones render
+// as before; long ones collapse to a category + snippet with a toggle, and the expanded
+// text lives in a wrapping, scroll-capped box so it never stretches the page sideways.
+const EXPAND_THRESHOLD = 140;
+
 export function ErrorBox({ message }: { message: string }) {
-  return <div className="errorbox">⚠ {message}</div>;
+  const [open, setOpen] = useState(false);
+  const msg = (message ?? "").trim();
+  const oneLine = msg.replace(/\s+/g, " ");
+  const expandable = oneLine.length > EXPAND_THRESHOLD || msg.includes("\n");
+
+  if (!expandable) return <div className="errorbox">⚠ {msg}</div>;
+
+  return (
+    <div className="errorbox">
+      <div className="errorbox-head">
+        <span>
+          ⚠ <b>{categorize(msg)}</b>
+        </span>
+        <span className="spacer" />
+        <button
+          type="button"
+          className="linkbtn"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+        >
+          {open ? "hide details ▾" : "show details ▸"}
+        </button>
+      </div>
+      {open ? (
+        <pre className="errorbox-full">{msg}</pre>
+      ) : (
+        <div className="errorbox-preview">{oneLine.slice(0, EXPAND_THRESHOLD)}…</div>
+      )}
+    </div>
+  );
 }
 
 export function StatCard({
