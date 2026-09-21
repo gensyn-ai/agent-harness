@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError, api, getToken, setToken } from "../api";
 import { ErrorBox, Loading } from "../components/common";
@@ -179,6 +179,13 @@ function buildConfig(f: FormState): Record<string, unknown> {
 
 function asNum(v: unknown, d: number): number {
   return typeof v === "number" ? v : d;
+}
+
+// Always-visible one-line explanation under a form field. The hover `title`
+// tooltips stay for a shorter version, but first-time users shouldn't have to
+// discover hover to learn what "max steps" or "slippage" mean.
+function FieldHint({ children }: { children: ReactNode }) {
+  return <p className="field-hint">{children}</p>;
 }
 
 // Numeric input that edits as text but commits a number
@@ -514,6 +521,10 @@ export function ConfigureLaunch() {
               <option value="paper">paper (simulated)</option>
               <option value="live">live (real on-chain trade)</option>
             </select>
+            <FieldHint>
+              Paper simulates fills against live prices — no funds move. Live submits real
+              on-chain trades from the shared wallet.
+            </FieldHint>
           </div>
           {f.network === "mainnet" ? (
             <div className="field">
@@ -539,6 +550,10 @@ export function ConfigureLaunch() {
               <option value="one-shot">one-shot (run once, end-to-end)</option>
               <option value="continuous">continuous (watch: re-run on price move / timer)</option>
             </select>
+            <FieldHint>
+              One-shot decides once and exits. Continuous stays up and re-evaluates when a
+              watched price moves or the timer fires, until you stop it from Live.
+            </FieldHint>
           </div>
           <div className="field">
             <label>Max trade (USDC)</label>
@@ -548,6 +563,10 @@ export function ConfigureLaunch() {
               title="Hard cap on how much a single trade can spend. The risk gate only shrinks a trade, never grows it."
               onChange={(n) => set("maxTradeUsdc", n)}
             />
+            <FieldHint>
+              Hard cap on what one trade may spend. The risk gate shrinks bigger asks down to
+              this — it never grows them.
+            </FieldHint>
           </div>
           <div className="field">
             <label>Max buys (−1 = unlimited)</label>
@@ -557,6 +576,10 @@ export function ConfigureLaunch() {
               title="Cap on filled buys (new exposure). Sells do not count. −1 = unlimited."
               onChange={(n) => set("maxBuys", n)}
             />
+            <FieldHint>
+              The run stops opening new positions after this many filled buys. Sells (exits)
+              don't count against it. −1 = unlimited.
+            </FieldHint>
           </div>
           <div className="field">
             <label>Max sells (−1 = unlimited)</label>
@@ -566,6 +589,10 @@ export function ConfigureLaunch() {
               title="Cap on filled sells (exits). Default −1 so exiting never eats the buy budget."
               onChange={(n) => set("maxSells", n)}
             />
+            <FieldHint>
+              Cap on filled sells (exits). Keep at −1 so the agent can always exit a bad
+              position without eating the buy budget.
+            </FieldHint>
           </div>
           <div className="field" style={{ gridColumn: "1 / -1" }}>
             <label>Categories to trade in</label>
@@ -627,6 +654,10 @@ export function ConfigureLaunch() {
               <option value="created">Most recent</option>
               <option value="closes_soon">Closing soon</option>
             </select>
+            <FieldHint>
+              How the candidate list is ranked before truncating to "max markets per step" —
+              it's an ordering, not a filter.
+            </FieldHint>
           </div>
           <div className="field">
             <label>Settlement filter</label>
@@ -641,6 +672,10 @@ export function ConfigureLaunch() {
               <option value="all">All markets</option>
               <option value="false">Non-verifiable only (legacy)</option>
             </select>
+            <FieldHint>
+              Verifiable markets settle from on-chain data sources (daily gold/BTC price
+              markets and similar), so outcomes can't be judged arbitrarily.
+            </FieldHint>
           </div>
           <div className="field">
             <label>Max markets per step</label>
@@ -650,6 +685,10 @@ export function ConfigureLaunch() {
               title="How many markets the agent sees each decision step (after filters & ranking)."
               onChange={(n) => set("limit", n)}
             />
+            <FieldHint>
+              How many markets (after filters and ranking) appear in the prompt each decision
+              step. More = broader view, but a longer, costlier prompt.
+            </FieldHint>
           </div>
         </div>
 
@@ -676,6 +715,10 @@ export function ConfigureLaunch() {
                 <option value="on">on — reflect + use the journal</option>
                 <option value="off">off — no learning</option>
               </select>
+              <FieldHint>
+                When on, resolved bets update a short journal that is injected into later
+                prompts, so the agent's priors improve from real outcomes.
+              </FieldHint>
             </div>
             <div className="field">
               <label>Web search</label>
@@ -686,6 +729,10 @@ export function ConfigureLaunch() {
                 <option value="on">on — search the web when recent news matters</option>
                 <option value="off">off — decide from market data only</option>
               </select>
+              <FieldHint>
+                Lets the model look up recent info via OpenRouter. Costs extra tokens when
+                used.
+              </FieldHint>
             </div>
             {f.webSearch ? (
               <>
@@ -698,6 +745,7 @@ export function ConfigureLaunch() {
                       set("webSearchMaxResults", Math.max(1, Math.min(25, Math.round(n))))
                     }
                   />
+                  <FieldHint>Hits one search call may return (default 5).</FieldHint>
                 </div>
                 <div className="field">
                   <label>Web search: max total results / request (1–100)</label>
@@ -708,6 +756,10 @@ export function ConfigureLaunch() {
                       set("webSearchMaxTotalResults", Math.max(1, Math.min(100, Math.round(n))))
                     }
                   />
+                  <FieldHint>
+                    Cumulative hits across all searches in one LLM request (default 10). Raise
+                    for deeper research; costs more.
+                  </FieldHint>
                 </div>
               </>
             ) : null}
@@ -720,6 +772,10 @@ export function ConfigureLaunch() {
                     title="Heartbeat: re-run at least this often even with no price move (default 1h)."
                     onChange={(n) => set("timerSeconds", n)}
                   />
+                  <FieldHint>
+                    Heartbeat: the agent re-evaluates at least this often even if nothing
+                    moved (3600 = hourly).
+                  </FieldHint>
                 </div>
                 <div className="field">
                   <label>Price-move trigger (0–1)</label>
@@ -729,6 +785,10 @@ export function ConfigureLaunch() {
                     title="Re-evaluate when a watched market's probability moves at least this much (e.g. 0.05 = 5 points)."
                     onChange={(n) => set("priceMovePoints", n)}
                   />
+                  <FieldHint>
+                    Wake early when a watched market's probability moves at least this much —
+                    0.05 = a 5-percentage-point swing.
+                  </FieldHint>
                 </div>
               </>
             ) : null}
@@ -739,6 +799,9 @@ export function ConfigureLaunch() {
                 placeholder="e.g. deepseek/deepseek-v4-flash"
                 onChange={(e) => set("model", e.target.value)}
               />
+              <FieldHint>
+                OpenRouter model id. Leave blank to use the server's OPENROUTER_MODEL env.
+              </FieldHint>
             </div>
             <div className="field">
               <label>Edge threshold</label>
@@ -748,31 +811,50 @@ export function ConfigureLaunch() {
                 title="Minimum |estimate − implied| before the agent acts. Lower it if the agent only holds."
                 onChange={(n) => set("edgeThreshold", n)}
               />
+              <FieldHint>
+                Minimum gap between the agent's probability estimate and the market's implied
+                probability before it buys (0.03 = 3 points). Prompt guidance, not a hard
+                risk-gate check — lower it if the agent only ever holds.
+              </FieldHint>
             </div>
             <div className="field">
-              <label>Max Steps (-1 = Infinite)</label>
+              <label>Max steps (−1 = unlimited)</label>
               <NumberField
                 min="-1"
                 value={f.maxSteps}
                 title="How many think-and-act cycles one run may do (default -1 = no cap; a continuous agent then runs indefinitely each wake)."
                 onChange={(n) => set("maxSteps", n)}
               />
+              <FieldHint>
+                How many observe→decide→act loops in one run. −1 = no step cap; the run then
+                ends via the buy/sell caps or by holding.
+              </FieldHint>
             </div>
             <div className="field">
               <label>Max position / market (USDC)</label>
               <NumberField
                 step="1"
                 value={f.maxPosUsdc}
+                title="Cap on the total cost basis the agent may accumulate in any single market."
                 onChange={(n) => set("maxPosUsdc", n)}
               />
+              <FieldHint>
+                Total cost basis allowed in a single market across all its trades — stops the
+                agent from piling into one bet.
+              </FieldHint>
             </div>
             <div className="field">
               <label>Slippage %</label>
               <NumberField
                 step="0.1"
                 value={f.slippage}
+                title="How far the fill price may move from the quote before the trade is rejected."
                 onChange={(n) => set("slippage", n)}
               />
+              <FieldHint>
+                How far the fill may move from the quoted price before the trade rejects
+                instead of filling (2 = 2%).
+              </FieldHint>
             </div>
             <div className={`field ${f.mode === "live" ? "disabled" : ""}`}>
               <label>
@@ -789,18 +871,35 @@ export function ConfigureLaunch() {
                 }
                 onChange={(n) => set("startingCash", n)}
               />
+              <FieldHint>
+                Simulated bankroll for paper runs. Live mode ignores this and spends the
+                wallet's real on-chain USDC.
+              </FieldHint>
             </div>
             <div className="field">
               <label>Temperature</label>
               <NumberField
                 step="0.05"
                 value={f.temperature}
+                title="LLM sampling randomness: 0 = deterministic, higher = more varied reasoning."
                 onChange={(n) => set("temperature", n)}
               />
+              <FieldHint>
+                LLM randomness: 0 = deterministic, higher = more varied reasoning. 0.2 is a
+                sensible default for trading decisions.
+              </FieldHint>
             </div>
             <div className="field">
               <label>Max tokens</label>
-              <NumberField value={f.maxTokens} onChange={(n) => set("maxTokens", n)} />
+              <NumberField
+                value={f.maxTokens}
+                title="Upper bound on the length of each LLM completion (reasoning + decision JSON)."
+                onChange={(n) => set("maxTokens", n)}
+              />
+              <FieldHint>
+                Cap on each LLM completion's length (reasoning + decision). Too low can
+                truncate the decision JSON; 16000 is roomy.
+              </FieldHint>
             </div>
           </div>
         ) : null}

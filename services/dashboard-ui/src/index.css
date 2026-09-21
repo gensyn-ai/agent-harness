@@ -669,6 +669,17 @@ label {
   grid-template-columns: 1fr 1fr;
   gap: 12px 16px;
 }
+
+/* Always-visible help line under a form control. Labels are uppercased; this
+   must read as a normal sentence, so reset the transform explicitly. */
+.field-hint {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  text-transform: none;
+  letter-spacing: normal;
+}
 @media (max-width: 720px) {
   .form-grid {
     grid-template-columns: 1fr;
