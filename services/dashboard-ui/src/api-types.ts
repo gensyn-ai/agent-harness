@@ -779,6 +779,10 @@ export interface components {
             summary: string;
             /** Reasoning */
             reasoning?: string | null;
+            /** Market Question */
+            market_question?: string | null;
+            /** Outcome Label */
+            outcome_label?: string | null;
             /** Tx Hash */
             tx_hash?: string | null;
         };

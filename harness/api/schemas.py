@@ -63,16 +63,45 @@ class RunSummary(BaseModel):
         )
 
 
-def _activity_summary(action_type: str, p: dict[str, Any], r: dict[str, Any]) -> str:
+def _decision_market(step: Any, p: dict[str, Any]) -> tuple[Optional[str], Optional[str]]:
+    """Resolve the action target from the exact observation the model saw."""
+    address = str(p.get("market_address") or "").lower()
+    idx = p.get("outcome_idx")
+    if not address:
+        return None, None
+    for market in (step.observation_json or {}).get("markets") or []:
+        if str(market.get("id") or "").lower() != address:
+            continue
+        question = market.get("question")
+        outcomes = market.get("outcomes") or []
+        outcome = outcomes[idx] if isinstance(idx, int) and 0 <= idx < len(outcomes) else None
+        return (
+            question if isinstance(question, str) else None,
+            outcome if isinstance(outcome, str) else None,
+        )
+    return None, None
+
+
+def _activity_summary(
+    action_type: str,
+    p: dict[str, Any],
+    r: dict[str, Any],
+    market_question: Optional[str] = None,
+    outcome_label: Optional[str] = None,
+) -> str:
     """One-line, human-readable gist of a step for the collective activity feed."""
     status = r.get("status")
     if status == "filled":
         bits: list[str] = []
+        if market_question:
+            bits.append(f'"{market_question}"')
+        if outcome_label:
+            bits.append(outcome_label)
         if r.get("shares") is not None:
             bits.append(f"{float(r['shares']):.4f} sh")
         if r.get("fill_usdc") is not None:
             bits.append(f"{float(r['fill_usdc']):.2f} USDC")
-        if p.get("outcome_idx") is not None:
+        if not outcome_label and p.get("outcome_idx") is not None:
             bits.append(f"outcome {p['outcome_idx']}")
         verb = "SELL" if action_type == "sell" else "BUY"
         return f"{verb} " + " · ".join(bits) if bits else f"{verb} filled"
@@ -99,6 +128,8 @@ class ActivityEvent(BaseModel):
     status: str               # filled | hold | rejected | failed | ...
     summary: str              # one-line gist
     reasoning: Optional[str] = None  # trimmed model rationale — the "why"
+    market_question: Optional[str] = None  # deterministic action target, not model prose
+    outcome_label: Optional[str] = None
     tx_hash: Optional[str] = None
 
     @classmethod
@@ -106,6 +137,7 @@ class ActivityEvent(BaseModel):
         p = step.action_params_json or {}
         r = step.action_result_json or {}
         reasoning = p.get("reasoning")
+        market_question, outcome_label = _decision_market(step, p)
         if isinstance(reasoning, str) and len(reasoning) > 160:
             reasoning = reasoning[:159] + "…"
         return cls(
@@ -118,8 +150,16 @@ class ActivityEvent(BaseModel):
             timestamp=iso_utc(step.timestamp),
             action_type=step.action_type,
             status=str(r.get("status") or step.action_type),
-            summary=_activity_summary(step.action_type, p, r),
+            summary=_activity_summary(
+                step.action_type,
+                p,
+                r,
+                market_question=market_question,
+                outcome_label=outcome_label,
+            ),
             reasoning=reasoning if isinstance(reasoning, str) else None,
+            market_question=market_question,
+            outcome_label=outcome_label,
             tx_hash=step.tx_hash,
         )
 

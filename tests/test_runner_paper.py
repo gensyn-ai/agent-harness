@@ -10,6 +10,7 @@ import pytest
 from harness import runner
 from harness.config import load_config
 from harness.delphi.mock import MockDelphiClient
+from harness.executor import VirtualPortfolio
 from harness.llm.mock import MockLLMClient
 from harness.scaffolds.single_market_analyst import example_buy_decision
 from harness.store.db import make_engine
@@ -17,6 +18,7 @@ from harness.store.repository import Repository
 from tests.test_config import EXAMPLE
 
 MOCK_MARKET = "0x1111111111111111111111111111111111111111"
+OTHER_MARKET = "0x2222222222222222222222222222222222222222"
 
 
 def _paper_config():
@@ -25,6 +27,52 @@ def _paper_config():
     cfg.logging.export_jsonl = False
     cfg.scaffold.params["max_steps"] = 4
     return cfg
+
+
+def _record_buy(repo, cfg, market, *, wallet=None):
+    rid = repo.start_run(cfg, "test/model", wallet_address=wallet)
+    repo.write_step(
+        rid,
+        step_idx=0,
+        action_type="buy",
+        trade={
+            "market_address": market,
+            "outcome_idx": 0,
+            "side": "buy",
+            "shares": 1.689,
+            "fill_usdc": 1.0,
+            "mode": cfg.mode,
+            "simulated": cfg.mode == "paper",
+            "status": "filled",
+        },
+    )
+    repo.finalize_run(rid, "completed")
+
+
+def test_live_portfolio_seed_excludes_same_named_paper_other_network_and_wallet():
+    """A reused agent name must not make unrelated history appear as a held position."""
+    repo = Repository(make_engine(":memory:"))
+    cfg = _paper_config()
+    cfg.agent.name = "shared-name"
+    cfg.network = "mainnet"
+
+    # The false-positive shape from issue 14: same agent name, but a paper experiment.
+    _record_buy(repo, cfg, MOCK_MARKET)
+
+    # Same name/mode but another chain and another signer are unrelated books too.
+    cfg.mode = "live"
+    cfg.network = "testnet"
+    _record_buy(repo, cfg, MOCK_MARKET, wallet="0xtarget")
+    cfg.network = "mainnet"
+    _record_buy(repo, cfg, MOCK_MARKET, wallet="0xother")
+
+    # Only this trade belongs to the current live portfolio.
+    _record_buy(repo, cfg, OTHER_MARKET, wallet="0xtarget")
+    portfolio = VirtualPortfolio(starting_cash=100.0)
+    runner._seed_live_portfolio(repo, cfg, portfolio, wallet_address="0xtarget")
+
+    assert portfolio.position_shares(OTHER_MARKET, 0) == pytest.approx(1.689)
+    assert portfolio.position_shares(MOCK_MARKET, 0) == 0
 
 
 def test_stop_during_llm_think_discards_decision_and_places_no_trade():
