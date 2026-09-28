@@ -65,19 +65,38 @@ def enforce(
         return RiskResult(False, reason="non-positive size requested", code="invalid_size")
 
     size = min(requested, risk.max_trade_usdc)          # per-trade cap
-    size = min(size, max(0.0, available_usdc))           # remaining budget/balance
+    budget = max(0.0, available_usdc)
+    size = min(size, budget)                             # remaining budget/balance
     room = max(0.0, risk.max_position_per_market_usdc - current_position_usdc)
     size = min(size, room)                               # per-market position cap
 
+    # Which cap binds decides whether the agent can keep trading at all: a full market
+    # is per-market (another market — or a sell here — still works), an empty budget
+    # is not. The runner needs that distinction to know when to end an evaluation.
+    if budget < MIN_TRADE_USDC:
+        return RiskResult(
+            False,
+            reason=f"insufficient available USDC (available={budget:.4f})",
+            code="insufficient_funds",
+        )
+    if room < MIN_TRADE_USDC:
+        return RiskResult(
+            False,
+            reason=(
+                f"max_position_per_market_usdc ({risk.max_position_per_market_usdc}) "
+                f"reached for this market (position={current_position_usdc:.4f}); "
+                "sell to free room or buy a different market"
+            ),
+            code="position_full",
+        )
     if size < MIN_TRADE_USDC:
         return RiskResult(
             False,
             reason=(
-                "no room after caps "
-                f"(requested={requested}, available={available_usdc:.4f}, "
-                f"position_room={room:.4f})"
+                f"buy size below the {MIN_TRADE_USDC} USDC minimum after caps "
+                f"(requested={requested}, available={budget:.4f}, position_room={room:.4f})"
             ),
-            code="no_room",
+            code="below_minimum",
         )
 
     return RiskResult(True, size_usdc=round(size, 6), slippage_pct=risk.slippage_pct)

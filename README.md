@@ -89,6 +89,12 @@ The risk gate separates turnover from portfolio capacity:
   outcomes in a market frees its slot; adding to an already-held market uses no new slot.
 - `max_session_buys`: filled-buy cap for one continuous session. It does not reset on a wake.
 
+A rejected buy ends the evaluation only when the cap blocks every market (`max_buys`,
+`max_open_markets`, or no remaining USDC). A market at `max_position_per_market_usdc`
+is rejected with `position_full` and the agent keeps trading other markets — selling
+there frees room again. Three consecutive rejected actions end the evaluation, so an
+agent that keeps re-proposing a blocked trade cannot spin through `max_steps`.
+
 Model inference costs are not estimated or gated by the harness; configure model spending
 limits with your model provider. `starting_capital_usdc` is a P&L baseline, not a spend cap.
 

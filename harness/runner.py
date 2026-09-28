@@ -49,6 +49,11 @@ class MainnetAckError(RuntimeError):
 # config's own risk caps are still honored — this never blocks the run).
 MAINNET_WARN_USDC = 5.0
 
+# A rejection is cheap for the harness but costs a model call, so an agent that keeps
+# proposing blocked trades (e.g. re-buying a market already at its position cap) must
+# not spin for a whole evaluation. A fill clears the counter.
+MAX_CONSECUTIVE_REJECTIONS = 3
+
 
 @dataclass
 class RunResult:
@@ -314,6 +319,7 @@ def run(
         buys_done = 0
         sells_done = 0
         skipped_closed: set[str] = set()
+        consecutive_rejections = 0
         status = "completed"
         interrupted: Optional[str] = None  # transient provider failure after partial progress
 
@@ -630,10 +636,13 @@ def run(
                                 "reason": rr.reason,
                                 "policy_code": rr.code,
                             }
+                            # Only caps that block every market end the evaluation.
+                            # position_full is per-market: other markets may have room,
+                            # and a sell here frees this one.
                             stop_after_policy_rejection = rr.code in {
                                 "max_buys",
                                 "max_open_markets",
-                                "no_room",
+                                "insufficient_funds",
                             }
                             trade_row = {
                                 "market_address": market.id,
@@ -742,6 +751,17 @@ def run(
                     notes.append(
                         f"step {step_idx}: non-retryable policy rejection "
                         f"({action_result.get('policy_code')}) — evaluation complete"
+                    )
+                    break
+                if action_result.get("status") == "rejected":
+                    consecutive_rejections += 1
+                elif trade_row is not None and trade_row.get("status") == "filled":
+                    consecutive_rejections = 0
+                if consecutive_rejections >= MAX_CONSECUTIVE_REJECTIONS:
+                    notes.append(
+                        f"stopped: {consecutive_rejections} consecutive rejected actions "
+                        f"(last: {action_result.get('policy_code') or 'rejected'}) — "
+                        "the agent is not making progress this evaluation"
                     )
                     break
         except LLMAuthError as e:

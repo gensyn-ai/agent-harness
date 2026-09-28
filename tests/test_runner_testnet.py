@@ -145,7 +145,7 @@ def test_live_seeds_held_position_into_observation_and_cap():
     )
     assert held["position"], "a woken live agent should see its existing position"
     rejected = next(t for t in traj["trades"] if t["status"] == "rejected")
-    assert "no room after caps" in (rejected["error"] or "")
+    assert "max_position_per_market_usdc" in (rejected["error"] or "")
 
 
 def test_live_observes_held_market_outside_selection():
