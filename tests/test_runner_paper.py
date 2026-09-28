@@ -314,6 +314,82 @@ def test_max_buys_violation_ends_evaluation_instead_of_spamming_rejections():
     assert any("evaluation complete" in note for note in result.notes)
 
 
+def test_full_market_does_not_end_an_evaluation_that_can_still_trade():
+    # A per-market position cap only blocks that market: the agent must still be able
+    # to buy elsewhere in the same wake.
+    cfg = _paper_config()
+    cfg.risk.max_position_per_market_usdc = 5.0
+    cfg.risk.max_buys = 3
+    cfg.scaffold.params["max_steps"] = 3
+    repo = Repository(make_engine(":memory:"))
+    result = runner.run(
+        cfg,
+        client=MockDelphiClient(),
+        llm=MockLLMClient(
+            responses=[
+                example_buy_decision(MOCK_MARKET, 0, 5.0),
+                example_buy_decision(MOCK_MARKET, 0, 5.0),
+                example_buy_decision(OTHER_MARKET, 0, 5.0),
+            ]
+        ),
+        repo=repo,
+    )
+
+    traj = repo.get_trajectory(result.run_id)
+    codes = [(s.get("action_result_json") or {}).get("policy_code") for s in traj["steps"]]
+    assert codes[1] == "position_full"
+    filled = [t["market_address"] for t in traj["trades"] if t["status"] == "filled"]
+    assert filled == [MOCK_MARKET, OTHER_MARKET]
+
+
+def test_exhausted_budget_ends_the_evaluation():
+    # Unlike a full market, no remaining USDC blocks every market.
+    cfg = _paper_config()
+    cfg.risk.starting_capital_usdc = 5.0
+    cfg.risk.max_buys = 5
+    cfg.scaffold.params["max_steps"] = 4
+    repo = Repository(make_engine(":memory:"))
+    result = runner.run(
+        cfg,
+        client=MockDelphiClient(),
+        llm=MockLLMClient(
+            responses=[
+                example_buy_decision(MOCK_MARKET, 0, 5.0),
+                example_buy_decision(OTHER_MARKET, 0, 5.0),
+                example_buy_decision(OTHER_MARKET, 0, 5.0),
+            ]
+        ),
+        repo=repo,
+    )
+
+    traj = repo.get_trajectory(result.run_id)
+    assert len(traj["steps"]) == 2
+    assert traj["steps"][-1]["action_result_json"]["policy_code"] == "insufficient_funds"
+    assert any("evaluation complete" in note for note in result.notes)
+
+
+def test_repeated_blocked_buys_stop_the_evaluation():
+    # An agent that keeps re-proposing a blocked trade burns a model call per step,
+    # so consecutive rejections end the wake instead of spinning to max_steps.
+    cfg = _paper_config()
+    cfg.risk.max_position_per_market_usdc = 5.0
+    cfg.risk.max_buys = 10
+    cfg.scaffold.params["max_steps"] = 12
+    repo = Repository(make_engine(":memory:"))
+    result = runner.run(
+        cfg,
+        client=MockDelphiClient(),
+        llm=MockLLMClient(responses=lambda *_: example_buy_decision(MOCK_MARKET, 0, 5.0)),
+        repo=repo,
+    )
+
+    traj = repo.get_trajectory(result.run_id)
+    assert len(traj["steps"]) == 1 + runner.MAX_CONSECUTIVE_REJECTIONS
+    rejected = [t for t in traj["trades"] if t["status"] == "rejected"]
+    assert len(rejected) == runner.MAX_CONSECUTIVE_REJECTIONS
+    assert any("consecutive rejected actions" in note for note in result.notes)
+
+
 def test_sell_still_allowed_after_max_buys():
     from harness.scaffolds.single_market_analyst import example_sell_decision
 

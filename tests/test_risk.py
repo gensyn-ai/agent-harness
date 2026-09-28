@@ -32,7 +32,20 @@ def test_caps_to_position_room():
 
 def test_rejects_when_position_full():
     rr = risk.enforce(_buy(5), _cfg(), available_usdc=1000, current_position_usdc=20.0, buys_done=0)
-    assert not rr.approved and "room" in (rr.reason or "")
+    assert not rr.approved and rr.code == "position_full"
+    assert "max_position_per_market_usdc" in (rr.reason or "")
+
+
+def test_empty_budget_is_distinct_from_a_full_market():
+    rr = risk.enforce(_buy(5), _cfg(), available_usdc=0.0, current_position_usdc=0.0, buys_done=0)
+    assert not rr.approved and rr.code == "insufficient_funds"
+
+
+def test_dust_request_is_rejected_below_the_minimum():
+    rr = risk.enforce(
+        _buy(0.001), _cfg(), available_usdc=1000, current_position_usdc=0.0, buys_done=0
+    )
+    assert not rr.approved and rr.code == "below_minimum"
 
 
 def test_rejects_at_max_buys():
