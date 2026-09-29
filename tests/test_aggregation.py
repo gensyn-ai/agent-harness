@@ -1,4 +1,4 @@
-from harness.aggregation import summarize_by_config
+from harness.aggregation import history_for_config, summarize_by_config
 from harness.config import load_config
 from harness.store.db import make_engine
 from harness.store.repository import Repository
@@ -91,3 +91,12 @@ def test_summarize_pnl_is_cumulative_not_latest_run_only():
     assert row.last_run_id == latest
     assert row.last_pnl_usdc == 5.0
     assert row.last_pnl_usdc != 0
+
+    hist = history_for_config(repo, cfg.config_hash())
+    assert hist is not None
+    # The empty latest wake must not zero the record the fleet row is showing.
+    assert hist["metrics"].realized_pnl_usdc == 5.0
+    assert hist["metrics"].trades == 1
+    assert hist["metrics"].win_rate == 1.0
+    assert hist["trade_count"] == 1
+    assert hist["step_count"] == 3

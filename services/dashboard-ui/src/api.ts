@@ -1,6 +1,7 @@
 import type {
   ActivityEvent,
   ArchetypesResponse,
+  ConfigHistory,
   ConfigSummary,
   CredentialsRequest,
   CredentialsSaveResult,
@@ -89,6 +90,8 @@ export const api = {
     }),
   preflight: () => http<PreflightResult>("/preflight"),
   configs: () => http<ConfigSummary[]>("/configs"),
+  configHistory: (configHash: string) =>
+    http<ConfigHistory>(`/configs/${encodeURIComponent(configHash)}/history`),
   runs: () => http<RunSummary[]>("/runs"),
   activity: (limit = 80) => http<ActivityEvent[]>(`/activity?limit=${limit}`),
   run: (id: string) => http<Trajectory>(`/runs/${id}`),

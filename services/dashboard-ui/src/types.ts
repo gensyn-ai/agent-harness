@@ -136,3 +136,12 @@ export interface Trajectory {
   steps: TrajStep[];
   trades: TrajTrade[];
 }
+
+/** Every wake of one config. Metrics cover all of them; trades and decisions are the newest slice. */
+export interface ConfigHistory {
+  metrics: RunMetrics;
+  trades: TrajTrade[];
+  trade_count: number;
+  decisions: ActivityEvent[];
+  step_count: number;
+}

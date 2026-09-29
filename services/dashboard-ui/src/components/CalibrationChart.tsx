@@ -28,7 +28,7 @@ export function CalibrationChart({ bins }: { bins: CalibrationBin[] }) {
   if (!pts.length) {
     return (
       <div className="muted pad">
-        No scored predictions yet — calibration appears once bets resolve.
+        This run has no settled predictions, so it has no calibration plot.
       </div>
     );
   }

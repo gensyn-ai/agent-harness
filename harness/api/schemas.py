@@ -2,6 +2,7 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel
 
+from harness.metrics import RunMetrics
 from harness.store.models import iso_utc
 
 """
@@ -162,6 +163,17 @@ class ActivityEvent(BaseModel):
             outcome_label=outcome_label,
             tx_hash=step.tx_hash,
         )
+
+
+class ConfigHistory(BaseModel):
+    """One config across every wake: the metrics the newest run usually lacks,
+    plus the most recent trades and decisions (not the full step dump)."""
+
+    metrics: RunMetrics
+    trades: list[dict[str, Any]]
+    trade_count: int
+    decisions: list[ActivityEvent]
+    step_count: int
 
 
 # live
