@@ -1873,6 +1873,14 @@
             },
             "type": "array",
             "title": "Archetypes"
+          },
+          "summaries": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Summaries",
+            "default": {}
           }
         },
         "type": "object",

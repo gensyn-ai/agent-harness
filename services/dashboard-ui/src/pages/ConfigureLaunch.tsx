@@ -481,13 +481,25 @@ export function ConfigureLaunch() {
           <div className="field">
             <label>Archetype</label>
             {archetypes.data ? (
-              <select value={f.archetype} onChange={(e) => set("archetype", e.target.value)}>
-                {archetypes.data.archetypes.map((a) => (
-                  <option key={a} value={a}>
-                    {a}
-                  </option>
-                ))}
-              </select>
+              <>
+                <select
+                  value={f.archetype}
+                  onChange={(e) => set("archetype", e.target.value)}
+                  title={archetypes.data.summaries?.[f.archetype] ?? undefined}
+                >
+                  {archetypes.data.archetypes.map((a) => (
+                    <option key={a} value={a} title={archetypes.data?.summaries?.[a]}>
+                      {a}
+                    </option>
+                  ))}
+                </select>
+                {/* The names alone (plan_execute, research_value…) don't say how the agent
+                    trades — show the selected archetype's behaviour summary. */}
+                <FieldHint>
+                  {archetypes.data.summaries?.[f.archetype] ??
+                    "Archetype = the agent's trading strategy style."}
+                </FieldHint>
+              </>
             ) : (
               <Loading what="archetypes" />
             )}

@@ -790,6 +790,14 @@ export interface components {
         ArchetypesResponse: {
             /** Archetypes */
             archetypes: string[];
+            /**
+             * Summaries
+             * @description name -> one/two-sentence plain-language description of the trading behaviour.
+             * @default {}
+             */
+            summaries?: {
+                [key: string]: string;
+            };
         };
         /** CalibrationBin */
         CalibrationBin: {

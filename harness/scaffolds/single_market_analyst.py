@@ -39,6 +39,11 @@ Rules:
 
 @register("single_market_analyst")
 class SingleMarketAnalyst(Scaffold):
+    summary = (
+        "Value bettor. Estimates each outcome's true probability, then buys the single "
+        "best edge it finds and acts readily; tends to concentrate rather than spread."
+    )
+
     def edge_threshold(self) -> float:
         return float(self.params.get("edge_threshold", 0.08))
 

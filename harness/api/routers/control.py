@@ -182,7 +182,10 @@ def _job_view(job: dict, active_agents: set[str]) -> dict:
 @router.get("/archetypes", response_model=ArchetypesResponse)
 def archetypes() -> ArchetypesResponse:
     """Registered scaffold archetypes — the config-form dropdown source of truth."""
-    return ArchetypesResponse(archetypes=sorted(REGISTRY))
+    return ArchetypesResponse(
+        archetypes=sorted(REGISTRY),
+        summaries={name: cls.summary for name, cls in sorted(REGISTRY.items())},
+    )
 
 
 @router.post("/configs/validate", response_model=ValidateResponse)
