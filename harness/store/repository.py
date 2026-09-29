@@ -201,6 +201,62 @@ class Repository:
                 s.exec(select(Trade).where(Trade.run_id == run_id).order_by(Trade.trade_id)).all()
             )
 
+    def any_run_for_config(self, config_hash: str) -> Optional[Run]:
+        with Session(self.engine) as s:
+            return s.exec(select(Run).where(Run.config_hash == config_hash).limit(1)).first()
+
+    def trades_for_config(self, config_hash: str) -> list[Trade]:
+        """Every trade belonging to runs of one config, oldest first."""
+        with Session(self.engine) as s:
+            return list(
+                s.exec(
+                    select(Trade)
+                    .join(Run, Trade.run_id == Run.run_id)  # type: ignore[arg-type]
+                    .where(Run.config_hash == config_hash)
+                    .order_by(Trade.trade_id)
+                ).all()
+            )
+
+    def steps_by_ids(self, step_ids: list[int]) -> list[Step]:
+        """Steps by primary key. Used to score settled trades without loading every wake."""
+        if not step_ids:
+            return []
+        with Session(self.engine) as s:
+            return list(s.exec(select(Step).where(Step.step_id.in_(step_ids))).all())  # type: ignore[attr-defined]
+
+    def recent_steps_for_config(
+        self, config_hash: str, *, limit: int
+    ) -> list[tuple[Step, Run]]:
+        """Newest decisions for one config, across every wake."""
+        with Session(self.engine) as s:
+            stmt = (
+                select(Step, Run)
+                .join(Run, Step.run_id == Run.run_id)  # type: ignore[arg-type]
+                .where(Run.config_hash == config_hash)
+                .order_by(Step.step_id.desc())  # type: ignore[attr-defined]
+                .limit(limit)
+            )
+            return [(step, run) for step, run in s.exec(stmt).all()]
+
+    def count_steps_for_config(self, config_hash: str) -> int:
+        with Session(self.engine) as s:
+            rows = s.exec(
+                select(Step.step_id)
+                .join(Run, Step.run_id == Run.run_id)  # type: ignore[arg-type]
+                .where(Run.config_hash == config_hash)
+            ).all()
+            return len(rows)
+
+    def latest_equity_for_config(self, config_hash: str) -> Optional[EquitySnapshot]:
+        """Newest mark across every wake of a config. Live runs often leave final_pnl empty."""
+        with Session(self.engine) as s:
+            return s.exec(
+                select(EquitySnapshot)
+                .join(Run, EquitySnapshot.run_id == Run.run_id)  # type: ignore[arg-type]
+                .where(Run.config_hash == config_hash)
+                .order_by(EquitySnapshot.ts.desc(), EquitySnapshot.id.desc())
+            ).first()
+
     # --------------------------------------------------- equity snapshots #
     def write_equity_snapshot(
         self,

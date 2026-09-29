@@ -3,9 +3,15 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from harness import reflection
-from harness.aggregation import ConfigSummary, summarize_by_config
+from harness.aggregation import ConfigSummary, history_for_config, summarize_by_config
 from harness.api.deps import Settings, get_repo, get_settings
-from harness.api.schemas import ActivityEvent, HealthInfo, RunSummary, SettlementStatus
+from harness.api.schemas import (
+    ActivityEvent,
+    ConfigHistory,
+    HealthInfo,
+    RunSummary,
+    SettlementStatus,
+)
 from harness.delphi.client import DelphiError, HttpDelphiClient
 from harness.metrics import RunMetrics, compute_run_metrics
 from harness.settlement import as_utc
@@ -52,6 +58,27 @@ def health(settings: Settings = Depends(get_settings)) -> HealthInfo:
 def configs(repo: Repository = Depends(get_repo)) -> list[ConfigSummary]:
     """The fleet/overview grid: runs grouped by config with rolled-up stats."""
     return summarize_by_config(repo)
+
+
+@router.get("/configs/{config_hash}/history", response_model=ConfigHistory)
+def config_history(
+    config_hash: str, repo: Repository = Depends(get_repo)
+) -> ConfigHistory:
+    """Metrics, recent trades, and recent decisions for every wake of one config.
+
+    The run page opens a single wake. Continuous agents need this so that page can
+    show the record the fleet row already summed.
+    """
+    payload = history_for_config(repo, config_hash)
+    if payload is None:
+        raise HTTPException(status_code=404, detail=f"no runs for config: {config_hash}")
+    return ConfigHistory(
+        metrics=payload["metrics"],
+        trades=payload["trades"],
+        trade_count=payload["trade_count"],
+        decisions=[ActivityEvent.from_step(step, run) for step, run in payload["steps"]],
+        step_count=payload["step_count"],
+    )
 
 
 @router.get("/runs", response_model=list[RunSummary])

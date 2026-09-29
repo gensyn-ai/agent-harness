@@ -2,7 +2,7 @@ from typing import Optional
 
 from pydantic import BaseModel
 
-from harness.metrics import realized_pnl
+from harness.metrics import metrics_from_trajectory, realized_pnl
 from harness.store.models import iso_utc
 from harness.store.repository import Repository
 
@@ -24,7 +24,7 @@ class ConfigSummary(BaseModel):
     settled_trades: int        # of those, how many markets resolved
     won_trades: int            # of settled, how many won
     win_rate: Optional[float]  # won/settled in 0..1, or None when nothing settled
-    last_pnl_usdc: Optional[float]   # cumulative settled P&L across this config's trades
+    last_pnl_usdc: Optional[float]   # cumulative settled P&L across this config's trades, not the latest run
     last_run_id: str
     last_started_at: Optional[str]   # ISO timestamp of the newest run
     last_status: str
@@ -78,3 +78,50 @@ def summarize_by_config(repo: Repository) -> list[ConfigSummary]:
             )
         )
     return summaries
+
+
+def history_for_config(
+    repo: Repository,
+    config_hash: str,
+    *,
+    trade_limit: int = 80,
+    step_limit: int = 60,
+) -> Optional[dict]:
+    """Stats, recent trades, and recent decisions for every wake of one config.
+
+    A continuous agent stores each wake as its own run, so the newest run is often
+    a short evaluation. The fleet row already sums those wakes; this is the same
+    record, with the charts and the decision list the newest wake does not have.
+    """
+    sample = repo.any_run_for_config(config_hash)
+    if sample is None:
+        return None
+    trade_rows = repo.trades_for_config(config_hash)
+    trades = [t.model_dump(mode="json") for t in trade_rows]
+    step_ids = [int(t["step_id"]) for t in trades if t.get("step_id") is not None]
+    steps_by_id = {
+        s.step_id: s.model_dump(mode="json")
+        for s in repo.steps_by_ids(step_ids)
+        if s.step_id is not None
+    }
+    snap = repo.latest_equity_for_config(config_hash)
+    metrics = metrics_from_trajectory(
+        {
+            "run_id": config_hash,
+            "mode": sample.mode,
+            "status": sample.status,
+            # Live wakes usually leave final_pnl empty. The last mark is the open book.
+            "final_pnl_usdc": snap.unrealized_pnl_usdc if snap is not None else None,
+        },
+        trades,
+        steps_by_id,
+    )
+    recent_trades = list(reversed(trades[-trade_limit:])) if trades else []
+    recent_steps = repo.recent_steps_for_config(config_hash, limit=step_limit)
+    return {
+        "metrics": metrics,
+        "trades": recent_trades,
+        "trade_count": len(trades),
+        "steps": recent_steps,
+        "step_count": repo.count_steps_for_config(config_hash),
+    }

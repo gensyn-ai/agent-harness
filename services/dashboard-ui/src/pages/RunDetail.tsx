@@ -1,12 +1,15 @@
 import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
 import { CalibrationChart } from "../components/CalibrationChart";
 import { EquityChart } from "../components/EquityChart";
 import { ErrorBox, Loading, StatCard, modeBadge, statusBadge } from "../components/common";
-import { num, pct, pnlClass, shortAddr, ts, usd } from "../fmt";
+import { clock, num, pct, pnlClass, shortAddr, ts, usd } from "../fmt";
 import { useAsync } from "../hooks";
 import type {
+  ActivityEvent,
+  ConfigHistory,
+  ConfigSummary,
   RunMetrics,
   SettlementStatus,
   TrajStep,
@@ -25,6 +28,15 @@ export function RunDetail() {
     `run-metrics:${id}`,
   );
   const jobs = useAsync(() => api.jobs(), [], 3000, "jobs");
+  // Fleet numbers are this config across every wake. This page is one run.
+  const configs = useAsync(() => api.configs(), [id], undefined, "configs");
+  const configHash = traj.data?.run.config_hash ?? "";
+  const history = useAsync<ConfigHistory | null>(
+    () => (configHash ? api.configHistory(configHash) : Promise.resolve(null)),
+    [configHash],
+    undefined,
+    configHash ? `config-history:${configHash}` : undefined,
+  );
   const [stopping, setStopping] = useState(false);
   const [stopErr, setStopErr] = useState<string | null>(null);
   const [settling, setSettling] = useState(false);
@@ -37,6 +49,13 @@ export function RunDetail() {
 
   const run = traj.data.run;
   const m = metrics.data;
+  const record = (configs.data ?? []).find(
+    (c) => c.config_hash === run.config_hash || c.run_ids.includes(run.run_id),
+  );
+  const manyWakes = (record?.runs ?? 0) > 1;
+  const recordMetrics = manyWakes ? history.data?.metrics : undefined;
+  const shown = recordMetrics ?? m;
+  const shownTrades = recordMetrics && history.data ? history.data.trades : traj.data.trades;
   const job = (jobs.data ?? []).find(
     (j) =>
       !j.finished_at &&
@@ -119,56 +138,86 @@ export function RunDetail() {
 
       <AgentConfigSummary run={run} />
 
-      <h2>Metrics</h2>
-      {metrics.error ? <ErrorBox message={metrics.error} /> : null}
-      {m ? (
+      {manyWakes && record ? (
+        <ConfigRecord
+          record={record}
+          settledPnl={recordMetrics?.realized_pnl_usdc ?? record.last_pnl_usdc}
+        />
+      ) : null}
+
+      <h2>{recordMetrics ? "Record" : "Metrics"}</h2>
+      {recordMetrics ? (
+        <p className="subtitle">
+          These numbers cover every wake of this config. The two steps at the bottom are only
+          the wake this page opened on, which is why that wake’s own P&amp;L is empty.
+        </p>
+      ) : null}
+      {metrics.error && !recordMetrics ? <ErrorBox message={metrics.error} /> : null}
+      {history.error && manyWakes ? <ErrorBox message={history.error} /> : null}
+      {shown ? (
         <div className="grid-stats">
           <StatCard
             label="Realized P&amp;L"
-            value={usd(m.realized_pnl_usdc)}
-            tone={m.realized_pnl_usdc > 0 ? "pos" : m.realized_pnl_usdc < 0 ? "neg" : ""}
-            hint={`${m.settled_trades} settled / ${m.trades} filled`}
+            value={usd(shown.realized_pnl_usdc)}
+            tone={shown.realized_pnl_usdc > 0 ? "pos" : shown.realized_pnl_usdc < 0 ? "neg" : ""}
+            hint={`${shown.settled_trades} settled / ${shown.trades} filled`}
           />
-          <StatCard label="Unrealized (paper)" value={usd(m.final_pnl_usdc)} hint="end-of-run mark" />
+          <StatCard
+            label={run.mode === "live" ? "Unrealized" : "Unrealized (paper)"}
+            value={usd(shown.final_pnl_usdc)}
+            hint={
+              recordMetrics
+                ? "last mark of open positions"
+                : run.mode === "live"
+                  ? "not stored on this wake"
+                  : "end-of-run mark"
+            }
+          />
           <StatCard
             label="Win rate"
-            value={m.win_rate === null ? "—" : pct(m.win_rate)}
-            hint={`${m.won_trades}/${m.settled_trades} settled`}
+            value={shown.win_rate === null ? "—" : pct(shown.win_rate)}
+            hint={`${shown.won_trades}/${shown.settled_trades} settled`}
           />
           <StatCard
             label="Max drawdown"
-            value={usd(m.max_drawdown_usdc)}
+            value={usd(shown.max_drawdown_usdc)}
             hint="peak-to-trough realized"
           />
           <StatCard
             label="Sharpe-style"
-            value={m.sharpe === null ? "—" : num(m.sharpe, 3)}
+            value={shown.sharpe === null ? "—" : num(shown.sharpe, 3)}
             hint="mean / stdev per trade"
           />
           <StatCard
             label="Brier"
-            value={m.brier === null ? "—" : num(m.brier, 3)}
-            hint={`${m.n_agent_estimates}/${m.n_scored} from agent est.`}
+            value={shown.brier === null ? "—" : num(shown.brier, 3)}
+            hint={`${shown.n_agent_estimates}/${shown.n_scored} from agent est.`}
           />
         </div>
       ) : (
         <Loading what="metrics" />
       )}
 
-      {m ? (
+      {shown ? (
         <div className="grid-2">
           <div>
             <h2>Equity curve</h2>
-            <EquityChart points={m.equity_curve} />
+            <EquityChart points={shown.equity_curve} />
           </div>
           <div>
             <h2>Calibration</h2>
-            <CalibrationChart bins={m.calibration} />
+            <CalibrationChart bins={shown.calibration} />
           </div>
         </div>
       ) : null}
 
-      <h2>Trades ({traj.data.trades.length})</h2>
+      <h2>
+        Trades (
+        {recordMetrics && history.data
+          ? `${shownTrades.length} of ${history.data.trade_count}`
+          : traj.data.trades.length}
+        )
+      </h2>
       <SettlementBar
         runId={id}
         agentName={run.agent_name}
@@ -177,17 +226,92 @@ export function RunDetail() {
           metrics.reload();
         }}
       />
-      {traj.data.trades.length ? (
-        <TradesTable trades={traj.data.trades} />
+      {shownTrades.length ? (
+        <TradesTable trades={shownTrades} />
       ) : (
         <div className="muted pad">No trades placed (the agent passed).</div>
       )}
 
-      <h2>Trajectory ({traj.data.steps.length} steps)</h2>
+      {recordMetrics && history.data ? (
+        <>
+          <h2>
+            Decisions ({history.data.decisions.length} of {history.data.step_count})
+          </h2>
+          <p className="subtitle">Newest decisions across every wake, not just this page’s run.</p>
+          <ol className="ev-list">
+            {history.data.decisions.map((ev) => (
+              <DecisionLine key={ev.step_id} ev={ev} />
+            ))}
+          </ol>
+        </>
+      ) : null}
+
+      <h2>
+        {recordMetrics ? "This wake" : "Trajectory"} ({traj.data.steps.length}{" "}
+        {traj.data.steps.length === 1 ? "step" : "steps"})
+      </h2>
+      {recordMetrics ? (
+        <p className="subtitle">
+          Only the run you opened. A continuous agent starts a new run every wake, so this one
+          can be a couple of steps while the record above holds the rest.
+        </p>
+      ) : null}
       {traj.data.steps.map((s) => (
         <StepRow key={s.step_id ?? s.step_idx} step={s} />
       ))}
     </div>
+  );
+}
+
+function DecisionLine({ ev }: { ev: ActivityEvent }) {
+  return (
+    <li className="ev">
+      <div className="ev-row">
+        <span className="ev-ts">{clock(ev.timestamp)}</span>
+        <span className="ev-summary">{ev.summary}</span>
+        <span className="spacer" />
+        <Link className="ev-open" to={`/runs/${ev.run_id}`}>
+          open →
+        </Link>
+      </div>
+      {ev.reasoning ? <div className="ev-why">{ev.reasoning}</div> : null}
+    </li>
+  );
+}
+
+function ConfigRecord({
+  record,
+  settledPnl,
+}: {
+  record: ConfigSummary;
+  settledPnl: number | null;
+}) {
+  return (
+    <>
+      <h2>Config record</h2>
+      <p className="subtitle">
+        These are the Fleet numbers: every run of this config, not this wake.
+      </p>
+      <div className="grid-stats">
+        <StatCard label="Runs" value={String(record.runs)} />
+        <StatCard label="Trades" value={String(record.total_trades)} hint="filled, all runs" />
+        <StatCard
+          label="Win rate"
+          value={record.win_rate === null ? "—" : pct(record.win_rate)}
+          hint={
+            record.settled_trades
+              ? `${record.won_trades}/${record.settled_trades} settled`
+              : "nothing settled"
+          }
+        />
+        <StatCard
+          label="Settled P&L"
+          value={usd(settledPnl)}
+          tone={(settledPnl ?? 0) > 0 ? "pos" : (settledPnl ?? 0) < 0 ? "neg" : ""}
+          hint="realized across settled trades"
+        />
+      </div>
+    </>
   );
 }
 

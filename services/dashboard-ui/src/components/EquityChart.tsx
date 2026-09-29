@@ -18,7 +18,7 @@ export function EquityChart({ points }: { points: EquityPoint[] }) {
   if (!points.length) {
     return (
       <div className="muted pad">
-        No settled trades yet — the equity curve appears once markets resolve.
+        This run has no settled trades, so it has no equity curve.
       </div>
     );
   }

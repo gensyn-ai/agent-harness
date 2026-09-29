@@ -71,8 +71,8 @@ export function FleetOverview() {
     <div>
       <h1>Fleet</h1>
       <p className="subtitle">
-        Agent configs grouped by config hash, with realized win-rate and P&amp;L. Open a row to
-        inspect its latest run.
+        One row per config, across every run. Win rate and settled P&amp;L cover the whole
+        record. Latest opens only the newest wake.
       </p>
 
       {configs.error ? <ErrorBox message={configs.error} /> : null}
@@ -92,7 +92,7 @@ export function FleetOverview() {
               <th className="num">Runs</th>
               <th className="num">Trades</th>
               <th className="num">Win rate</th>
-              <th className="num">Last P&amp;L</th>
+              <th className="num">Settled P&amp;L</th>
               <th>Config</th>
               <th />
             </tr>
