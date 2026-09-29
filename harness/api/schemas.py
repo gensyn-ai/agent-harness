@@ -421,6 +421,9 @@ class WatchStatus(BaseModel):
 
 class ArchetypesResponse(BaseModel):
     archetypes: list[str]
+    # name -> one/two-sentence plain-language description of the trading behaviour,
+    # shown under the archetype selector so the names are not the only explanation.
+    summaries: dict[str, str] = {}
 
 
 class SidecarStartRequest(BaseModel):

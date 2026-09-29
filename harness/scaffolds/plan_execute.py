@@ -40,6 +40,11 @@ per step.
 
 @register("plan_execute")
 class PlanExecute(Scaffold):
+    summary = (
+        "Portfolio allocator. Ranks every open market first, then spreads buys across the "
+        "best few instead of piling into one; prefers markets it does not already hold."
+    )
+
     def edge_threshold(self) -> float:
         # Slightly more willing to act so it can build a diversified book.
         return float(self.params.get("edge_threshold", 0.05))

@@ -37,6 +37,11 @@ strong, defensible edge. Your method is the OUTSIDE VIEW first:
 
 @register("research_value")
 class ResearchValue(Scaffold):
+    summary = (
+        "Conservative researcher. Anchors on historical base rates and demands a larger "
+        "edge before betting, so it trades less often and holds most markets."
+    )
+
     def edge_threshold(self) -> float:
         # Conservative by default — a higher bar than the analyst's 0.08.
         return float(self.params.get("edge_threshold", 0.15))

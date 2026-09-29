@@ -154,6 +154,12 @@ class Scaffold(ABC):
     """Base archetype. Concrete archetypes override `build_prompt`."""
 
     name: str = "base"
+    # One or two plain-language sentences shown next to the archetype in the dashboard
+    # (Configure & Launch). Describe the trading behaviour, not the prompt mechanics.
+    summary: str = (
+        "Starting trader. Low edge bar; prefers taking a clear opportunity over holding "
+        "forever, so it builds a trade record quickly."
+    )
 
     def __init__(self, config: HarnessConfig):
         self.config = config

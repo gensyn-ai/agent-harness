@@ -41,6 +41,11 @@ Rules:
 
 @register("base")
 class BaseTrader(Scaffold):
+    summary = (
+        "Starting trader. Low edge bar; prefers taking a clear opportunity over holding "
+        "forever, so it builds a trade record quickly."
+    )
+
     def edge_threshold(self) -> float:
         # Low bar so baseline agents actually trade and produce P&L signal.
         return float(self.params.get("edge_threshold", 0.03))

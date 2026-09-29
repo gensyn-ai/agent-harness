@@ -216,7 +216,7 @@ Full walk-through (guided setup, offline preview, and the manual multi-wallet pa
 
 Scaffolds register by name in a registry (`harness/scaffolds/base.py`), so the runner and config validation discover them dynamically — no `runner.py`/`config.py` change needed:
 
-1. Add `harness/scaffolds/<your_archetype>.py` with a class that subclasses `Scaffold`, decorated `@register("<name>")`, implementing `build_prompt(observation) -> Prompt` (and optionally `select_markets`). Reuse `render_market_lines` / `render_journal_block` from `scaffolds/base.py`.
+1. Add `harness/scaffolds/<your_archetype>.py` with a class that subclasses `Scaffold`, decorated `@register("<name>")`, implementing `build_prompt(observation) -> Prompt` (and optionally `select_markets`). Set a one/two-sentence `summary` class attribute describing how it trades — the dashboard shows it under the archetype selector. Reuse `render_market_lines` / `render_journal_block` from `scaffolds/base.py`.
 2. Import it in `harness/scaffolds/__init__.py` so registration runs.
 3. Reference it in a config: `scaffold.archetype: <name>`. It now appears in `harness report --by-config`, the dashboard archetype dropdown, and `run-batch` fleets.
 

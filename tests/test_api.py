@@ -174,8 +174,12 @@ def test_activity_summary_formats_each_branch():
 
 def test_archetypes_and_validate(app_ctx):
     client, _rid, _db, _tmp = app_ctx
-    arch = client.get("/api/archetypes").json()["archetypes"]
+    body = client.get("/api/archetypes").json()
+    arch = body["archetypes"]
     assert "single_market_analyst" in arch
+    # Every registered archetype ships a plain-language summary for the launch form.
+    assert set(body["summaries"]) == set(arch)
+    assert all(len(s) > 20 for s in body["summaries"].values())
 
     cfg = load_config(EXAMPLE).canonical_dict()
     good = client.post("/api/configs/validate", json={"config": cfg}).json()
