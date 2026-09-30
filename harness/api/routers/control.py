@@ -13,6 +13,8 @@ from harness.api import credentials, jobs, sidecar
 from harness.api.deps import Settings, get_settings, require_auth
 from harness.api.schemas import (
     ArchetypesResponse,
+    PromptArchetypeRequest,
+    PromptArchetypeResponse,
     CredentialsRequest,
     CredentialsSaveResult,
     CredentialsStatus,
@@ -179,13 +181,103 @@ def _job_view(job: dict, active_agents: set[str]) -> dict:
 
 
 # --------------------------------------------------------------------------- read-ish
-@router.get("/archetypes", response_model=ArchetypesResponse)
-def archetypes() -> ArchetypesResponse:
-    """Registered scaffold archetypes — the config-form dropdown source of truth."""
+def _archetype_response() -> ArchetypesResponse:
+    from harness.scaffolds.prompt_library import is_prompt_archetype, load_prompt_archetypes
+
+    load_prompt_archetypes()
     return ArchetypesResponse(
         archetypes=sorted(REGISTRY),
         summaries={name: cls.summary for name, cls in sorted(REGISTRY.items())},
+        custom=sorted(name for name in REGISTRY if is_prompt_archetype(name)),
+        edge_defaults={
+            name: float(getattr(cls, "default_edge", 0.03))
+            for name, cls in REGISTRY.items()
+        },
     )
+
+
+@router.get("/archetypes", response_model=ArchetypesResponse)
+def archetypes() -> ArchetypesResponse:
+    """Registered scaffold archetypes — the config-form dropdown source of truth."""
+    return _archetype_response()
+
+
+@router.get("/archetypes/{name}", response_model=PromptArchetypeResponse)
+def get_archetype(name: str) -> PromptArchetypeResponse:
+    """The saved prompt and edge bar for a dashboard archetype (built-ins are not editable)."""
+    from harness.scaffolds.prompt_library import (
+        load_prompt_archetypes,
+        prompt_spec_for,
+    )
+
+    load_prompt_archetypes()
+    spec = prompt_spec_for(name)
+    if spec is None:
+        raise HTTPException(status_code=404, detail=f"no saved archetype '{name}'")
+    return PromptArchetypeResponse(
+        name=spec.name,
+        summary=spec.summary,
+        system_prompt=spec.system_prompt,
+        edge_threshold=spec.edge_threshold,
+        closing_line=spec.closing_line,
+        path=str((Path(os.environ.get("ARCHETYPES_DIR", "data/archetypes")) / f"{spec.name}.yaml")),
+    )
+
+
+@router.post(
+    "/archetypes",
+    response_model=PromptArchetypeResponse,
+    dependencies=[Depends(require_auth)],
+)
+def save_archetype(req: PromptArchetypeRequest) -> PromptArchetypeResponse:
+    """Create or update a prompt archetype. Markets, size, and paper/live stay on the launch form."""
+    from harness.scaffolds.prompt_library import (
+        PromptArchetypeError,
+        PromptSpec,
+        save_prompt_archetype,
+    )
+
+    try:
+        path = save_prompt_archetype(
+            PromptSpec(
+                name=req.name,
+                summary=req.summary,
+                system_prompt=req.system_prompt,
+                edge_threshold=req.edge_threshold,
+                closing_line=req.closing_line,
+            )
+        )
+    except PromptArchetypeError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    spec = prompt_spec_of(req.name)
+    return PromptArchetypeResponse(
+        name=spec.name,
+        summary=spec.summary,
+        system_prompt=spec.system_prompt,
+        edge_threshold=spec.edge_threshold,
+        closing_line=spec.closing_line,
+        path=str(path),
+    )
+
+
+def prompt_spec_of(name: str):
+    from harness.scaffolds.prompt_library import prompt_spec_for
+
+    spec = prompt_spec_for(name)
+    if spec is None:
+        raise HTTPException(status_code=404, detail=f"no saved archetype '{name}'")
+    return spec
+
+
+@router.delete("/archetypes/{name}", dependencies=[Depends(require_auth)])
+def delete_archetype(name: str) -> dict:
+    from harness.scaffolds.prompt_library import PromptArchetypeError, delete_prompt_archetype
+
+    try:
+        delete_prompt_archetype(name)
+    except PromptArchetypeError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    return {"deleted": name}
 
 
 @router.post("/configs/validate", response_model=ValidateResponse)

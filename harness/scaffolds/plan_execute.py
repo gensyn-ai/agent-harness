@@ -40,6 +40,7 @@ per step.
 
 @register("plan_execute")
 class PlanExecute(Scaffold):
+    default_edge = 0.05
     summary = (
         "Portfolio allocator. Ranks every open market first, then spreads buys across the "
         "best few instead of piling into one; prefers markets it does not already hold."

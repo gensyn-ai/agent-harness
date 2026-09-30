@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError, api, getToken, setToken } from "../api";
 import { ErrorBox, Loading } from "../components/common";
+import { useArchetypeEditor } from "./ArchetypeForm";
 import { useAsync } from "../hooks";
 import type { ValidateResponse } from "../types";
 
@@ -317,6 +318,20 @@ export function ConfigureLaunch() {
   const navigate = useNavigate();
   const archetypes = useAsync(() => api.archetypes(), [], undefined, "archetypes");
   const [f, setF] = useState<FormState>(DEFAULTS);
+  const archetypeEditor = useArchetypeEditor({
+    selected: f.archetype,
+    custom: archetypes.data?.custom?.includes(f.archetype) ?? false,
+    onSaved: (name, edge) => {
+      set("archetype", name);
+      set("edgeThreshold", edge);
+      archetypes.reload();
+    },
+    onDeleted: () => {
+      set("archetype", "base");
+      set("edgeThreshold", archetypes.data?.edge_defaults?.base ?? 0.03);
+      archetypes.reload();
+    },
+  });
   const [validation, setValidation] = useState<ValidateResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -484,7 +499,12 @@ export function ConfigureLaunch() {
               <>
                 <select
                   value={f.archetype}
-                  onChange={(e) => set("archetype", e.target.value)}
+                  onChange={(e) => {
+                    const name = e.target.value;
+                    set("archetype", name);
+                    const edge = archetypes.data?.edge_defaults?.[name];
+                    if (typeof edge === "number") set("edgeThreshold", edge);
+                  }}
                   title={archetypes.data.summaries?.[f.archetype] ?? undefined}
                 >
                   {archetypes.data.archetypes.map((a) => (
@@ -499,11 +519,14 @@ export function ConfigureLaunch() {
                   {archetypes.data.summaries?.[f.archetype] ??
                     "Archetype = the agent's trading strategy style."}
                 </FieldHint>
+                {archetypeEditor.actions}
               </>
             ) : (
               <Loading what="archetypes" />
             )}
           </div>
+          {/* Editor / delete confirmation spans the full form width (null when closed). */}
+          {archetypeEditor.panel}
           <div className="field">
             <label>Network</label>
             <select value={f.network} onChange={(e) => set("network", e.target.value)}>
@@ -844,8 +867,9 @@ export function ConfigureLaunch() {
               />
               <FieldHint>
                 Minimum gap between the agent's probability estimate and the market's implied
-                probability before it buys (0.03 = 3 points). Prompt guidance, not a hard
-                risk-gate check — lower it if the agent only ever holds.
+                probability before it buys (0.03 = 3 points). Picking an archetype fills in that
+                archetype's default; this launch can still override it. Prompt guidance, not a
+                hard risk-gate check.
               </FieldHint>
             </div>
             <div className="field">

@@ -63,6 +63,18 @@ export interface PositionBooks {
 export type JobInfo = S["JobInfo"];
 export type ValidateResponse = S["ValidateResponse"];
 export type ArchetypesResponse = S["ArchetypesResponse"];
+
+/** A personality saved from Configure & Launch: system prompt + default edge bar. */
+export interface PromptArchetype {
+  name: string;
+  summary: string;
+  system_prompt: string;
+  edge_threshold: number;
+  closing_line: string;
+  path: string;
+}
+
+export type PromptArchetypeInput = Omit<PromptArchetype, "path">;
 export type WatchStatus = S["WatchStatus"];
 export type SaveConfigResponse = S["SaveConfigResponse"];
 export type SidecarStatus = S["SidecarStatus"];

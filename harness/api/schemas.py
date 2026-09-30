@@ -436,6 +436,29 @@ class ArchetypesResponse(BaseModel):
     # name -> one/two-sentence plain-language description of the trading behaviour,
     # shown under the archetype selector so the names are not the only explanation.
     summaries: dict[str, str] = {}
+    # Dashboard-saved personalities (editable). Built-ins are omitted.
+    custom: list[str] = []
+    # name -> default edge bar. The launch form copies this in when the user picks one.
+    edge_defaults: dict[str, float] = {}
+
+
+class PromptArchetypeRequest(BaseModel):
+    """A dashboard-defined personality: prompt text plus the default edge bar."""
+
+    name: str
+    summary: str
+    system_prompt: str
+    edge_threshold: float = 0.08
+    closing_line: str = ""
+
+
+class PromptArchetypeResponse(BaseModel):
+    name: str
+    summary: str
+    system_prompt: str
+    edge_threshold: float
+    closing_line: str = ""
+    path: str
 
 
 class SidecarStartRequest(BaseModel):

@@ -60,7 +60,9 @@ class ScaffoldCfg(_Strict):
     @model_validator(mode="after")
     def _archetype_in_registry(self) -> "ScaffoldCfg":
         from harness.scaffolds import REGISTRY
+        from harness.scaffolds.prompt_library import load_prompt_archetypes
 
+        load_prompt_archetypes()
         if self.archetype not in REGISTRY:
             raise ValueError(
                 f"unknown scaffold archetype '{self.archetype}'. "
