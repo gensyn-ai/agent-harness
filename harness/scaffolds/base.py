@@ -160,6 +160,8 @@ class Scaffold(ABC):
         "Starting trader. Low edge bar; prefers taking a clear opportunity over holding "
         "forever, so it builds a trade record quickly."
     )
+    # Default edge bar copied into the launch form. Subclasses and saved prompts override it.
+    default_edge: float = 0.03
 
     def __init__(self, config: HarnessConfig):
         self.config = config
@@ -197,6 +199,9 @@ def register(name: str) -> Callable[[type[Scaffold]], type[Scaffold]]:
 
 
 def get_scaffold(config: HarnessConfig) -> Scaffold:
+    from harness.scaffolds.prompt_library import load_prompt_archetypes
+
+    load_prompt_archetypes()
     archetype = config.scaffold.archetype
     cls = REGISTRY.get(archetype)
     if cls is None:

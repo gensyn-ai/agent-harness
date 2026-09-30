@@ -798,6 +798,12 @@ export interface components {
             summaries?: {
                 [key: string]: string;
             };
+            /** Names saved from the dashboard (editable). Built-ins are omitted. */
+            custom?: string[];
+            /** name -> default edge bar */
+            edge_defaults?: {
+                [key: string]: number;
+            };
         };
         /** CalibrationBin */
         CalibrationBin: {

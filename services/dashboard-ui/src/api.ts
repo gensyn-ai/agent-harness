@@ -1,6 +1,8 @@
 import type {
   ActivityEvent,
   ArchetypesResponse,
+  PromptArchetype,
+  PromptArchetypeInput,
   ConfigHistory,
   ConfigSummary,
   CredentialsRequest,
@@ -119,6 +121,12 @@ export const api = {
       body: JSON.stringify({ market_address: marketAddress, outcome_indices: outcomeIndices }),
     }),
   archetypes: () => http<ArchetypesResponse>("/archetypes"),
+  getArchetype: (name: string) =>
+    http<PromptArchetype>(`/archetypes/${encodeURIComponent(name)}`),
+  saveArchetype: (body: PromptArchetypeInput) =>
+    http<PromptArchetype>("/archetypes", { method: "POST", body: JSON.stringify(body) }),
+  deleteArchetype: (name: string) =>
+    http<{ deleted: string }>(`/archetypes/${encodeURIComponent(name)}`, { method: "DELETE" }),
   validateConfig: (config: unknown) =>
     http<ValidateResponse>("/configs/validate", {
       method: "POST",

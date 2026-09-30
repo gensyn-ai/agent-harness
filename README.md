@@ -222,6 +222,8 @@ Scaffolds register by name in a registry (`harness/scaffolds/base.py`), so the r
 
 Emit `estimates` in your prompt's JSON contract to get Brier/calibration for free.
 
+A personality that only needs different instructions can be created from **Configure & Launch** (New archetype): a name, a short summary, the system prompt, and a default edge bar. Those are saved as YAML under `data/archetypes/` (git-ignored) and show up in the same dropdown. Markets, size, paper versus live, and web search stay on the launch form. The harness still appends the shared buy/sell/hold JSON contract and still enforces risk limits — a saved prompt cannot change the decision schema or skip the gate. Picking an archetype copies its default edge into the launch form; that field can still be overridden for one agent. A real strategy change (different market selection, a different action shape) is still a Python scaffold, as above.
+
 ## Testing
 
 ```bash

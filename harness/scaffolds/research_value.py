@@ -37,6 +37,7 @@ strong, defensible edge. Your method is the OUTSIDE VIEW first:
 
 @register("research_value")
 class ResearchValue(Scaffold):
+    default_edge = 0.15
     summary = (
         "Conservative researcher. Anchors on historical base rates and demands a larger "
         "edge before betting, so it trades less often and holds most markets."

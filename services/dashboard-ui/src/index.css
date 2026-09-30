@@ -626,7 +626,8 @@ button.btn,
 }
 
 input,
-select {
+select,
+textarea {
   font-family: var(--font-ui);
   font-size: 14px;
   color: var(--text);
@@ -636,13 +637,23 @@ select {
   padding: 7px 9px;
   width: 100%;
 }
+/* Multi-line text (e.g. an archetype's system prompt): full width, grows downward only. */
+textarea {
+  display: block;
+  box-sizing: border-box;
+  min-height: 160px;
+  line-height: 1.45;
+  resize: vertical;
+}
 input:focus,
-select:focus {
+select:focus,
+textarea:focus {
   outline: none;
   background: var(--surface);
 }
 input:disabled,
-select:disabled {
+select:disabled,
+textarea:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }

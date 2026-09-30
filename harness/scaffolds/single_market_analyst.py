@@ -39,6 +39,7 @@ Rules:
 
 @register("single_market_analyst")
 class SingleMarketAnalyst(Scaffold):
+    default_edge = 0.08
     summary = (
         "Value bettor. Estimates each outcome's true probability, then buys the single "
         "best edge it finds and acts readily; tends to concentrate rather than spread."
