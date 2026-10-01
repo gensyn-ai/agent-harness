@@ -26,6 +26,7 @@ def _trade(tid, idx, fill, payout, won, *, settled=True, status="filled", step_i
         "payout_usdc": payout,
         "won": won,
         "market_settled": settled,
+        "winning_outcome_idx": (idx if won else 1 - idx) if settled and won is not None else None,
         "created_at": f"2026-06-14T00:00:0{tid}",
     }
 
@@ -108,3 +109,26 @@ def test_metrics_from_trajectory_excludes_unsettled_from_realized():
     assert m.n_scored == 2 and m.n_agent_estimates == 2
     assert m.brier is not None
     assert m.final_pnl_usdc == 1.0
+
+
+def test_early_sell_is_realized_pnl_not_a_win():
+    """A profitable sell on a still-open market banks P&L but says nothing about how
+    the market resolves, so it must not count as a settled win or feed Brier."""
+    run = {"run_id": "r", "mode": "live", "status": "running", "final_pnl_usdc": None}
+    sell = {
+        "trade_id": 1,
+        "step_id": 10,
+        "status": "filled",
+        "side": "sell",
+        "market_address": "0xM",
+        "outcome_idx": 0,
+        "fill_usdc": 1.00,
+        "payout_usdc": 0.92,
+        "won": True,
+        "market_settled": True,
+        "winning_outcome_idx": None,
+    }
+    m = metrics_from_trajectory(run, [sell], {10: {"action_params_json": {"estimates": {"0": 0.9}}}})
+    assert m.realized_pnl_usdc == 0.08
+    assert m.settled_trades == 0 and m.won_trades == 0 and m.win_rate is None
+    assert m.n_scored == 0 and m.brier is None

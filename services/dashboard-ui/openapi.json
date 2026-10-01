@@ -110,6 +110,49 @@
         }
       }
     },
+    "/api/configs/{config_hash}/history": {
+      "get": {
+        "tags": [
+          "read"
+        ],
+        "summary": "Config History",
+        "description": "Metrics, recent trades, and recent decisions for every wake of one config.\n\nThe run page opens a single wake. Continuous agents need this so that page can\nshow the record the fleet row already summed.",
+        "operationId": "config_history_api_configs__config_hash__history_get",
+        "parameters": [
+          {
+            "name": "config_hash",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Config Hash"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigHistory"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/runs": {
       "get": {
         "tags": [
@@ -379,6 +422,53 @@
         }
       }
     },
+    "/api/live/books": {
+      "get": {
+        "tags": [
+          "live"
+        ],
+        "summary": "Position Books",
+        "description": "Live + Paper position books for one network.\n\nWhen the sidecar is on `network`, live rows are chain-backed and attributed to agents\nvia SQLite fills. Otherwise live rows are reconstructed from trade history\n(`sync_status=history_only`) so mainnet positions stay visible while the sidecar\nruns on testnet (and vice versa). Paper is always store-backed.",
+        "operationId": "position_books_api_live_books_get",
+        "parameters": [
+          {
+            "name": "network",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "mainnet",
+                "testnet"
+              ],
+              "type": "string",
+              "title": "Network"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PositionBooks"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/live/runs": {
       "get": {
         "tags": [
@@ -420,6 +510,165 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ArchetypesResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Save Archetype",
+        "description": "Create or update a prompt archetype. Markets, size, and paper/live stay on the launch form.",
+        "operationId": "save_archetype_api_archetypes_post",
+        "parameters": [
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromptArchetypeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptArchetypeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/archetypes/{name}": {
+      "get": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Get Archetype",
+        "description": "The saved prompt and edge bar for a dashboard archetype (built-ins are not editable).",
+        "operationId": "get_archetype_api_archetypes__name__get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptArchetypeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Delete Archetype",
+        "operationId": "delete_archetype_api_archetypes__name__delete",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Delete Archetype Api Archetypes  Name  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -840,7 +1089,7 @@
           "control"
         ],
         "summary": "Stop Job",
-        "description": "Stop a running agent job (one-shot or continuous). Takes effect between steps/wakes.",
+        "description": "Stop a running agent job (one-shot, batch, or continuous). Takes effect between steps/wakes.",
         "operationId": "stop_job_api_jobs__job_id__stop_post",
         "parameters": [
           {
@@ -899,7 +1148,7 @@
           "control"
         ],
         "summary": "Stop All Runs",
-        "description": "Stop every live job and finalize every DB run still marked `running`.",
+        "description": "Stop every live job, the background fleet daemon if one is up, and finalize\nevery DB run still marked `running`. \"Stop all\" must mean ALL of them.",
         "operationId": "stop_all_runs_api_jobs_stop_all_post",
         "parameters": [
           {
@@ -926,6 +1175,72 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/StopAllResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settle": {
+      "post": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Settle Resolved Trades",
+        "description": "Backfill settlement on filled trades whose markets have resolved on Delphi.\n\nOptional `agent_name` limits the pass to one agent; otherwise every agent in the DB\nis checked. Safe to call repeatedly (idempotent \u2014 already-settled trades are skipped).",
+        "operationId": "settle_resolved_trades_api_settle_post",
+        "parameters": [
+          {
+            "name": "agent_name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Name"
+            }
+          },
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettleResponse"
                 }
               }
             }
@@ -1184,66 +1499,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/WatchStatus"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/settle": {
-      "post": {
-        "tags": [
-          "control"
-        ],
-        "summary": "Settle Now",
-        "description": "Ask the chain, right now, which unsettled markets have resolved \u2014 the manual\ncounterpart to the background poll. Reads only (no funds move, no LLM call), so it's\nsafe to press any time; it just ignores the per-market schedule.",
-        "operationId": "settle_now_api_settle_post",
-        "parameters": [
-          {
-            "name": "x-dashboard-token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dashboard-Token"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SettleRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SettleResult"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1837,6 +2092,28 @@
             ],
             "title": "Reasoning"
           },
+          "market_question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Question"
+          },
+          "outcome_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Label"
+          },
           "tx_hash": {
             "anyOf": [
               {
@@ -1847,6 +2124,94 @@
               }
             ],
             "title": "Tx Hash"
+          },
+          "side": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Side"
+          },
+          "market_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Address"
+          },
+          "outcome_idx": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Idx"
+          },
+          "shares": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shares"
+          },
+          "fill_usdc": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Usdc"
+          },
+          "avg_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Price"
+          },
+          "market_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Url"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           }
         },
         "type": "object",
@@ -1865,6 +2230,39 @@
         "title": "ActivityEvent",
         "description": "One step across the fleet, flattened for the Live page's activity feed so you\ncan watch what every agent is doing without opening each run."
       },
+      "AgentBookSummary": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "live_count": {
+            "type": "integer",
+            "title": "Live Count",
+            "default": 0
+          },
+          "paper_count": {
+            "type": "integer",
+            "title": "Paper Count",
+            "default": 0
+          },
+          "live_value": {
+            "type": "number",
+            "title": "Live Value",
+            "default": 0.0
+          },
+          "paper_value": {
+            "type": "number",
+            "title": "Paper Value",
+            "default": 0.0
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "AgentBookSummary"
+      },
       "ArchetypesResponse": {
         "properties": {
           "archetypes": {
@@ -1881,6 +2279,22 @@
             "type": "object",
             "title": "Summaries",
             "default": {}
+          },
+          "custom": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Custom",
+            "default": []
+          },
+          "edge_defaults": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Edge Defaults",
+            "default": {}
           }
         },
         "type": "object",
@@ -1888,6 +2302,151 @@
           "archetypes"
         ],
         "title": "ArchetypesResponse"
+      },
+      "BookPosition": {
+        "properties": {
+          "market_address": {
+            "type": "string",
+            "title": "Market Address"
+          },
+          "outcome_idx": {
+            "type": "integer",
+            "title": "Outcome Idx"
+          },
+          "outcome_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Label"
+          },
+          "shares": {
+            "type": "number",
+            "title": "Shares"
+          },
+          "value_usdc": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Usdc"
+          },
+          "cost_usdc": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usdc"
+          },
+          "market_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Status"
+          },
+          "market_question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Question"
+          },
+          "market_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Url"
+          },
+          "redeemable": {
+            "type": "boolean",
+            "title": "Redeemable",
+            "default": false
+          },
+          "liquidatable": {
+            "type": "boolean",
+            "title": "Liquidatable",
+            "default": false
+          },
+          "won": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Won"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "mode": {
+            "type": "string",
+            "title": "Mode"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "run_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Run Ids",
+            "default": []
+          },
+          "market_available": {
+            "type": "boolean",
+            "title": "Market Available",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "market_address",
+          "outcome_idx",
+          "shares",
+          "source",
+          "mode"
+        ],
+        "title": "BookPosition",
+        "description": "One row in a Live/Paper position book (chain-backed or store-reconstructed)."
       },
       "CalibrationBin": {
         "properties": {
@@ -1935,6 +2494,46 @@
           "count"
         ],
         "title": "CalibrationBin"
+      },
+      "ConfigHistory": {
+        "properties": {
+          "metrics": {
+            "$ref": "#/components/schemas/RunMetrics"
+          },
+          "trades": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Trades"
+          },
+          "trade_count": {
+            "type": "integer",
+            "title": "Trade Count"
+          },
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityEvent"
+            },
+            "type": "array",
+            "title": "Decisions"
+          },
+          "step_count": {
+            "type": "integer",
+            "title": "Step Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "metrics",
+          "trades",
+          "trade_count",
+          "decisions",
+          "step_count"
+        ],
+        "title": "ConfigHistory",
+        "description": "One config across every wake: the metrics the newest run usually lacks,\nplus the most recent trades and decisions (not the full step dump)."
       },
       "ConfigSummary": {
         "properties": {
@@ -2459,6 +3058,14 @@
             "title": "Run Ids",
             "default": []
           },
+          "agent_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Agent Names",
+            "default": []
+          },
           "error": {
             "anyOf": [
               {
@@ -2544,6 +3151,12 @@
             "anyOf": [
               {
                 "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               {
                 "type": "null"
@@ -2830,6 +3443,97 @@
         "title": "NetworksInfo",
         "description": "Booleans only \u2014 never secret values. Drives the UI's network selector."
       },
+      "PositionBooks": {
+        "properties": {
+          "network": {
+            "type": "string",
+            "title": "Network"
+          },
+          "sidecar_network": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sidecar Network"
+          },
+          "sync_status": {
+            "type": "string",
+            "title": "Sync Status"
+          },
+          "fetched_at": {
+            "type": "string",
+            "title": "Fetched At"
+          },
+          "wallet_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wallet Address"
+          },
+          "eth": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eth"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
+          },
+          "live": {
+            "items": {
+              "$ref": "#/components/schemas/BookPosition"
+            },
+            "type": "array",
+            "title": "Live",
+            "default": []
+          },
+          "paper": {
+            "items": {
+              "$ref": "#/components/schemas/BookPosition"
+            },
+            "type": "array",
+            "title": "Paper",
+            "default": []
+          },
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/AgentBookSummary"
+            },
+            "type": "array",
+            "title": "Agents",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "network",
+          "sync_status",
+          "fetched_at"
+        ],
+        "title": "PositionBooks"
+      },
       "PreflightResult": {
         "properties": {
           "ok": {
@@ -2858,6 +3562,78 @@
         ],
         "title": "PreflightResult",
         "description": "Launch-gate credential check for the active network (see harness.delphi.preflight)."
+      },
+      "PromptArchetypeRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "system_prompt": {
+            "type": "string",
+            "title": "System Prompt"
+          },
+          "edge_threshold": {
+            "type": "number",
+            "title": "Edge Threshold",
+            "default": 0.08
+          },
+          "closing_line": {
+            "type": "string",
+            "title": "Closing Line",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "summary",
+          "system_prompt"
+        ],
+        "title": "PromptArchetypeRequest",
+        "description": "A dashboard-defined personality: prompt text plus the default edge bar."
+      },
+      "PromptArchetypeResponse": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "system_prompt": {
+            "type": "string",
+            "title": "System Prompt"
+          },
+          "edge_threshold": {
+            "type": "number",
+            "title": "Edge Threshold"
+          },
+          "closing_line": {
+            "type": "string",
+            "title": "Closing Line",
+            "default": ""
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "summary",
+          "system_prompt",
+          "edge_threshold",
+          "path"
+        ],
+        "title": "PromptArchetypeResponse"
       },
       "RedeemActionResult": {
         "properties": {
@@ -3163,61 +3939,37 @@
         ],
         "title": "SaveConfigResponse"
       },
-      "SettleRequest": {
+      "SettleResponse": {
         "properties": {
-          "run_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Run Id"
-          }
-        },
-        "type": "object",
-        "title": "SettleRequest"
-      },
-      "SettleResult": {
-        "properties": {
-          "checked": {
-            "type": "integer",
-            "title": "Checked"
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
           },
-          "settled_markets": {
-            "type": "integer",
-            "title": "Settled Markets"
+          "settled_by_agent": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Settled By Agent"
           },
-          "settled_trades": {
+          "total_settled": {
             "type": "integer",
-            "title": "Settled Trades"
+            "title": "Total Settled"
           },
-          "pending_markets": {
-            "type": "integer",
-            "title": "Pending Markets"
-          },
-          "errors": {
-            "type": "integer",
-            "title": "Errors"
-          },
-          "still_unsettled": {
-            "type": "integer",
-            "title": "Still Unsettled"
+          "message": {
+            "type": "string",
+            "title": "Message"
           }
         },
         "type": "object",
         "required": [
-          "checked",
-          "settled_markets",
-          "settled_trades",
-          "pending_markets",
-          "errors",
-          "still_unsettled"
+          "ok",
+          "settled_by_agent",
+          "total_settled",
+          "message"
         ],
-        "title": "SettleResult",
-        "description": "Outcome of a settlement pass \u2014 what the chain said about unsettled markets."
+        "title": "SettleResponse",
+        "description": "Backfill won/lost on filled trades whose markets have resolved on-chain."
       },
       "SettlementStatus": {
         "properties": {

@@ -10,6 +10,7 @@ from harness.leaderboard.schemas import (
 )
 from harness.metrics import (
     brier_score,
+    market_resolved,
     extract_settled_decisions,
     open_positions_from_trades,
 )
@@ -253,7 +254,7 @@ def summarize_leaderboard(repo: Repository) -> list[LeaderboardRow]:
         # Fetch the agent's filled trades ONCE; derive settled + open subsets in memory
         # (the open set is a subset of filled) instead of a second JOIN query per agent.
         filled = repo.get_agent_trades(agent, status="filled", settled=None)
-        settled = [t for t in filled if t.market_settled]
+        settled = [t for t in filled if market_resolved(t)]
         open_trades = [t for t in filled if t.market_settled is None]
         won = sum(1 for t in settled if t.won)
 

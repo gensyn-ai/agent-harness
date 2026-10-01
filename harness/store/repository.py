@@ -194,6 +194,15 @@ class Repository:
             stmt = stmt.order_by(Step.step_id.desc()).limit(limit)
             return [(step, run) for step, run in s.exec(stmt).all()]
 
+    def trades_by_step_ids(self, step_ids: list[int]) -> dict[int, Trade]:
+        """The trade row each step wrote (at most one per step), keyed by step_id."""
+        ids = [i for i in step_ids if i is not None]
+        if not ids:
+            return {}
+        with Session(self.engine) as s:
+            rows = s.exec(select(Trade).where(Trade.step_id.in_(ids))).all()  # type: ignore[union-attr]
+            return {t.step_id: t for t in rows if t.step_id is not None}
+
     def get_trades_for_run(self, run_id: str) -> list[Trade]:
         """Trades for a run (light; no steps) — used to compute per-config stats."""
         with Session(self.engine) as s:

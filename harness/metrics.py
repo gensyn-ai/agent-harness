@@ -60,6 +60,16 @@ def _trade_pnl(trade: dict[str, Any]) -> float:
     return round(payout - fill, 6)
 
 
+def market_resolved(trade: Any) -> bool:
+    """True only when the chain reported a winner for this trade's market.
+
+    Sells (and buys fully closed by sells) are booked as settled at exit time so their
+    P&L counts as realized, but the market itself may still be open — they are not
+    wins or losses and must not feed win rate or calibration."""
+    get = trade.get if isinstance(trade, dict) else lambda k: getattr(trade, k, None)
+    return bool(get("market_settled")) and get("winning_outcome_idx") is not None
+
+
 def realized_pnl(settled_trades: list[dict[str, Any]]) -> float:
     return round(sum(_trade_pnl(t) for t in settled_trades), 6)
 
@@ -355,9 +365,7 @@ def metrics_from_trajectory(
     """The pure core of `compute_run_metrics` — testable with plain dict fixtures."""
     filled = [t for t in trades if t.get("status") == "filled"]
     settled = [t for t in filled if t.get("market_settled")]
-    # Win rate / calibration: market-resolved buys and exits with a known won flag.
-    # Fully-exited buys (closed via sell) use won=None and payout=fill (0 PnL on the buy).
-    scored = [t for t in settled if t.get("won") is not None]
+    scored = [t for t in settled if market_resolved(t)]
     won = sum(1 for t in scored if t.get("won"))
 
     curve = equity_curve(settled)

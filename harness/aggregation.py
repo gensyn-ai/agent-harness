@@ -2,7 +2,7 @@ from typing import Optional
 
 from pydantic import BaseModel
 
-from harness.metrics import metrics_from_trajectory, realized_pnl
+from harness.metrics import market_resolved, metrics_from_trajectory, realized_pnl
 from harness.store.models import iso_utc
 from harness.store.repository import Repository
 
@@ -54,9 +54,10 @@ def summarize_by_config(repo: Repository) -> list[ConfigSummary]:
             total_trades += len(filled)
             for t in filled:
                 if t.market_settled:
+                    settled_rows.append(t.model_dump())
+                if market_resolved(t):
                     settled += 1
                     won += 1 if t.won else 0
-                    settled_rows.append(t.model_dump())
         cum_pnl = realized_pnl(settled_rows) if settled_rows else None
         summaries.append(
             ConfigSummary(

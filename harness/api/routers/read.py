@@ -72,11 +72,15 @@ def config_history(
     payload = history_for_config(repo, config_hash)
     if payload is None:
         raise HTTPException(status_code=404, detail=f"no runs for config: {config_hash}")
+    trades_by_step = repo.trades_by_step_ids([step.step_id for step, _ in payload["steps"]])
     return ConfigHistory(
         metrics=payload["metrics"],
         trades=payload["trades"],
         trade_count=payload["trade_count"],
-        decisions=[ActivityEvent.from_step(step, run) for step, run in payload["steps"]],
+        decisions=[
+            ActivityEvent.from_step(step, run, trades_by_step.get(step.step_id))
+            for step, run in payload["steps"]
+        ],
         step_count=payload["step_count"],
     )
 
@@ -95,7 +99,8 @@ def activity(
     `since_id` (a step_id cursor) returns only newer events for incremental polling."""
     limit = max(1, min(limit, 300))
     rows = repo.recent_activity(limit=limit, since_id=since_id)
-    return [ActivityEvent.from_step(step, run) for step, run in rows]
+    trades = repo.trades_by_step_ids([step.step_id for step, _ in rows])
+    return [ActivityEvent.from_step(step, run, trades.get(step.step_id)) for step, run in rows]
 
 
 @router.get("/settlement", response_model=SettlementStatus)

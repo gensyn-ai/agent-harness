@@ -14,7 +14,6 @@ export type CalibrationBin = S["CalibrationBin"];
 export type WalletInfo = S["WalletInfo"];
 export type WalletPosition = S["WalletPosition"];
 export type RedeemActionResult = S["RedeemActionResult"];
-export type SettleResult = S["SettleResult"];
 export type SettlementStatus = S["SettlementStatus"];
 export type LiquidateActionResult = S["LiquidateActionResult"];
 
@@ -108,6 +107,7 @@ export interface TrajTrade {
   status: string;
   tx_hash?: string | null;
   market_settled?: boolean | null;
+  winning_outcome_idx?: number | null;
   won?: boolean | null;
   payout_usdc?: number | null;
   created_at?: string;

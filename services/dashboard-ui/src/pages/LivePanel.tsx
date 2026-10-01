@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { CredentialSetup } from "../CredentialSetup";
-import { ActivityFeed } from "../components/ActivityFeed";
+import { ActionLine, ActivityFeed } from "../components/ActivityFeed";
 import {
   Badge,
   ErrorBox,
@@ -15,6 +15,7 @@ import {
 import { num, pnlClass, shortAddr, ts, usd } from "../fmt";
 import { useAsync, type AsyncState } from "../hooks";
 import type {
+  ActivityEvent,
   BookPosition,
   JobInfo,
   PositionBooks,
@@ -401,6 +402,183 @@ function PositionRow({
   );
 }
 
+interface AgentRow {
+  name: string;
+  job?: JobInfo;
+  run?: RunSummary;          // the in-flight run, when one is evaluating right now
+  network?: string | null;
+  mode?: string | null;
+  archetype?: string | null;
+  status: string;
+  last?: ActivityEvent;
+  openRunId?: string | null;
+}
+
+/** One row per alive agent: alive jobs (one-shot, continuous, or each member of a batch)
+ *  plus any run still marked running with no worker (left over after a restart). */
+function buildAgentRows(
+  aliveJobs: JobInfo[],
+  liveRuns: RunSummary[],
+  runById: Map<string, RunSummary>,
+  events: ActivityEvent[],
+): AgentRow[] {
+  const latest = new Map<string, ActivityEvent>();
+  for (const ev of events) if (!latest.has(ev.agent_name)) latest.set(ev.agent_name, ev);
+
+  const rows: AgentRow[] = [];
+  const seen = new Set<string>();
+  for (const job of aliveJobs) {
+    const names = job.agent_names?.length ? job.agent_names : [job.label];
+    for (const name of names) {
+      if (seen.has(name)) continue;
+      seen.add(name);
+      const run = liveRuns.find((r) => r.agent_name === name);
+      const known = run ?? (names.length === 1 && job.run_id ? runById.get(job.run_id) : undefined);
+      const last = latest.get(name);
+      const status = job.status === "stopping" ? "stopping" : run ? "running" : job.status;
+      rows.push({
+        name,
+        job,
+        run,
+        network: known?.network ?? last?.network,
+        mode: known?.mode ?? job.mode ?? last?.mode,
+        archetype: known?.archetype ?? last?.archetype,
+        status,
+        last,
+        openRunId: run?.run_id ?? job.run_id ?? last?.run_id,
+      });
+    }
+  }
+  for (const run of liveRuns) {
+    if (seen.has(run.agent_name)) continue;
+    seen.add(run.agent_name);
+    rows.push({
+      name: run.agent_name,
+      run,
+      network: run.network,
+      mode: run.mode,
+      archetype: run.archetype,
+      status: "running",
+      last: latest.get(run.agent_name),
+      openRunId: run.run_id,
+    });
+  }
+  return rows;
+}
+
+function AgentsTable({
+  rows,
+  nowMs,
+  stoppingIds,
+  onStopRun,
+  onStopJob,
+  onWake,
+}: {
+  rows: AgentRow[];
+  nowMs: number;
+  stoppingIds: Set<string>;
+  onStopRun: (runId: string) => void;
+  onStopJob: (jobId: string) => void;
+  onWake: (jobId: string) => Promise<void>;
+}) {
+  const [waking, setWaking] = useState<string | null>(null);
+  if (!rows.length) return <div className="muted pad">No agents are running.</div>;
+  return (
+    <table className="agents-table">
+      <thead>
+        <tr>
+          <th>Agent</th>
+          <th>Where</th>
+          <th>Status</th>
+          <th>Latest action</th>
+          <th />
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r) => {
+          const stopping =
+            r.status === "stopping" ||
+            (r.run ? stoppingIds.has(r.run.run_id) : false) ||
+            (r.job ? stoppingIds.has(r.job.job_id) : false);
+          const canWake = r.job?.kind === "watch" && r.status !== "stopping";
+          return (
+            <tr key={r.name}>
+              <td>
+                <div className="agent-name">{r.name}</div>
+                <div className="muted small">
+                  {r.archetype ?? "—"}
+                  {!r.job ? (
+                    <span title="Marked running in the database, but this dashboard has no worker for it — usually left over after a restart. Stop clears it.">
+                      {" "}
+                      · no worker
+                    </span>
+                  ) : null}
+                </div>
+              </td>
+              <td className="where-cell">
+                {networkBadge(r.network) ?? <span className="muted">—</span>}{" "}
+                {r.mode ? modeBadge(r.mode) : null}
+              </td>
+              <td>
+                {statusBadge(r.status)}
+                {r.job?.last_wake_error ? (
+                  <div className="warn-text small" title={r.job.last_wake_error}>
+                    ⚠ last wake failed
+                  </div>
+                ) : null}
+              </td>
+              <td className="latest-cell">
+                {r.last ? (
+                  <>
+                    <ActionLine ev={r.last} compact />
+                    <div className="muted small">{agoLabel(r.last.timestamp, nowMs)}</div>
+                  </>
+                ) : (
+                  <span className="muted">no decision yet</span>
+                )}
+              </td>
+              <td>
+                <div className="row-actions">
+                  {canWake && r.job ? (
+                    <button
+                      className="btn"
+                      disabled={waking === r.job.job_id}
+                      title="Evaluate now instead of waiting for the next price-move/timer wake"
+                      onClick={async () => {
+                        setWaking(r.job!.job_id);
+                        try {
+                          await onWake(r.job!.job_id);
+                        } finally {
+                          setWaking(null);
+                        }
+                      }}
+                    >
+                      {waking === r.job.job_id ? "Waking…" : "Wake"}
+                    </button>
+                  ) : null}
+                  <button
+                    className="btn btn-danger"
+                    disabled={stopping}
+                    title={
+                      r.job
+                        ? "Stop this agent after the current step finishes"
+                        : "Clear this stale row (no worker in this dashboard process)"
+                    }
+                    onClick={() => (r.run ? onStopRun(r.run.run_id) : r.job && onStopJob(r.job.job_id))}
+                  >
+                    {stopping ? "Stopping…" : "Stop"}
+                  </button>
+                  {r.openRunId ? <Link to={`/runs/${r.openRunId}`}>open →</Link> : null}
+                </div>
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
 function agoLabel(iso: string | undefined | null, nowMs: number): string {
   if (!iso) return "—";
   const t = Date.parse(iso);
@@ -409,7 +587,10 @@ function agoLabel(iso: string | undefined | null, nowMs: number): string {
   if (s < 5) return "just now";
   if (s < 60) return `${s}s ago`;
   const m = Math.floor(s / 60);
-  return `${m}m ago`;
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return `${h}h ago`;
+  return `${Math.floor(h / 24)}d ago`;
 }
 
 function filterPositions(rows: BookPosition[], agentFilter: string): BookPosition[] {
@@ -733,7 +914,13 @@ export function LivePanel() {
   // The detached background fleet daemon lives outside this process's job list, so it
   // needs its own status poll — otherwise an idle fleet is invisible (and unstoppable) here.
   const watch = useAsync(() => api.watchStatus(), [], 5000, "watch:status");
+  const feed = useAsync<ActivityEvent[]>(() => api.activity(120), [], 2500, "activity");
   const runById = new Map((runs.data ?? []).map((r) => [r.run_id, r]));
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 5000);
+    return () => clearInterval(id);
+  }, []);
 
   const [stoppingIds, setStoppingIds] = useState<Set<string>>(new Set());
   const [stoppingAll, setStoppingAll] = useState(false);
@@ -743,21 +930,10 @@ export function LivePanel() {
   const aliveJobs = (jobs.data ?? []).filter((j) => !j.finished_at);
   const liveRuns = live.data ?? [];
   const stoppableCount = Math.max(aliveJobs.length, liveRuns.length);
+  const agentRows = buildAgentRows(aliveJobs, liveRuns, runById, feed.data ?? []);
 
   function reloadBooks() {
     books.reload();
-  }
-
-  function findJobForRun(runId: string, agentName: string): JobInfo | undefined {
-    const list = jobs.data ?? [];
-    return (
-      list.find((j) => !j.finished_at && (j.run_id === runId || (j.run_ids ?? []).includes(runId))) ||
-      list.find(
-        (j) =>
-          !j.finished_at &&
-          (j.label === agentName || (j.agent_names ?? []).includes(agentName)),
-      )
-    );
   }
 
   async function stopJob(id: string) {
@@ -939,8 +1115,24 @@ export function LivePanel() {
         </div>
       ) : null}
 
+      <h2>Agents</h2>
+      {live.error ? <ErrorBox message={live.error} /> : null}
+      {jobs.loading && live.loading && !agentRows.length ? (
+        <Loading what="agents" />
+      ) : (
+        <AgentsTable
+          rows={agentRows}
+          nowMs={nowMs}
+          stoppingIds={stoppingIds}
+          onStopRun={(id) => void stopRun(id)}
+          onStopJob={(id) => void stopJob(id)}
+          onWake={wakeJob}
+        />
+      )}
+
       <h2>Activity</h2>
       <ActivityFeed
+        feed={feed}
         jobs={jobs.data ?? []}
         liveRuns={liveRuns}
         agentsLoading={jobs.loading || live.loading}
@@ -956,68 +1148,6 @@ export function LivePanel() {
         books={books}
         onReload={reloadBooks}
       />
-
-      <h2>Running agents</h2>
-      {live.error ? <ErrorBox message={live.error} /> : null}
-      {live.data && live.data.length ? (
-        <table>
-          <thead>
-            <tr>
-              <th>Agent</th>
-              <th>Archetype</th>
-              <th>Mode</th>
-              <th>Started</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {live.data.map((r) => {
-              const job = findJobForRun(r.run_id, r.agent_name);
-              const stopping =
-                stoppingIds.has(r.run_id) || (job ? stoppingIds.has(job.job_id) : false);
-              const jobStopping = job?.status === "stopping";
-              return (
-                <tr key={r.run_id}>
-                  <td>
-                    {r.agent_name}
-                    {!job ? (
-                      <span
-                        className="muted"
-                        title="This row is still marked running in the database, but this dashboard process has no worker for it — usually leftover after a restart. Stop clears the stale row."
-                      >
-                        {" "}
-                        (no worker)
-                      </span>
-                    ) : null}
-                  </td>
-                  <td className="muted">{r.archetype}</td>
-                  <td>{modeBadge(r.mode)}</td>
-                  <td className="muted">{ts(r.started_at)}</td>
-                  <td>
-                    <div className="row-actions">
-                      <button
-                        className="btn btn-danger"
-                        disabled={stopping || jobStopping}
-                        title={
-                          job
-                            ? "Stop this agent after the current step finishes"
-                            : "Clear this stale row (no worker in this dashboard process)"
-                        }
-                        onClick={() => void stopRun(r.run_id)}
-                      >
-                        {stopping || jobStopping ? "Stopping…" : "Stop"}
-                      </button>
-                      <Link to={`/runs/${r.run_id}`}>open →</Link>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      ) : (
-        <div className="muted pad">No agents currently running.</div>
-      )}
 
       <h2>Recent launches</h2>
       {jobs.error ? <ErrorBox message={jobs.error} /> : null}

@@ -581,6 +581,81 @@ th.num {
   color: var(--text-muted);
   font-style: italic;
 }
+.ev-row .badge {
+  font-size: 10px;
+}
+.ev-action {
+  margin: 3px 0 0 60px;
+}
+
+/* One step's action: BUY · outcome · market · fill. Shared by the feed and the agents table. */
+.action-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+.act-pill {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  white-space: nowrap;
+}
+.act-pill.buy.pos {
+  color: var(--pos);
+  border-color: var(--pos);
+}
+.act-pill.sell.pos {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.act-pill.neg {
+  color: var(--neg);
+  border-color: var(--neg);
+}
+.act-pill.hold {
+  color: var(--text-muted);
+}
+.outcome-chip {
+  font-weight: 700;
+  color: var(--text);
+  background: var(--surface-muted);
+  padding: 0 6px;
+  white-space: nowrap;
+}
+.act-market {
+  color: var(--text);
+}
+a.act-market {
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
+}
+.act-fill {
+  color: var(--text-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.act-reason {
+  font-size: 0.92em;
+}
+
+.agents-table .agent-name {
+  font-weight: 600;
+}
+.agents-table .small,
+.agents-table .warn-text.small {
+  font-size: 12px;
+  margin-top: 2px;
+}
+.agents-table .where-cell {
+  white-space: nowrap;
+}
+.agents-table .latest-cell {
+  min-width: 320px;
+}
 
 /* -------------------------------------------------------------- controls ---- */
 button.btn,
