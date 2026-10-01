@@ -183,7 +183,10 @@ def _summaries(trades: list[Trade], steps: dict[int, Step]) -> str:
     lines: list[str] = []
     for t in trades:
         pnl = round((t.payout_usdc or 0.0) - (t.fill_usdc or 0.0), 6)
-        result = "WON" if t.won else "LOST"
+        if t.winning_outcome_idx is None:
+            result = "EXITED (sold before the market resolved)"
+        else:
+            result = "WON" if t.won else "LOST"
         question = t.market_question or t.market_address
         label = f' "{t.outcome_label}"' if t.outcome_label else ""
         lines.append(

@@ -45,6 +45,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/configs/{config_hash}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Config History
+         * @description Metrics, recent trades, and recent decisions for every wake of one config.
+         *
+         *     The run page opens a single wake. Continuous agents need this so that page can
+         *     show the record the fleet row already summed.
+         */
+        get: operations["config_history_api_configs__config_hash__history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs": {
         parameters: {
             query?: never;
@@ -182,6 +205,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/live/books": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Position Books
+         * @description Live + Paper position books for one network.
+         *
+         *     When the sidecar is on `network`, live rows are chain-backed and attributed to agents
+         *     via SQLite fills. Otherwise live rows are reconstructed from trade history
+         *     (`sync_status=history_only`) so mainnet positions stay visible while the sidecar
+         *     runs on testnet (and vice versa). Paper is always store-backed.
+         */
+        get: operations["position_books_api_live_books_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/live/runs": {
         parameters: {
             query?: never;
@@ -215,8 +263,33 @@ export interface paths {
          */
         get: operations["archetypes_api_archetypes_get"];
         put?: never;
-        post?: never;
+        /**
+         * Save Archetype
+         * @description Create or update a prompt archetype. Markets, size, and paper/live stay on the launch form.
+         */
+        post: operations["save_archetype_api_archetypes_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/archetypes/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Archetype
+         * @description The saved prompt and edge bar for a dashboard archetype (built-ins are not editable).
+         */
+        get: operations["get_archetype_api_archetypes__name__get"];
+        put?: never;
+        post?: never;
+        /** Delete Archetype */
+        delete: operations["delete_archetype_api_archetypes__name__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -361,7 +434,7 @@ export interface paths {
         put?: never;
         /**
          * Stop Job
-         * @description Stop a running agent job (one-shot or continuous). Takes effect between steps/wakes.
+         * @description Stop a running agent job (one-shot, batch, or continuous). Takes effect between steps/wakes.
          */
         post: operations["stop_job_api_jobs__job_id__stop_post"];
         delete?: never;
@@ -381,9 +454,33 @@ export interface paths {
         put?: never;
         /**
          * Stop All Runs
-         * @description Stop every live job and finalize every DB run still marked `running`.
+         * @description Stop every live job, the background fleet daemon if one is up, and finalize
+         *     every DB run still marked `running`. "Stop all" must mean ALL of them.
          */
         post: operations["stop_all_runs_api_jobs_stop_all_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Settle Resolved Trades
+         * @description Backfill settlement on filled trades whose markets have resolved on Delphi.
+         *
+         *     Optional `agent_name` limits the pass to one agent; otherwise every agent in the DB
+         *     is checked. Safe to call repeatedly (idempotent — already-settled trades are skipped).
+         */
+        post: operations["settle_resolved_trades_api_settle_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -489,28 +586,6 @@ export interface paths {
         get: operations["watch_status_api_watch_status_get"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/settle": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Settle Now
-         * @description Ask the chain, right now, which unsettled markets have resolved — the manual
-         *     counterpart to the background poll. Reads only (no funds move, no LLM call), so it's
-         *     safe to press any time; it just ignores the per-market schedule.
-         */
-        post: operations["settle_now_api_settle_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -785,6 +860,47 @@ export interface components {
             outcome_label?: string | null;
             /** Tx Hash */
             tx_hash?: string | null;
+            /** Side */
+            side?: string | null;
+            /** Market Address */
+            market_address?: string | null;
+            /** Outcome Idx */
+            outcome_idx?: number | null;
+            /** Shares */
+            shares?: number | null;
+            /** Fill Usdc */
+            fill_usdc?: number | null;
+            /** Avg Price */
+            avg_price?: number | null;
+            /** Market Url */
+            market_url?: string | null;
+            /** Reason */
+            reason?: string | null;
+        };
+        /** AgentBookSummary */
+        AgentBookSummary: {
+            /** Name */
+            name: string;
+            /**
+             * Live Count
+             * @default 0
+             */
+            live_count: number;
+            /**
+             * Paper Count
+             * @default 0
+             */
+            paper_count: number;
+            /**
+             * Live Value
+             * @default 0
+             */
+            live_value: number;
+            /**
+             * Paper Value
+             * @default 0
+             */
+            paper_value: number;
         };
         /** ArchetypesResponse */
         ArchetypesResponse: {
@@ -792,18 +908,75 @@ export interface components {
             archetypes: string[];
             /**
              * Summaries
-             * @description name -> one/two-sentence plain-language description of the trading behaviour.
              * @default {}
              */
-            summaries?: {
+            summaries: {
                 [key: string]: string;
             };
-            /** Names saved from the dashboard (editable). Built-ins are omitted. */
-            custom?: string[];
-            /** name -> default edge bar */
-            edge_defaults?: {
+            /**
+             * Custom
+             * @default []
+             */
+            custom: string[];
+            /**
+             * Edge Defaults
+             * @default {}
+             */
+            edge_defaults: {
                 [key: string]: number;
             };
+        };
+        /**
+         * BookPosition
+         * @description One row in a Live/Paper position book (chain-backed or store-reconstructed).
+         */
+        BookPosition: {
+            /** Market Address */
+            market_address: string;
+            /** Outcome Idx */
+            outcome_idx: number;
+            /** Outcome Label */
+            outcome_label?: string | null;
+            /** Shares */
+            shares: number;
+            /** Value Usdc */
+            value_usdc?: number | null;
+            /** Cost Usdc */
+            cost_usdc?: number | null;
+            /** Market Status */
+            market_status?: string | null;
+            /** Market Question */
+            market_question?: string | null;
+            /** Market Url */
+            market_url?: string | null;
+            /**
+             * Redeemable
+             * @default false
+             */
+            redeemable: boolean;
+            /**
+             * Liquidatable
+             * @default false
+             */
+            liquidatable: boolean;
+            /** Won */
+            won?: boolean | null;
+            /** Source */
+            source: string;
+            /** Mode */
+            mode: string;
+            /** Agent Name */
+            agent_name?: string | null;
+            /**
+             * Run Ids
+             * @default []
+             */
+            run_ids: string[];
+            /**
+             * Market Available
+             * @default true
+             */
+            market_available: boolean;
         };
         /** CalibrationBin */
         CalibrationBin: {
@@ -817,6 +990,24 @@ export interface components {
             observed: number | null;
             /** Count */
             count: number;
+        };
+        /**
+         * ConfigHistory
+         * @description One config across every wake: the metrics the newest run usually lacks,
+         *     plus the most recent trades and decisions (not the full step dump).
+         */
+        ConfigHistory: {
+            metrics: components["schemas"]["RunMetrics"];
+            /** Trades */
+            trades: {
+                [key: string]: unknown;
+            }[];
+            /** Trade Count */
+            trade_count: number;
+            /** Decisions */
+            decisions: components["schemas"]["ActivityEvent"][];
+            /** Step Count */
+            step_count: number;
         };
         /**
          * ConfigSummary
@@ -1029,7 +1220,7 @@ export interface components {
             /** Names */
             names?: string[] | null;
             /** Live */
-            live?: string | null;
+            live?: string | string[] | null;
             /**
              * All Paper
              * @default false
@@ -1131,6 +1322,38 @@ export interface components {
             /** Current Network */
             current_network?: string | null;
         };
+        /** PositionBooks */
+        PositionBooks: {
+            /** Network */
+            network: string;
+            /** Sidecar Network */
+            sidecar_network?: string | null;
+            /** Sync Status */
+            sync_status: string;
+            /** Fetched At */
+            fetched_at: string;
+            /** Wallet Address */
+            wallet_address?: string | null;
+            /** Eth */
+            eth?: number | null;
+            /** Token */
+            token?: number | null;
+            /**
+             * Live
+             * @default []
+             */
+            live: components["schemas"]["BookPosition"][];
+            /**
+             * Paper
+             * @default []
+             */
+            paper: components["schemas"]["BookPosition"][];
+            /**
+             * Agents
+             * @default []
+             */
+            agents: components["schemas"]["AgentBookSummary"][];
+        };
         /**
          * PreflightResult
          * @description Launch-gate credential check for the active network (see harness.delphi.preflight).
@@ -1144,6 +1367,46 @@ export interface components {
             status: string;
             /** Detail */
             detail: string;
+        };
+        /**
+         * PromptArchetypeRequest
+         * @description A dashboard-defined personality: prompt text plus the default edge bar.
+         */
+        PromptArchetypeRequest: {
+            /** Name */
+            name: string;
+            /** Summary */
+            summary: string;
+            /** System Prompt */
+            system_prompt: string;
+            /**
+             * Edge Threshold
+             * @default 0.08
+             */
+            edge_threshold: number;
+            /**
+             * Closing Line
+             * @default
+             */
+            closing_line: string;
+        };
+        /** PromptArchetypeResponse */
+        PromptArchetypeResponse: {
+            /** Name */
+            name: string;
+            /** Summary */
+            summary: string;
+            /** System Prompt */
+            system_prompt: string;
+            /** Edge Threshold */
+            edge_threshold: number;
+            /**
+             * Closing Line
+             * @default
+             */
+            closing_line: string;
+            /** Path */
+            path: string;
         };
         /** RedeemActionResult */
         RedeemActionResult: {
@@ -1241,28 +1504,21 @@ export interface components {
             /** Config Hash */
             config_hash: string;
         };
-        /** SettleRequest */
-        SettleRequest: {
-            /** Run Id */
-            run_id?: string | null;
-        };
         /**
-         * SettleResult
-         * @description Outcome of a settlement pass — what the chain said about unsettled markets.
+         * SettleResponse
+         * @description Backfill won/lost on filled trades whose markets have resolved on-chain.
          */
-        SettleResult: {
-            /** Checked */
-            checked: number;
-            /** Settled Markets */
-            settled_markets: number;
-            /** Settled Trades */
-            settled_trades: number;
-            /** Pending Markets */
-            pending_markets: number;
-            /** Errors */
-            errors: number;
-            /** Still Unsettled */
-            still_unsettled: number;
+        SettleResponse: {
+            /** Ok */
+            ok: boolean;
+            /** Settled By Agent */
+            settled_by_agent: {
+                [key: string]: number;
+            };
+            /** Total Settled */
+            total_settled: number;
+            /** Message */
+            message: string;
         };
         /**
          * SettlementStatus
@@ -1513,6 +1769,37 @@ export interface operations {
             };
         };
     };
+    config_history_api_configs__config_hash__history_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                config_hash: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigHistory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     runs_api_runs_get: {
         parameters: {
             query?: never;
@@ -1700,6 +1987,37 @@ export interface operations {
             };
         };
     };
+    position_books_api_live_books_get: {
+        parameters: {
+            query: {
+                network: "mainnet" | "testnet";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PositionBooks"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     live_runs_api_live_runs_get: {
         parameters: {
             query?: never;
@@ -1736,6 +2054,107 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArchetypesResponse"];
+                };
+            };
+        };
+    };
+    save_archetype_api_archetypes_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromptArchetypeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptArchetypeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_archetype_api_archetypes__name__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptArchetypeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_archetype_api_archetypes__name__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -2055,6 +2474,39 @@ export interface operations {
             };
         };
     };
+    settle_resolved_trades_api_settle_post: {
+        parameters: {
+            query?: {
+                agent_name?: string | null;
+            };
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettleResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     stop_run_api_runs__run_id__stop_post: {
         parameters: {
             query?: never;
@@ -2203,41 +2655,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WatchStatus"];
-                };
-            };
-        };
-    };
-    settle_now_api_settle_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                "x-dashboard-token"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SettleRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SettleResult"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

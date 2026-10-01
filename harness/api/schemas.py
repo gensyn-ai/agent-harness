@@ -64,23 +64,35 @@ class RunSummary(BaseModel):
         )
 
 
-def _decision_market(step: Any, p: dict[str, Any]) -> tuple[Optional[str], Optional[str]]:
-    """Resolve the action target from the exact observation the model saw."""
+def _decision_market(
+    step: Any, p: dict[str, Any]
+) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    """Resolve the action target (question, outcome name, market link) from the exact
+    observation the model saw."""
     address = str(p.get("market_address") or "").lower()
     idx = p.get("outcome_idx")
     if not address:
-        return None, None
+        return None, None, None
     for market in (step.observation_json or {}).get("markets") or []:
         if str(market.get("id") or "").lower() != address:
             continue
         question = market.get("question")
         outcomes = market.get("outcomes") or []
         outcome = outcomes[idx] if isinstance(idx, int) and 0 <= idx < len(outcomes) else None
+        url = market.get("market_url")
         return (
             question if isinstance(question, str) else None,
             outcome if isinstance(outcome, str) else None,
+            url if isinstance(url, str) else None,
         )
-    return None, None
+    return None, None, None
+
+
+def _num(v: Any) -> Optional[float]:
+    try:
+        return float(v) if v is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _activity_summary(
@@ -132,15 +144,42 @@ class ActivityEvent(BaseModel):
     market_question: Optional[str] = None  # deterministic action target, not model prose
     outcome_label: Optional[str] = None
     tx_hash: Optional[str] = None
+    # Structured trade fields so the UI can lay out what was bought without parsing `summary`.
+    side: Optional[str] = None             # buy | sell when the step targeted a market
+    market_address: Optional[str] = None
+    outcome_idx: Optional[int] = None
+    shares: Optional[float] = None         # filled shares
+    fill_usdc: Optional[float] = None      # USDC spent (buy) or received (sell)
+    avg_price: Optional[float] = None      # fill_usdc / shares — the price paid per share
+    market_url: Optional[str] = None
+    reason: Optional[str] = None           # why a rejected/failed action did not fill
 
     @classmethod
-    def from_step(cls, step: Any, run: Any) -> "ActivityEvent":
+    def from_step(cls, step: Any, run: Any, trade: Any = None) -> "ActivityEvent":
+        """`trade` (the step's stored Trade row, if any) backfills the market and outcome
+        when the observation snapshot can't resolve them."""
         p = step.action_params_json or {}
         r = step.action_result_json or {}
         reasoning = p.get("reasoning")
-        market_question, outcome_label = _decision_market(step, p)
+        market_question, outcome_label, market_url = _decision_market(step, p)
+        if trade is not None:
+            market_question = market_question or trade.market_question
+            outcome_label = outcome_label or trade.outcome_label
+            market_url = market_url or trade.market_url
         if isinstance(reasoning, str) and len(reasoning) > 160:
             reasoning = reasoning[:159] + "…"
+        idx = p.get("outcome_idx")
+        if not isinstance(idx, int) and trade is not None:
+            idx = trade.outcome_idx
+        targets_market = step.action_type in ("buy", "sell") and bool(p.get("market_address"))
+        status = str(r.get("status") or step.action_type)
+        shares = _num(r.get("shares")) if status == "filled" else None
+        fill = _num(r.get("fill_usdc")) if status == "filled" else None
+        if status == "filled" and trade is not None:
+            shares = shares if shares is not None else _num(getattr(trade, "shares", None))
+            fill = fill if fill is not None else _num(getattr(trade, "fill_usdc", None))
+        avg_price = round(fill / shares, 6) if shares and fill is not None else None
+        reason = r.get("reason") or r.get("error") if status in ("rejected", "failed") else None
         return cls(
             step_id=step.step_id,
             run_id=step.run_id,
@@ -162,6 +201,14 @@ class ActivityEvent(BaseModel):
             market_question=market_question,
             outcome_label=outcome_label,
             tx_hash=step.tx_hash,
+            side=step.action_type if targets_market else None,
+            market_address=str(p["market_address"]) if targets_market else None,
+            outcome_idx=idx if isinstance(idx, int) else None,
+            shares=shares,
+            fill_usdc=fill,
+            avg_price=avg_price,
+            market_url=market_url,
+            reason=str(reason) if reason else None,
         )
 
 

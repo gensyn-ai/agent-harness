@@ -172,6 +172,45 @@ def test_activity_summary_formats_each_branch():
     )
 
 
+def test_activity_event_names_the_outcome_and_fill(app_ctx):
+    client, rid, _db, _tmp = app_ctx
+    ev = next(e for e in client.get("/api/activity").json() if e["run_id"] == rid)
+    assert ev["side"] == "buy"
+    assert ev["market_address"] == "0xM"
+    assert ev["outcome_idx"] == 0
+    assert ev["shares"] == 10.0 and ev["fill_usdc"] == 5.0
+    assert ev["avg_price"] == 0.5
+
+
+def test_activity_event_falls_back_to_the_stored_trade_row():
+    from types import SimpleNamespace
+
+    from harness.api.schemas import ActivityEvent
+
+    step = SimpleNamespace(
+        step_id=1,
+        run_id="r",
+        timestamp=None,
+        action_type="buy",
+        action_params_json={"market_address": "0xGone", "outcome_idx": 1},
+        action_result_json={"status": "filled", "shares": 4.0, "fill_usdc": 1.0},
+        observation_json={"markets": []},
+        tx_hash=None,
+    )
+    run = SimpleNamespace(agent_name="a", archetype="base", network="mainnet", mode="paper")
+    trade = SimpleNamespace(
+        market_question="Will it rain?", outcome_label="No", market_url="https://x", outcome_idx=1
+    )
+    without = ActivityEvent.from_step(step, run)
+    assert without.outcome_label is None and "outcome 1" in without.summary
+    ev = ActivityEvent.from_step(step, run, trade)
+    assert ev.market_question == "Will it rain?"
+    assert ev.outcome_label == "No"
+    assert ev.market_url == "https://x"
+    assert '"Will it rain?" · No' in ev.summary
+    assert ev.avg_price == 0.25
+
+
 def test_archetypes_and_validate(app_ctx):
     client, _rid, _db, _tmp = app_ctx
     body = client.get("/api/archetypes").json()

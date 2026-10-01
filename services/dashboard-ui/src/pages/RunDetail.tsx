@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
+import { ActionLine } from "../components/ActivityFeed";
 import { CalibrationChart } from "../components/CalibrationChart";
 import { EquityChart } from "../components/EquityChart";
 import { ErrorBox, Loading, StatCard, modeBadge, statusBadge } from "../components/common";
@@ -268,7 +269,7 @@ function DecisionLine({ ev }: { ev: ActivityEvent }) {
     <li className="ev">
       <div className="ev-row">
         <span className="ev-ts">{clock(ev.timestamp)}</span>
-        <span className="ev-summary">{ev.summary}</span>
+        <ActionLine ev={ev} />
         <span className="spacer" />
         <Link className="ev-open" to={`/runs/${ev.run_id}`}>
           open →
@@ -528,7 +529,7 @@ function TradesTable({ trades }: { trades: TrajTrade[] }) {
           <th className="num">Shares</th>
           <th className="num">Fill</th>
           <th>Status</th>
-          <th>Settled</th>
+          <th>Result</th>
           <th className="num">Realized</th>
         </tr>
       </thead>
@@ -551,14 +552,26 @@ function TradesTable({ trades }: { trades: TrajTrade[] }) {
                 {t.side === "sell" ? "sell" : "buy"} · {t.status}
               </td>
               <td>
-                {t.market_settled ? (
-                  t.won == null ? (
-                    <span className="muted">exited</span>
-                  ) : t.won ? (
+                {t.market_settled && t.winning_outcome_idx != null ? (
+                  t.won ? (
                     <span className="pos">won</span>
                   ) : (
                     <span className="neg">lost</span>
                   )
+                ) : t.side === "sell" && t.market_settled ? (
+                  <span
+                    className="muted"
+                    title="Sold before the market resolved. Realized = sale proceeds − cost of the shares sold; the market itself may still be open."
+                  >
+                    sold early
+                  </span>
+                ) : t.market_settled ? (
+                  <span
+                    className="muted"
+                    title="Every share from this buy was sold before the market resolved; its P&L is on the sell row."
+                  >
+                    exited
+                  </span>
                 ) : (
                   <span className="muted">pending</span>
                 )}
