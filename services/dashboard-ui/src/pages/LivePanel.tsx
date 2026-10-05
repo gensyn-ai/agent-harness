@@ -789,7 +789,9 @@ function PositionsPanel({
             <div className={`sync-banner${mismatch ? " warn" : ""}`}>
               {mismatch
                 ? `Sidecar is on ${mismatch} — showing ${booksNet} live book from trade history. Switch the sidecar to ${booksNet} for on-chain sync and redeem.`
-                : `Sidecar offline or not on ${booksNet} — showing ${booksNet} live book from trade history.`}
+                : data.sidecar_network
+                  ? `Sidecar is up on ${booksNet} but its on-chain positions read failed this refresh — showing the live book from trade history until the next refresh.`
+                  : `Sidecar unreachable — showing ${booksNet} live book from trade history.`}
             </div>
           ) : (
             <div className="sync-banner ok">On-chain sync · {networkBadge(booksNet)}</div>

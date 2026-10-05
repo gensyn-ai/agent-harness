@@ -32,6 +32,9 @@ export function useAsync<T>(
 ): AsyncState<T> {
   const hasCache = (): boolean => key !== undefined && CACHE.has(key);
   const [data, setData] = useState<T | null>(() => (hasCache() ? (CACHE.get(key!) as T) : null));
+  // The key `data` was fetched for. When the key changes (e.g. Testnet → Mainnet), the
+  // previous key's result must never be shown under the new one while it loads.
+  const [dataKey, setDataKey] = useState(key);
   const [error, setError] = useState<string | null>(null);
   // A cache hit shows data right away; only a cold miss starts in a loading state.
   const [loading, setLoading] = useState(() => !hasCache());
@@ -63,12 +66,17 @@ export function useAsync<T>(
         if (key !== undefined) CACHE.set(key, d);
         if (active) {
           setData(d);
+          setDataKey(key);
           setError(null);
           setLoading(false);
         }
       },
       (e: unknown) => {
         if (active) {
+          if (key !== undefined) {
+            setData(hasCache() ? (CACHE.get(key) as T) : null);
+            setDataKey(key);
+          }
           setError(e instanceof Error ? e.message : String(e));
           setLoading(false);
         }
@@ -111,5 +119,9 @@ export function useAsync<T>(
     };
   }, [pollMs]);
 
+  if (dataKey !== key) {
+    const cached = hasCache() ? (CACHE.get(key!) as T) : null;
+    return { data: cached, error: null, loading: cached === null, reload };
+  }
   return { data, error, loading, reload };
 }
