@@ -203,11 +203,28 @@ class MemoryCfg(_Strict):
     """Agent learning: reflect on settled trades (won/lost) and curate a journal.
     """
 
-    enabled: bool = True                              # default ON
+    enabled: bool = False                             # experimental, opt-in: extra LLM spend
     journal_path: str | None = None                  # default: <db dir>/journal/<agent_name>.journal.md
     min_trade_usdc: float = Field(0.0, ge=0)         # "significant": only reflect on fills >= this
     max_chars: int = Field(4000, ge=200)            # bound the journal; curate/prune to fit
-    max_trades_per_reflection: int = Field(20, ge=1)  # cap reflection input (bounds first bootstrap)
+    max_trades_per_reflection: int = Field(20, ge=1)  # cap resolved markets (cases) per reflection
+    # Reflection may web-search the market's data sources for the settled figure, so it can
+    # compare what the agent believed with what actually decided the market.
+    reflection_web_search: bool = True
+    # Experimental: on each decision, also ask the same prompt WITHOUT the journal (in
+    # parallel, never executed) so the journal's effect is measured on the same moment.
+    # Doubles decision-call spend while the journal is non-empty.
+    shadow_without_journal: bool = False
+    # Share of compared decisions that get a SECOND no-journal answer, measuring how often
+    # two answers disagree from sampling randomness alone (the comparison's noise floor).
+    shadow_noise_rate: float = Field(0.2, ge=0.0, le=1.0)
+
+
+# Settings added after configs were already fingerprinted. Left out of the hash while at
+# their default so existing configs keep their identity (and their fleet history).
+_HASH_OMIT_IF_DEFAULT: dict[str, tuple[str, ...]] = {
+    "memory": ("reflection_web_search", "shadow_without_journal", "shadow_noise_rate"),
+}
 
 
 class WatchCfg(_Strict):
@@ -322,7 +339,14 @@ class HarnessConfig(_Strict):
 
     def config_hash(self) -> str:
         """sha256 of the canonical JSON — stable across runs of the same config."""
-        canonical = json.dumps(self.canonical_dict(), sort_keys=True, separators=(",", ":"))
+        d = self.canonical_dict()
+        for section, keys in _HASH_OMIT_IF_DEFAULT.items():
+            block = d.get(section) or {}
+            fields = type(getattr(self, section)).model_fields
+            for k in keys:
+                if k in block and block[k] == fields[k].default:
+                    del block[k]
+        canonical = json.dumps(d, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 

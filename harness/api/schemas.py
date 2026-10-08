@@ -223,6 +223,20 @@ class ConfigHistory(BaseModel):
     step_count: int
 
 
+class AgentJournal(BaseModel):
+    """The agent's curated lessons (what its next wake reads) and how far reflection
+    has caught up with its resolved trades."""
+
+    agent_name: str
+    memory_enabled: bool
+    text: str
+    updated_at: Optional[str] = None
+    max_chars: int
+    reflected_trades: int
+    waiting_trades: int  # resolved buys not yet folded in; drained one batch per wake
+    batch_size: int
+
+
 # live
 class WalletPosition(BaseModel):
     market_address: str

@@ -68,6 +68,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agents/{agent_name}/shadow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Agent Shadow
+         * @description With-journal vs without-journal decisions on the same observations.
+         */
+        get: operations["agent_shadow_api_agents__agent_name__shadow_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{agent_name}/learning": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Agent Learning
+         * @description Process metrics: official-source use, calibration, diagnosed error categories.
+         */
+        get: operations["agent_learning_api_agents__agent_name__learning_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{agent_name}/journal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Agent Journal
+         * @description The journal the agent's next wake will read, resolved from its newest run's config.
+         */
+        get: operations["agent_journal_api_agents__agent_name__journal_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs": {
         parameters: {
             query?: never;
@@ -902,6 +962,29 @@ export interface components {
              */
             paper_value: number;
         };
+        /**
+         * AgentJournal
+         * @description The agent's curated lessons (what its next wake reads) and how far reflection
+         *     has caught up with its resolved trades.
+         */
+        AgentJournal: {
+            /** Agent Name */
+            agent_name: string;
+            /** Memory Enabled */
+            memory_enabled: boolean;
+            /** Text */
+            text: string;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Max Chars */
+            max_chars: number;
+            /** Reflected Trades */
+            reflected_trades: number;
+            /** Waiting Trades */
+            waiting_trades: number;
+            /** Batch Size */
+            batch_size: number;
+        };
         /** ArchetypesResponse */
         ArchetypesResponse: {
             /** Archetypes */
@@ -1110,6 +1193,26 @@ export interface components {
             /** Deleted */
             deleted: string;
         };
+        /** DiagnosisRow */
+        DiagnosisRow: {
+            /** Reflected At */
+            reflected_at?: string | null;
+            /** Question */
+            question?: string | null;
+            /** Category */
+            category: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /** Won */
+            won?: boolean | null;
+            /** Pnl Usdc */
+            pnl_usdc?: number | null;
+            /** Official Source Used */
+            official_source_used?: boolean | null;
+        };
         /** EquityPoint */
         EquityPoint: {
             /** Index */
@@ -1245,6 +1348,39 @@ export interface components {
             continuous: boolean;
             /** Max Cycles */
             max_cycles?: number | null;
+        };
+        /** LearningSummary */
+        LearningSummary: {
+            /** Agent Name */
+            agent_name: string;
+            /** Decisions */
+            decisions: number;
+            /** With Sources */
+            with_sources: number;
+            /** Official Used */
+            official_used: number;
+            /** Official Rate */
+            official_rate?: number | null;
+            /** Resolved */
+            resolved: number;
+            /** Brier */
+            brier?: number | null;
+            /** Diagnosed */
+            diagnosed: number;
+            /** Mistakes */
+            mistakes: number;
+            /** Repeat Mistakes */
+            repeat_mistakes: number;
+            /** Repeat Rate */
+            repeat_rate?: number | null;
+            /** Categories */
+            categories?: {
+                [key: string]: number;
+            };
+            /** Weeks */
+            weeks?: components["schemas"]["WeekStats"][];
+            /** Recent */
+            recent?: components["schemas"]["DiagnosisRow"][];
         };
         /** LibraryConfig */
         LibraryConfig: {
@@ -1536,6 +1672,74 @@ export interface components {
             /** Last Checked At */
             last_checked_at?: string | null;
         };
+        /** ShadowRow */
+        ShadowRow: {
+            /** Step Id */
+            step_id: number;
+            /** Run Id */
+            run_id: string;
+            /** Timestamp */
+            timestamp?: string | null;
+            /** Kind */
+            kind: string;
+            /** With Journal */
+            with_journal: string;
+            /** Without Journal */
+            without_journal: string;
+            /** With Pnl Usdc */
+            with_pnl_usdc?: number | null;
+            /** Without Pnl Usdc */
+            without_pnl_usdc?: number | null;
+        };
+        /** ShadowSummary */
+        ShadowSummary: {
+            /** Agent Name */
+            agent_name: string;
+            /** Compared */
+            compared: number;
+            /** Errors */
+            errors: number;
+            /** Same */
+            same: number;
+            /** Different Trade */
+            different_trade: number;
+            /** Memory Only Traded */
+            memory_only_traded: number;
+            /** Shadow Only Traded */
+            shadow_only_traded: number;
+            /** Scored */
+            scored: number;
+            /** With Pnl Usdc */
+            with_pnl_usdc: number;
+            /** Without Pnl Usdc */
+            without_pnl_usdc: number;
+            /** Paired Brier N */
+            paired_brier_n: number;
+            /** With Brier */
+            with_brier?: number | null;
+            /** Without Brier */
+            without_brier?: number | null;
+            /** Shadow Tokens */
+            shadow_tokens: number;
+            /**
+             * Noise Compared
+             * @default 0
+             */
+            noise_compared: number;
+            /**
+             * Noise Disagreed
+             * @default 0
+             */
+            noise_disagreed: number;
+            /** Disagree Rate */
+            disagree_rate?: number | null;
+            /** Noise Disagree Rate */
+            noise_disagree_rate?: number | null;
+            /** Net Effect Rate */
+            net_effect_rate?: number | null;
+            /** Disagreements */
+            disagreements: components["schemas"]["ShadowRow"][];
+        };
         /** SidecarStartRequest */
         SidecarStartRequest: {
             /**
@@ -1685,6 +1889,37 @@ export interface components {
             /** Pid */
             pid?: number | null;
         };
+        /** WeekStats */
+        WeekStats: {
+            /** Week */
+            week: string;
+            /**
+             * Decisions
+             * @default 0
+             */
+            decisions: number;
+            /**
+             * With Sources
+             * @default 0
+             */
+            with_sources: number;
+            /**
+             * Official Used
+             * @default 0
+             */
+            official_used: number;
+            /**
+             * Resolved
+             * @default 0
+             */
+            resolved: number;
+            /** Brier */
+            brier?: number | null;
+            /** Categories */
+            categories?: {
+                [key: string]: number;
+            };
+        };
     };
     responses: never;
     parameters: never;
@@ -1787,6 +2022,99 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConfigHistory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    agent_shadow_api_agents__agent_name__shadow_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShadowSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    agent_learning_api_agents__agent_name__learning_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearningSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    agent_journal_api_agents__agent_name__journal_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentJournal"];
                 };
             };
             /** @description Validation Error */

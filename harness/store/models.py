@@ -101,6 +101,9 @@ class Trade(SQLModel, table=True):
     winning_outcome_idx: Optional[int] = None
     won: Optional[bool] = None
     payout_usdc: Optional[float] = None
+    # When this resolved trade was fed into the agent's journal. Separate from settlement:
+    # the dashboard/daemon settle trades on their own clocks, and reflection must still see them.
+    reflected_at: Optional[datetime] = None
 
 
 class MarketSettlementCheck(SQLModel, table=True):

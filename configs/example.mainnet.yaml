@@ -52,7 +52,7 @@ logging:
   tags: ["mainnet", "paper"]
 
 memory:
-  enabled: true
+  enabled: false                           # experimental, off by default; true costs extra LLM calls
   journal_path: null
   min_trade_usdc: 0.0
   max_chars: 4000

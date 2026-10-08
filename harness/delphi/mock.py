@@ -34,6 +34,8 @@ def _default_markets() -> list[Market]:
             verifiable=True,
             market_url="https://testnet.delphi.fyi/markets/0x1111",
             prompt_context="ETH price prediction.",
+            data_sources=["https://api.coingecko.com/api/v3/coins/ethereum"],
+            resolves_at="2026-12-31T23:59:00Z",
         ),
         Market(
             id="0x2222222222222222222222222222222222222222",

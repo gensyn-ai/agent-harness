@@ -1,18 +1,22 @@
-import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useLocation, useParams } from "react-router-dom";
 import { api } from "../api";
 import { ActionLine } from "../components/ActivityFeed";
 import { CalibrationChart } from "../components/CalibrationChart";
 import { EquityChart } from "../components/EquityChart";
+import { Markdown } from "../components/Markdown";
 import { ErrorBox, Loading, StatCard, modeBadge, statusBadge } from "../components/common";
 import { clock, num, pct, pnlClass, shortAddr, ts, usd } from "../fmt";
 import { useAsync } from "../hooks";
 import type {
   ActivityEvent,
+  AgentJournal,
   ConfigHistory,
   ConfigSummary,
   RunMetrics,
+  LearningSummary,
   SettlementStatus,
+  ShadowSummary,
   TrajStep,
   TrajTrade,
   Trajectory,
@@ -146,6 +150,8 @@ export function RunDetail() {
         />
       ) : null}
 
+      <JournalSection agentName={run.agent_name} />
+
       <h2>{recordMetrics ? "Record" : "Metrics"}</h2>
       {recordMetrics ? (
         <p className="subtitle">
@@ -236,9 +242,12 @@ export function RunDetail() {
       {recordMetrics && history.data ? (
         <>
           <h2>
-            Decisions ({history.data.decisions.length} of {history.data.step_count})
+            Decision log ({history.data.decisions.length} of {history.data.step_count})
           </h2>
-          <p className="subtitle">Newest decisions across every wake, not just this page’s run.</p>
+          <p className="subtitle">
+            Every decision with the rationale the agent wrote at the time, newest first, across
+            every wake. Once a bet resolves, that rationale and its outcome feed the journal above.
+          </p>
           <ol className="ev-list">
             {history.data.decisions.map((ev) => (
               <DecisionLine key={ev.step_id} ev={ev} />
@@ -261,6 +270,324 @@ export function RunDetail() {
         <StepRow key={s.step_id ?? s.step_idx} step={s} />
       ))}
     </div>
+  );
+}
+
+function JournalSection({ agentName }: { agentName: string }) {
+  const j = useAsync<AgentJournal>(
+    () => api.agentJournal(agentName),
+    [agentName],
+    30000,
+    `journal:${agentName}`,
+  );
+  const [expanded, setExpanded] = useState(false);
+  const d = j.data;
+  const text = d?.text.trim() ?? "";
+  const { hash } = useLocation();
+  const loaded = Boolean(d);
+  useEffect(() => {
+    if (loaded && hash === "#journal") {
+      document.getElementById("journal")?.scrollIntoView({ block: "start" });
+    }
+  }, [loaded, hash]);
+
+  let status: string;
+  if (!d) status = "";
+  else if (!d.memory_enabled)
+    status = "Memory is off for this config, so the agent doesn't learn from past bets.";
+  else if (d.waiting_trades)
+    status = `${d.waiting_trades} resolved trade(s) waiting. The next wake reviews up to ${d.batch_size} resolved markets.`;
+  else if (d.reflected_trades) status = "Caught up with every resolved trade.";
+  else status = "Nothing has resolved for this agent yet.";
+
+  return (
+    <>
+      <h2 id="journal">Journal</h2>
+      <p className="subtitle">
+        Lessons the agent curates from its resolved bets: what it bet, why, and whether it won.
+        Every wake reads this before it decides.
+      </p>
+      {j.error ? <ErrorBox message={j.error} /> : null}
+      {!d ? (
+        j.error ? null : <Loading what="journal" />
+      ) : (
+        <div className="card journal-card">
+          <div className="journal-meta">
+            {d.memory_enabled ? (
+              <span className="badge badge-ok">memory on</span>
+            ) : (
+              <span className="badge badge-muted">memory off</span>
+            )}
+            <span className="muted">
+              {[
+                d.reflected_trades ? `${d.reflected_trades} trade(s) learned from` : null,
+                d.updated_at ? `updated ${ts(d.updated_at)}` : null,
+                text ? `${text.length}/${d.max_chars} chars` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          </div>
+          <div className="muted" style={{ margin: "6px 0 10px" }}>
+            {status}
+          </div>
+          {text ? (
+            <>
+              <div className={`journal-text${text.length > 1200 && !expanded ? " collapsed" : ""}`}>
+                <Markdown text={text} className="md journal-md" highlightOutcomes />
+              </div>
+              {text.length > 1200 ? (
+                <button className="journal-toggle" onClick={() => setExpanded((v) => !v)}>
+                  {expanded ? "▴ Collapse" : "▾ Show full journal"}
+                </button>
+              ) : null}
+            </>
+          ) : (
+            <div className="muted">No journal written yet.</div>
+          )}
+        </div>
+      )}
+      <LearningSection agentName={agentName} />
+      <ShadowSection agentName={agentName} />
+    </>
+  );
+}
+
+const CATEGORY_LABEL: Record<string, string> = {
+  wrong_source: "wrong source",
+  stale_data: "stale data",
+  misread_rules: "misread rules",
+  miscalibrated: "miscalibrated",
+  sizing: "sizing",
+  timing: "timing",
+  sound_unlucky: "sound, unlucky",
+  sound_correct: "sound, correct",
+  lucky_win: "lucky win",
+};
+const GOOD_PROCESS = new Set(["sound_unlucky", "sound_correct"]);
+
+function LearningSection({ agentName }: { agentName: string }) {
+  const s = useAsync<LearningSummary>(
+    () => api.agentLearning(agentName),
+    [agentName],
+    30000,
+    `learning:${agentName}`,
+  );
+  const d = s.data;
+  if (s.error) return <ErrorBox message={s.error} />;
+  if (!d || (d.decisions === 0 && d.resolved === 0 && d.diagnosed === 0)) return null;
+  const weeks = (d.weeks ?? []).slice(-8);
+  const recent = d.recent ?? [];
+
+  return (
+    <>
+      <h3 id="learning">How it decides</h3>
+      <p className="subtitle">
+        Process, not just results: does the agent read the source each market settles on, are
+        its probabilities calibrated, and does it repeat mistakes reflection already diagnosed?
+      </p>
+      <div className="grid-stats">
+        <StatCard
+          label="Official source used"
+          value={d.official_rate != null ? pct(d.official_rate) : "—"}
+          hint={
+            d.with_sources
+              ? `${d.official_used} of ${d.with_sources} sourced decisions`
+              : d.decisions
+                ? `${d.decisions} decision(s), none recorded sources`
+                : "no decisions on markets with data sources yet"
+          }
+        />
+        <StatCard
+          label="Brier (resolved)"
+          value={d.brier != null ? num(d.brier, 3) : "—"}
+          hint={d.resolved ? `${d.resolved} resolved · 0.25 = coin flip` : "nothing resolved yet"}
+        />
+        <StatCard
+          label="Repeat mistakes"
+          value={d.repeat_rate != null ? pct(d.repeat_rate) : "—"}
+          hint={
+            d.mistakes
+              ? `${d.repeat_mistakes} of ${d.mistakes} diagnosed mistakes were already known`
+              : "no diagnosed mistakes yet"
+          }
+        />
+        <StatCard
+          label="Cases diagnosed"
+          value={String(d.diagnosed)}
+          hint={
+            Object.entries(d.categories ?? {})
+              .sort((a, b) => b[1] - a[1])
+              .slice(0, 3)
+              .map(([k, v]) => `${CATEGORY_LABEL[k] ?? k} ${v}`)
+              .join(" · ") || "resolved markets are reviewed on wakes with memory on"
+          }
+        />
+      </div>
+      {weeks.length > 1 ? (
+        <div className="card" style={{ marginTop: 12 }}>
+          <table>
+            <thead>
+              <tr>
+                <th>Week of</th>
+                <th className="num">Official source</th>
+                <th className="num">Brier</th>
+                <th className="num">Resolved</th>
+                <th>Diagnoses</th>
+              </tr>
+            </thead>
+            <tbody>
+              {weeks.map((w) => (
+                <tr key={w.week}>
+                  <td>{w.week}</td>
+                  <td className="num">
+                    {w.with_sources ? `${w.official_used}/${w.with_sources}` : "—"}
+                  </td>
+                  <td className="num">{w.brier != null ? num(w.brier, 3) : "—"}</td>
+                  <td className="num">{w.resolved || "—"}</td>
+                  <td className="muted">
+                    {Object.entries(w.categories ?? {})
+                      .map(([k, v]) => `${CATEGORY_LABEL[k] ?? k} ${v}`)
+                      .join(" · ") || "—"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      {recent.length ? (
+        <div className="card" style={{ marginTop: 12 }}>
+          <div className="muted" style={{ marginBottom: 6 }}>
+            Recent case reviews
+          </div>
+          <ul className="diagnoses">
+            {recent.map((r, i) => (
+              <li key={i}>
+                <span className={`badge ${GOOD_PROCESS.has(r.category) ? "badge-ok" : "badge-fail"}`}>
+                  {CATEGORY_LABEL[r.category] ?? r.category}
+                </span>{" "}
+                <b>{r.question ?? "market"}</b>
+                {r.pnl_usdc != null ? (
+                  <span className={pnlClass(r.pnl_usdc)}> {usd(r.pnl_usdc)}</span>
+                ) : null}
+                <div className="muted">{r.note}</div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+const SHADOW_KIND: Record<string, string> = {
+  different_trade: "different trade",
+  memory_only_traded: "only with journal",
+  shadow_only_traded: "only without journal",
+};
+
+function ShadowSection({ agentName }: { agentName: string }) {
+  const s = useAsync<ShadowSummary>(
+    () => api.agentShadow(agentName),
+    [agentName],
+    30000,
+    `shadow:${agentName}`,
+  );
+  const d = s.data;
+  if (s.error) return <ErrorBox message={s.error} />;
+  if (!d || d.compared + d.errors === 0) return null;
+  const pnlOrPending = (v: number | null | undefined) =>
+    v == null ? <span className="muted">—</span> : <span className={pnlClass(v)}>{usd(v)}</span>;
+
+  return (
+    <>
+      <h3 id="shadow">
+        With vs without the journal{" "}
+        <span className="badge badge-muted">experimental</span>
+      </h3>
+      <p className="subtitle">
+        Each decision was also asked without the journal, on the identical market snapshot. Only
+        the with-journal answer traded. Scores price both answers at the quote they saw, once
+        the market resolves. Model output is random, so a single disagreement proves nothing;
+        look at the totals as they grow.
+      </p>
+      <div className="grid-stats">
+        <StatCard
+          label="Compared"
+          value={String(d.compared)}
+          hint={d.errors ? `${d.errors} shadow call(s) failed` : undefined}
+        />
+        <StatCard
+          label="Agreed"
+          value={d.compared ? pct(d.same / d.compared) : "—"}
+          hint={`${d.same} same · ${d.compared - d.same} differ`}
+        />
+        <StatCard
+          label="Journal effect (net of noise)"
+          value={d.net_effect_rate != null ? pct(d.net_effect_rate) : "—"}
+          hint={
+            d.noise_compared
+              ? `${pct(d.disagree_rate)} differ with vs without; ${pct(d.noise_disagree_rate)} differ by chance (${d.noise_compared} noise checks)`
+              : "needs noise checks: two no-journal answers on the same step"
+          }
+        />
+        {(["with", "without"] as const).map((side) => {
+          const pnl = side === "with" ? d.with_pnl_usdc : d.without_pnl_usdc;
+          return (
+            <StatCard
+              key={`pnl-${side}`}
+              label={`P&L ${side} journal`}
+              value={d.scored ? usd(pnl) : "—"}
+              tone={d.scored ? (pnl > 0 ? "pos" : pnl < 0 ? "neg" : "") : ""}
+              hint={d.scored ? `hypothetical · ${d.scored} resolved` : "waiting for markets to resolve"}
+            />
+          );
+        })}
+        {(["with", "without"] as const).map((side) => {
+          const b = side === "with" ? d.with_brier : d.without_brier;
+          return (
+            <StatCard
+              key={`brier-${side}`}
+              label={`Brier ${side} journal`}
+              value={d.paired_brier_n ? num(b, 3) : "—"}
+              hint={d.paired_brier_n ? `lower is better · ${d.paired_brier_n} paired` : "no paired estimates yet"}
+            />
+          );
+        })}
+        <StatCard label="Comparison tokens" value={d.shadow_tokens.toLocaleString()} hint="extra cost" />
+      </div>
+      {d.disagreements.length ? (
+        <div className="card" style={{ marginTop: 12 }}>
+          <table>
+            <thead>
+              <tr>
+                <th>When</th>
+                <th>Kind</th>
+                <th>With journal (traded)</th>
+                <th>Without journal (shadow)</th>
+                <th className="num">With</th>
+                <th className="num">Without</th>
+              </tr>
+            </thead>
+            <tbody>
+              {d.disagreements.map((r) => (
+                <tr key={r.step_id}>
+                  <td className="muted">{r.timestamp ? ts(r.timestamp) : "—"}</td>
+                  <td>{SHADOW_KIND[r.kind] ?? r.kind}</td>
+                  <td>{r.with_journal}</td>
+                  <td>{r.without_journal}</td>
+                  <td className="num">{pnlOrPending(r.with_pnl_usdc)}</td>
+                  <td className="num">{pnlOrPending(r.without_pnl_usdc)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="muted">No disagreements yet.</div>
+      )}
+    </>
   );
 }
 
@@ -587,6 +914,32 @@ function TradesTable({ trades }: { trades: TrajTrade[] }) {
   );
 }
 
+interface EvidenceItem {
+  claim: string;
+  value?: string | null;
+  source_url?: string | null;
+  as_of?: string | null;
+}
+
+function hostOf(url: string | null | undefined): string {
+  if (!url) return "";
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+/** Hosts of the decided market's settlement data sources, from the step's own snapshot. */
+function marketSourceHosts(step: TrajStep, market: unknown): Set<string> {
+  const markets = (step.observation_json?.markets ?? []) as {
+    id?: string;
+    data_sources?: string[];
+  }[];
+  const m = markets.find((x) => String(x.id ?? "").toLowerCase() === String(market ?? "").toLowerCase());
+  return new Set((m?.data_sources ?? []).map(hostOf).filter(Boolean));
+}
+
 function StepRow({ step }: { step: TrajStep }) {
   const [open, setOpen] = useState(false);
   const params: Record<string, unknown> = step.action_params_json ?? {};
@@ -602,9 +955,15 @@ function StepRow({ step }: { step: TrajStep }) {
         ? result.error
         : "";
   const citations = Array.isArray(usage.web_citations)
-    ? (usage.web_citations as { url?: string; title?: string }[])
+    ? (usage.web_citations as { url?: string; title?: string; snippet?: string }[])
     : [];
   const searchUnsupported = usage.web_search_unsupported === true;
+  const evidence = Array.isArray(params.evidence) ? (params.evidence as EvidenceItem[]) : [];
+  const officialHosts = marketSourceHosts(step, params.market_address);
+  const checked = params.official_source_checked;
+  const searches = Number(
+    (usage.server_tool_use_details as Record<string, unknown> | undefined)?.web_search_requests ?? 0,
+  );
 
   return (
     <div className="step">
@@ -612,8 +971,14 @@ function StepRow({ step }: { step: TrajStep }) {
         <span className="step-idx">#{step.step_idx}</span>
         <span>{step.action_type}</span>
         {resultStatus ? <span className="muted">→ {resultStatus}</span> : null}
+        {searches > 0 ? (
+          <span className="muted">· {searches} web search{searches === 1 ? "" : "es"}</span>
+        ) : null}
         {citations.length > 0 ? (
           <span className="muted">· {citations.length} web cite{citations.length === 1 ? "" : "s"}</span>
+        ) : null}
+        {evidence.length > 0 ? (
+          <span className="muted">· {evidence.length} evidence</span>
         ) : null}
         <span className="spacer" />
         {step.latency_ms != null ? <span className="muted">{step.latency_ms} ms</span> : null}
@@ -664,6 +1029,44 @@ function StepRow({ step }: { step: TrajStep }) {
                 <dd>retried after unparseable output</dd>
               </>
             ) : null}
+            {evidence.length > 0 ? (
+              <>
+                <dt>evidence</dt>
+                <dd>
+                  <ul style={{ margin: 0, paddingLeft: "1.2em" }}>
+                    {evidence.map((e, i) => {
+                      const host = hostOf(e.source_url);
+                      return (
+                        <li key={i}>
+                          {e.claim}
+                          {e.value ? <b> — {e.value}</b> : null}
+                          {e.source_url ? (
+                            <>
+                              {" · "}
+                              <a href={e.source_url} target="_blank" rel="noreferrer">
+                                {host || e.source_url}
+                              </a>
+                            </>
+                          ) : null}
+                          {e.as_of ? <span className="muted"> · as of {e.as_of}</span> : null}
+                          {host && officialHosts.has(host) ? (
+                            <span className="badge badge-ok" style={{ marginLeft: 6 }}>
+                              official source
+                            </span>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </dd>
+              </>
+            ) : null}
+            {typeof checked === "boolean" ? (
+              <>
+                <dt>official source</dt>
+                <dd>{checked ? "agent says it read a market data source" : "agent says it did not read a market data source"}</dd>
+              </>
+            ) : null}
             {searchUnsupported ? (
               <>
                 <dt>web search</dt>
@@ -676,7 +1079,7 @@ function StepRow({ step }: { step: TrajStep }) {
                 <dd>
                   <ul style={{ margin: 0, paddingLeft: "1.2em" }}>
                     {citations.map((c, i) => (
-                      <li key={c.url ?? i}>
+                      <li key={c.url ?? i} title={c.snippet}>
                         {c.url ? (
                           <a href={c.url} target="_blank" rel="noreferrer">
                             {c.title || c.url}

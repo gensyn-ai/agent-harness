@@ -51,6 +51,35 @@ def _as_prob(x: Any) -> Optional[float]:
     return None
 
 
+MAX_EVIDENCE_ITEMS = 8
+_MAX_EVIDENCE_FIELD_CHARS = 300
+
+
+class Evidence(BaseModel):
+    """One checkable fact the decision relied on: what, how much, where from, as of when."""
+
+    claim: str
+    value: Optional[str] = None
+    source_url: Optional[str] = None
+    as_of: Optional[str] = None
+
+
+def _evidence_items(v: Any) -> Optional[list[Evidence]]:
+    if not isinstance(v, list):
+        return None
+    out: list[Evidence] = []
+    for item in v[:MAX_EVIDENCE_ITEMS]:
+        if not isinstance(item, dict):
+            continue
+        fields = {
+            k: (str(item[k])[:_MAX_EVIDENCE_FIELD_CHARS] if item.get(k) is not None else None)
+            for k in ("claim", "value", "source_url", "as_of")
+        }
+        if fields["claim"]:
+            out.append(Evidence(**fields))
+    return out or None
+
+
 class Decision(BaseModel):
     """Structured agent decision parsed from model output."""
 
@@ -61,6 +90,24 @@ class Decision(BaseModel):
     size_usdc: Optional[float] = None
     # The agent's OWN probability estimate per outcome, {outcome_idx: prob in 0..1}. captured for Brier calibration scoring of the agent (not the market). 
     estimates: Optional[dict[int, float]] = None
+    # Facts the decision rests on, so reflection can check them against how the market settled.
+    # Optional and lenient: malformed evidence is dropped, never rejects the decision.
+    evidence: Optional[list[Evidence]] = None
+    official_source_checked: Optional[bool] = None
+
+    @field_validator("evidence", mode="before")
+    @classmethod
+    def _coerce_evidence(cls, v: Any) -> Optional[list[Evidence]]:
+        return _evidence_items(v)
+
+    @field_validator("official_source_checked", mode="before")
+    @classmethod
+    def _coerce_checked(cls, v: Any) -> Optional[bool]:
+        if isinstance(v, bool):
+            return v
+        if isinstance(v, str) and v.strip().lower() in ("true", "yes", "false", "no"):
+            return v.strip().lower() in ("true", "yes")
+        return None
 
     @field_validator("estimates", mode="before")
     @classmethod

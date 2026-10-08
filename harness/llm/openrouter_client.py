@@ -1,6 +1,6 @@
 import json
 import os
-from typing import Any
+from typing import Any, Optional
 
 import httpx
 import openai
@@ -15,6 +15,7 @@ DEFAULT_MAX_RETRIES = 5
 
 WEB_SEARCH_MAX_RESULTS = 5
 WEB_SEARCH_MAX_TOTAL_RESULTS = 10
+_MAX_SNIPPET_CHARS = 400
 
 
 def _resolve_max_retries(override: "int | None") -> int:
@@ -38,24 +39,59 @@ def _is_tool_unsupported(e: Exception) -> bool:
     return "tool" in str(e).lower()
 
 
+def _message_dict(message: Any) -> dict[str, Any]:
+    try:
+        d = message.model_dump()
+    except AttributeError:
+        d = {}
+    extra = getattr(message, "model_extra", None) or {}
+    for k, v in extra.items():
+        d.setdefault(k, v)
+    if not d.get("annotations"):
+        d["annotations"] = getattr(message, "annotations", None)
+    return d
+
+
 def _extract_citations(message: Any) -> list[dict[str, str]]:
     """Pull web-search sources (url + title) off an OpenRouter assistant message. Citations
     arrive as `annotations`, which the typed SDK message doesn't always expose, so read them
-    via model_dump() with a getattr fallback."""
-    try:
-        annotations = message.model_dump().get("annotations")
-    except AttributeError:
-        annotations = getattr(message, "annotations", None)
+    from model_dump()/model_extra with a getattr fallback. Accepts both the nested
+    `{"url_citation": {...}}` and flat `{"url": ...}` shapes; de-duplicates by URL."""
+    annotations = _message_dict(message).get("annotations")
     out: list[dict[str, str]] = []
+    seen: set[str] = set()
     for a in annotations or []:
+        if hasattr(a, "model_dump"):
+            a = a.model_dump()
         if not isinstance(a, dict):
             continue
-        cite = a.get("url_citation") or {}
-        url = cite.get("url") or a.get("url")
-        if not url:
+        cite = a.get("url_citation") or a.get("citation") or {}
+        if hasattr(cite, "model_dump"):
+            cite = cite.model_dump()
+        url = (cite.get("url") if isinstance(cite, dict) else None) or a.get("url")
+        if not url or url in seen:
             continue
-        out.append({"url": url, "title": cite.get("title") or a.get("title") or ""})
+        seen.add(url)
+        title = (cite.get("title") if isinstance(cite, dict) else None) or a.get("title") or ""
+        entry = {"url": url, "title": title}
+        # The page excerpt the model read: the record of what number it saw, and when.
+        snippet = (cite.get("content") if isinstance(cite, dict) else None) or a.get("content")
+        if snippet:
+            entry["snippet"] = str(snippet)[:_MAX_SNIPPET_CHARS]
+        out.append(entry)
     return out
+
+
+def _raw_annotations(message: Any, limit: int = 4000) -> Optional[str]:
+    """The annotations as returned, for diagnosing a response shape we couldn't parse."""
+    annotations = _message_dict(message).get("annotations")
+    if not annotations:
+        return None
+    try:
+        text = json.dumps(annotations, default=str)
+    except (TypeError, ValueError):
+        text = str(annotations)
+    return text[:limit]
 
 
 def check_openrouter_key(
@@ -181,6 +217,7 @@ class OpenRouterClient:
                 text = choice.message.content or ""
                 usage = resp.usage.model_dump() if resp.usage else {}
                 citations = _extract_citations(choice.message)
+                raw_annotations = None if citations else _raw_annotations(choice.message)
                 break
             except openai.AuthenticationError as e:
                 raise LLMAuthError(str(e)) from e
@@ -204,6 +241,8 @@ class OpenRouterClient:
         # (free-form JSON), so web research is auditable in the trajectory without a migration.
         if citations:
             usage["web_citations"] = citations
+        elif raw_annotations:
+            usage["web_annotations_raw"] = raw_annotations
         if web_search_unsupported:
             usage["web_search_unsupported"] = True
         return CompletionResult(text=text, usage=usage, model=resp.model or model_identifier)

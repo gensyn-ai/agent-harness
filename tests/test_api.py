@@ -67,6 +67,26 @@ def sidecar_up(monkeypatch):
     monkeypatch.setattr("harness.api.sidecar.is_healthy", lambda _base_url: True)
 
 
+def test_agent_journal_shows_lessons_and_reflection_backlog(app_ctx):
+    client, rid, _db, tmp = app_ctx
+    agent = client.get(f"/api/runs/{rid}").json()["run"]["agent_name"]
+
+    empty = client.get(f"/api/agents/{agent}/journal").json()
+    assert empty["memory_enabled"] is False  # experimental, opt-in
+    assert empty["text"] == "" and empty["updated_at"] is None
+    assert empty["waiting_trades"] == 1 and empty["reflected_trades"] == 0  # the seeded resolved buy
+
+    from harness.reflection import journal_path_for
+
+    p = journal_path_for(agent, None, _db)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("# Lessons\n- Size down on longshots.")
+    got = client.get(f"/api/agents/{agent}/journal").json()
+    assert got["text"].startswith("# Lessons") and got["updated_at"]
+
+    assert client.get("/api/agents/nobody/journal").status_code == 404
+
+
 def test_read_endpoints(app_ctx):
     client, rid, _db, _tmp = app_ctx
 
