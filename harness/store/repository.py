@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from sqlalchemy import delete
+from sqlalchemy import delete, func
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, select
 
@@ -400,6 +400,98 @@ class Repository:
             trade.won = won
             trade.payout_usdc = payout_usdc
             s.add(trade)
+            s.commit()
+
+    def _unreflected_stmt(self, agent_name: str, min_fill_usdc: float):
+        return (
+            select(Trade)
+            .join(Run, Trade.run_id == Run.run_id)
+            .where(Run.agent_name == agent_name)
+            .where(Trade.status == "filled")
+            .where(Trade.side == "buy")
+            .where(Trade.winning_outcome_idx.is_not(None))
+            .where(Trade.reflected_at.is_(None))
+            .where(Trade.fill_usdc >= min_fill_usdc)
+        )
+
+    def get_unreflected_trades(
+        self, agent_name: str, *, min_fill_usdc: float = 0.0, limit: Optional[int] = None
+    ) -> list[Trade]:
+        """Resolved buys not yet fed into the agent's journal, oldest first — however
+        (and by whichever process) they were settled."""
+        with Session(self.engine) as s:
+            stmt = self._unreflected_stmt(agent_name, min_fill_usdc).order_by(Trade.created_at)
+            if limit is not None:
+                stmt = stmt.limit(limit)
+            return list(s.exec(stmt).all())
+
+    def count_reflection_queue(self, agent_name: str, *, min_fill_usdc: float = 0.0) -> tuple[int, int]:
+        """(reflected, waiting) counts of resolved buys for the agent's journal."""
+        with Session(self.engine) as s:
+            waiting = s.exec(
+                select(func.count()).select_from(
+                    self._unreflected_stmt(agent_name, min_fill_usdc).subquery()
+                )
+            ).one()
+            reflected = s.exec(
+                select(func.count())
+                .select_from(Trade)
+                .join(Run, Trade.run_id == Run.run_id)
+                .where(Run.agent_name == agent_name)
+                .where(Trade.reflected_at.is_not(None))
+            ).one()
+            return int(reflected), int(waiting)
+
+    def shadow_steps(self, agent_name: str, *, limit: int = 2000) -> list[Step]:
+        """The agent's newest steps that recorded a no-journal shadow decision."""
+        with Session(self.engine) as s:
+            stmt = (
+                select(Step)
+                .join(Run, Step.run_id == Run.run_id)
+                .where(Run.agent_name == agent_name)
+                .where(
+                    func.json_extract(Step.action_params_json, "$.shadow_without_journal").is_not(None)
+                )
+                .order_by(Step.step_id.desc())
+                .limit(limit)
+            )
+            return list(s.exec(stmt).all())
+
+    def trade_decision_steps(self, agent_name: str, *, limit: int = 5000) -> list[Step]:
+        """The agent's newest buy/sell decisions, oldest first."""
+        with Session(self.engine) as s:
+            stmt = (
+                select(Step)
+                .join(Run, Step.run_id == Run.run_id)
+                .where(Run.agent_name == agent_name)
+                .where(Step.action_type.in_(("buy", "sell")))
+                .order_by(Step.step_id.desc())
+                .limit(limit)
+            )
+            return list(reversed(s.exec(stmt).all()))
+
+    def resolved_outcomes(self, market_addresses: list[str]) -> dict[str, int]:
+        """market_address (lowercased) -> winning outcome, for markets the chain has resolved."""
+        wanted = {m.lower() for m in market_addresses if m}
+        if not wanted:
+            return {}
+        with Session(self.engine) as s:
+            rows = s.exec(
+                select(Trade.market_address, Trade.winning_outcome_idx)
+                .where(Trade.winning_outcome_idx.is_not(None))
+                .where(func.lower(Trade.market_address).in_(wanted))
+                .distinct()
+            ).all()
+        return {addr.lower(): int(widx) for addr, widx in rows}
+
+    def mark_trades_reflected(self, trade_ids: list[int]) -> None:
+        if not trade_ids:
+            return
+        now = datetime.now(timezone.utc)
+        with Session(self.engine) as s:
+            for t in s.exec(select(Trade).where(Trade.trade_id.in_(trade_ids))).all():
+                t.reflected_at = now
+                s.add(t)
             s.commit()
 
     # -------------------------------------------------------- settlement #

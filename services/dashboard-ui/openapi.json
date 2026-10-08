@@ -153,6 +153,135 @@
         }
       }
     },
+    "/api/agents/{agent_name}/shadow": {
+      "get": {
+        "tags": [
+          "read"
+        ],
+        "summary": "Agent Shadow",
+        "description": "With-journal vs without-journal decisions on the same observations.",
+        "operationId": "agent_shadow_api_agents__agent_name__shadow_get",
+        "parameters": [
+          {
+            "name": "agent_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Agent Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShadowSummary"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agents/{agent_name}/learning": {
+      "get": {
+        "tags": [
+          "read"
+        ],
+        "summary": "Agent Learning",
+        "description": "Process metrics: official-source use, calibration, diagnosed error categories.",
+        "operationId": "agent_learning_api_agents__agent_name__learning_get",
+        "parameters": [
+          {
+            "name": "agent_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Agent Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LearningSummary"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agents/{agent_name}/journal": {
+      "get": {
+        "tags": [
+          "read"
+        ],
+        "summary": "Agent Journal",
+        "description": "The journal the agent's next wake will read, resolved from its newest run's config.",
+        "operationId": "agent_journal_api_agents__agent_name__journal_get",
+        "parameters": [
+          {
+            "name": "agent_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Agent Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentJournal"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/runs": {
       "get": {
         "tags": [
@@ -2263,6 +2392,61 @@
         ],
         "title": "AgentBookSummary"
       },
+      "AgentJournal": {
+        "properties": {
+          "agent_name": {
+            "type": "string",
+            "title": "Agent Name"
+          },
+          "memory_enabled": {
+            "type": "boolean",
+            "title": "Memory Enabled"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "max_chars": {
+            "type": "integer",
+            "title": "Max Chars"
+          },
+          "reflected_trades": {
+            "type": "integer",
+            "title": "Reflected Trades"
+          },
+          "waiting_trades": {
+            "type": "integer",
+            "title": "Waiting Trades"
+          },
+          "batch_size": {
+            "type": "integer",
+            "title": "Batch Size"
+          }
+        },
+        "type": "object",
+        "required": [
+          "agent_name",
+          "memory_enabled",
+          "text",
+          "max_chars",
+          "reflected_trades",
+          "waiting_trades",
+          "batch_size"
+        ],
+        "title": "AgentJournal",
+        "description": "The agent's curated lessons (what its next wake reads) and how far reflection\nhas caught up with its resolved trades."
+      },
       "ArchetypesResponse": {
         "properties": {
           "archetypes": {
@@ -2823,6 +3007,79 @@
         ],
         "title": "DeleteResponse"
       },
+      "DiagnosisRow": {
+        "properties": {
+          "reflected_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reflected At"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          },
+          "won": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Won"
+          },
+          "pnl_usdc": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnl Usdc"
+          },
+          "official_source_used": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Official Source Used"
+          }
+        },
+        "type": "object",
+        "required": [
+          "category"
+        ],
+        "title": "DiagnosisRow"
+      },
       "EquityPoint": {
         "properties": {
           "index": {
@@ -3207,6 +3464,108 @@
           "config"
         ],
         "title": "LaunchRunRequest"
+      },
+      "LearningSummary": {
+        "properties": {
+          "agent_name": {
+            "type": "string",
+            "title": "Agent Name"
+          },
+          "decisions": {
+            "type": "integer",
+            "title": "Decisions"
+          },
+          "with_sources": {
+            "type": "integer",
+            "title": "With Sources"
+          },
+          "official_used": {
+            "type": "integer",
+            "title": "Official Used"
+          },
+          "official_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Official Rate"
+          },
+          "resolved": {
+            "type": "integer",
+            "title": "Resolved"
+          },
+          "brier": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brier"
+          },
+          "diagnosed": {
+            "type": "integer",
+            "title": "Diagnosed"
+          },
+          "mistakes": {
+            "type": "integer",
+            "title": "Mistakes"
+          },
+          "repeat_mistakes": {
+            "type": "integer",
+            "title": "Repeat Mistakes"
+          },
+          "repeat_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repeat Rate"
+          },
+          "categories": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Categories"
+          },
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/WeekStats"
+            },
+            "type": "array",
+            "title": "Weeks"
+          },
+          "recent": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosisRow"
+            },
+            "type": "array",
+            "title": "Recent"
+          }
+        },
+        "type": "object",
+        "required": [
+          "agent_name",
+          "decisions",
+          "with_sources",
+          "official_used",
+          "resolved",
+          "diagnosed",
+          "mistakes",
+          "repeat_mistakes"
+        ],
+        "title": "LearningSummary"
       },
       "LibraryConfig": {
         "properties": {
@@ -4017,6 +4376,213 @@
         "title": "SettlementStatus",
         "description": "What the standing poll is waiting on, for the dashboard's settlement panel."
       },
+      "ShadowRow": {
+        "properties": {
+          "step_id": {
+            "type": "integer",
+            "title": "Step Id"
+          },
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "timestamp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timestamp"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "with_journal": {
+            "type": "string",
+            "title": "With Journal"
+          },
+          "without_journal": {
+            "type": "string",
+            "title": "Without Journal"
+          },
+          "with_pnl_usdc": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "With Pnl Usdc"
+          },
+          "without_pnl_usdc": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Without Pnl Usdc"
+          }
+        },
+        "type": "object",
+        "required": [
+          "step_id",
+          "run_id",
+          "kind",
+          "with_journal",
+          "without_journal"
+        ],
+        "title": "ShadowRow"
+      },
+      "ShadowSummary": {
+        "properties": {
+          "agent_name": {
+            "type": "string",
+            "title": "Agent Name"
+          },
+          "compared": {
+            "type": "integer",
+            "title": "Compared"
+          },
+          "errors": {
+            "type": "integer",
+            "title": "Errors"
+          },
+          "same": {
+            "type": "integer",
+            "title": "Same"
+          },
+          "different_trade": {
+            "type": "integer",
+            "title": "Different Trade"
+          },
+          "memory_only_traded": {
+            "type": "integer",
+            "title": "Memory Only Traded"
+          },
+          "shadow_only_traded": {
+            "type": "integer",
+            "title": "Shadow Only Traded"
+          },
+          "scored": {
+            "type": "integer",
+            "title": "Scored"
+          },
+          "with_pnl_usdc": {
+            "type": "number",
+            "title": "With Pnl Usdc"
+          },
+          "without_pnl_usdc": {
+            "type": "number",
+            "title": "Without Pnl Usdc"
+          },
+          "paired_brier_n": {
+            "type": "integer",
+            "title": "Paired Brier N"
+          },
+          "with_brier": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "With Brier"
+          },
+          "without_brier": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Without Brier"
+          },
+          "shadow_tokens": {
+            "type": "integer",
+            "title": "Shadow Tokens"
+          },
+          "noise_compared": {
+            "type": "integer",
+            "title": "Noise Compared",
+            "default": 0
+          },
+          "noise_disagreed": {
+            "type": "integer",
+            "title": "Noise Disagreed",
+            "default": 0
+          },
+          "disagree_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disagree Rate"
+          },
+          "noise_disagree_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Noise Disagree Rate"
+          },
+          "net_effect_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Effect Rate"
+          },
+          "disagreements": {
+            "items": {
+              "$ref": "#/components/schemas/ShadowRow"
+            },
+            "type": "array",
+            "title": "Disagreements"
+          }
+        },
+        "type": "object",
+        "required": [
+          "agent_name",
+          "compared",
+          "errors",
+          "same",
+          "different_trade",
+          "memory_only_traded",
+          "shadow_only_traded",
+          "scored",
+          "with_pnl_usdc",
+          "without_pnl_usdc",
+          "paired_brier_n",
+          "shadow_tokens",
+          "disagreements"
+        ],
+        "title": "ShadowSummary"
+      },
       "SidecarStartRequest": {
         "properties": {
           "allow_trades": {
@@ -4459,6 +5025,57 @@
           "running"
         ],
         "title": "WatchStatus"
+      },
+      "WeekStats": {
+        "properties": {
+          "week": {
+            "type": "string",
+            "title": "Week"
+          },
+          "decisions": {
+            "type": "integer",
+            "title": "Decisions",
+            "default": 0
+          },
+          "with_sources": {
+            "type": "integer",
+            "title": "With Sources",
+            "default": 0
+          },
+          "official_used": {
+            "type": "integer",
+            "title": "Official Used",
+            "default": 0
+          },
+          "resolved": {
+            "type": "integer",
+            "title": "Resolved",
+            "default": 0
+          },
+          "brier": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brier"
+          },
+          "categories": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Categories"
+          }
+        },
+        "type": "object",
+        "required": [
+          "week"
+        ],
+        "title": "WeekStats"
       }
     }
   }

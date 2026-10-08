@@ -1,8 +1,10 @@
 import itertools
 import logging
+import random
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
@@ -23,7 +25,7 @@ from harness.metrics import (
     reconstruct_portfolio_state,
 )
 from harness.scaffolds import get_scaffold
-from harness.scaffolds.base import Scaffold
+from harness.scaffolds.base import Scaffold, sanitize_rules
 from harness.store.repository import Repository
 
 """
@@ -117,6 +119,34 @@ def _merge_usage(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
         else:
             out.setdefault(k, v)
     return out
+
+
+_SHADOW_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="shadow")
+
+
+def _shadow_decision(
+    scaffold: Scaffold, llm: LLMClient, prompt: Any, think_kw: dict[str, Any]
+) -> dict[str, Any]:
+    """The decision the same prompt gets without the journal. Recorded, never executed;
+    a failure here must not affect the real decision."""
+    t0 = time.monotonic()
+    try:
+        d, _raw, usage, _retried, _first = _think(
+            scaffold, llm, prompt.system, prompt.user, **think_kw
+        )
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"{type(e).__name__}: {e}"}
+    return {
+        "action": d.action,
+        "market_address": d.market_address,
+        "outcome_idx": d.outcome_idx,
+        "size_usdc": d.size_usdc,
+        "estimates": d.estimates,
+        "reasoning": d.reasoning,
+        "official_source_checked": d.official_source_checked,
+        "usage": usage,
+        "latency_ms": int((time.monotonic() - t0) * 1000),
+    }
 
 
 def _think(
@@ -390,19 +420,34 @@ def run(
 
                 # THINK
                 prompt = scaffold.build_prompt(observation)
+                think_kw: dict[str, Any] = dict(
+                    model_identifier=model_identifier,
+                    temperature=config.model.temperature,
+                    max_tokens=config.model.max_tokens,
+                    web_search=config.model.web_search,
+                    web_search_max_results=config.model.web_search_max_results,
+                    web_search_max_total_results=config.model.web_search_max_total_results,
+                )
+                shadow_future = noise_future = None
+                if (
+                    config.memory.enabled
+                    and config.memory.shadow_without_journal
+                    and journal_text.strip()
+                ):
+                    shadow_prompt = scaffold.build_prompt({**observation, "journal": ""})
+                    shadow_future = _SHADOW_POOL.submit(
+                        _shadow_decision, scaffold, llm, shadow_prompt, think_kw
+                    )
+                    # A second no-journal answer on some steps: how often two answers to
+                    # the identical prompt disagree by chance (the comparison's noise floor).
+                    if random.random() < config.memory.shadow_noise_rate:
+                        noise_future = _SHADOW_POOL.submit(
+                            _shadow_decision, scaffold, llm, shadow_prompt, think_kw
+                        )
                 t0 = time.monotonic()
                 try:
                     decision, raw_text, usage, retried, first_parse_raw = _think(
-                        scaffold,
-                        llm,
-                        prompt.system,
-                        prompt.user,
-                        model_identifier=model_identifier,
-                        temperature=config.model.temperature,
-                        max_tokens=config.model.max_tokens,
-                        web_search=config.model.web_search,
-                        web_search_max_results=config.model.web_search_max_results,
-                        web_search_max_total_results=config.model.web_search_max_total_results,
+                        scaffold, llm, prompt.system, prompt.user, **think_kw
                     )
                 except LLMAuthError:
                     raise
@@ -415,6 +460,8 @@ def run(
                     notes.append(f"step {step_idx}: LLM call failed — stopping early ({e})")
                     break
                 latency_ms = int((time.monotonic() - t0) * 1000)
+                shadow = shadow_future.result() if shadow_future is not None else None
+                noise = noise_future.result() if noise_future is not None else None
 
                 # A stop requested while the model was thinking (which can take minutes
                 # with web search) must win over the decision it produced — never place
@@ -433,9 +480,17 @@ def run(
                     "reasoning": decision.reasoning,
                     # Persisted for Brier / calibration
                     "estimates": decision.estimates,
+                    "evidence": (
+                        [e.model_dump() for e in decision.evidence] if decision.evidence else None
+                    ),
+                    "official_source_checked": decision.official_source_checked,
                     "retried_parse": retried,
                     "first_parse_attempt_raw": first_parse_raw,
                 }
+                if shadow is not None:
+                    action_params["shadow_without_journal"] = shadow
+                if noise is not None:
+                    action_params["shadow_noise"] = noise
                 action_result: dict[str, Any] = {}
                 tx_hash: Optional[str] = None
                 trade_row: Optional[dict[str, Any]] = None
@@ -1027,7 +1082,9 @@ def _build_observation(
                 "outcomes": m.outcomes,
                 "implied_probabilities": m.implied_probabilities,
                 "spot_prices": m.spot_prices,
-                "prompt_context": m.prompt_context,
+                "resolves_at": m.resolves_at,
+                "data_sources": m.data_sources,
+                "resolution_rules": sanitize_rules(m.prompt_context) or None,
                 "position": positions or None,
                 "buy_allowed": buy_allowed,
                 "buy_block_reason": buy_block_reason,

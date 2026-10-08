@@ -48,6 +48,7 @@ interface FormState {
   mainnetAck: boolean;   // acknowledge REAL-money trading (required for mainnet live)
   cadence: string;       // "one-shot" | "continuous"
   memory: boolean;       // learn from settled trades (reflection)
+  memoryShadow: boolean; // also ask without the journal each decision (recorded, not executed)
   webSearch: boolean;    // let the model use web search when recent news is relevant
   /** Results per OpenRouter web_search call (1–25). */
   webSearchMaxResults: number;
@@ -81,7 +82,8 @@ const DEFAULTS: FormState = {
   mode: "paper",
   mainnetAck: false,
   cadence: "one-shot",
-  memory: true,
+  memory: false,
+  memoryShadow: false,
   webSearch: true,
   webSearchMaxResults: 5,
   webSearchMaxTotalResults: 10,
@@ -164,7 +166,7 @@ function buildConfig(f: FormState): Record<string, unknown> {
     },
     paper: { starting_cash_usdc: f.startingCash },
     logging: { backend: "sqlite", sqlite_path: "./data/batch.db", export_jsonl: false, tags: [] },
-    memory: { enabled: f.memory },
+    memory: { enabled: f.memory, shadow_without_journal: f.memory && f.memoryShadow },
     // Watch cadence only matters for continuous launches; omit it otherwise so
     // one-shot configs keep the defaults.
     ...(f.cadence === "continuous"
@@ -269,7 +271,8 @@ function formFromConfig(c: any): FormState {
     mode: c?.mode ?? "paper",
     mainnetAck: !!c?.mainnet_ack,
     cadence: "one-shot",
-    memory: mem?.enabled !== false,
+    memory: mem?.enabled === true,
+    memoryShadow: mem?.shadow_without_journal === true,
     webSearch: m?.web_search !== false,
     webSearchMaxResults: asNum(m?.web_search_max_results, DEFAULTS.webSearchMaxResults),
     webSearchMaxTotalResults: asNum(
@@ -355,7 +358,6 @@ export function ConfigureLaunch() {
   const [advanced, setAdvanced] = useState(false);
   const [lastLaunched, setLastLaunched] = useState<string | null>(readLaunchedSig);
   const [relaunching, setRelaunching] = useState(false);
-
   // Edit-from-library: ?load=<name>&dir=<dir> prefills the form.
   const [params] = useSearchParams();
   const loadName = params.get("load");
@@ -755,25 +757,54 @@ export function ConfigureLaunch() {
           onClick={() => setAdvanced((a) => !a)}
         >
           {advanced ? "▾" : "▸"} Advanced settings
-          {advanced ? "" : " — model, tuning & finer risk caps (optional)"}
+          {advanced ? "" : " — model, tuning, memory (experimental) & finer risk caps (optional)"}
         </button>
 
         {advanced ? (
           <div className="form-grid">
             <div className="field">
-              <label>Memory (learn from settled trades)</label>
+              <label>
+                Memory <span className="badge badge-muted">experimental</span>
+              </label>
               <select
                 value={f.memory ? "on" : "off"}
                 onChange={(e) => set("memory", e.target.value === "on")}
               >
-                <option value="on">on — reflect + use the journal</option>
-                <option value="off">off — no learning</option>
+                <option value="off">off — no learning (default)</option>
+                <option value="on">on — reflect on resolved bets + read the journal</option>
               </select>
               <FieldHint>
-                When on, resolved bets update a short journal that is injected into later
-                prompts, so the agent's priors improve from real outcomes.
+                Experimental, opt-in. When on, each resolved market is reviewed as a case file
+                (its settlement rules and official sources vs the evidence the agent used) and
+                the lessons go into a short journal that every later decision reads.{" "}
+                <b>Costs more:</b> one extra model call per wake whenever markets have resolved
+                (up to 20 markets, and it may web-search the official sources), and every
+                decision prompt grows by up to ~4,000 characters. Whether it improves results
+                isn't proven yet.
               </FieldHint>
             </div>
+            {f.memory ? (
+              <div className="field">
+                <label>
+                  Memory comparison <span className="badge badge-muted">experimental</span>
+                </label>
+                <select
+                  value={f.memoryShadow ? "on" : "off"}
+                  onChange={(e) => set("memoryShadow", e.target.value === "on")}
+                >
+                  <option value="off">off (default)</option>
+                  <option value="on">on — also ask without the journal, same moment</option>
+                </select>
+                <FieldHint>
+                  Each decision is asked twice on the identical market snapshot: once with the
+                  journal (this one trades) and once without (recorded, never traded). The run
+                  page then shows where they disagreed and how each would have scored.{" "}
+                  <b>Roughly doubles decision cost</b> once a journal exists, plus a second
+                  no-journal answer on about 1 in 5 decisions to measure how often answers differ
+                  by chance alone.
+                </FieldHint>
+              </div>
+            ) : null}
             <div className="field">
               <label>Web search</label>
               <select

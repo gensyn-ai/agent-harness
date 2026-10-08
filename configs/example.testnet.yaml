@@ -55,7 +55,7 @@ logging:
 # Reflection runs before each run (and on `harness reflect`), but only makes an LLM
 # call when a significant past trade has newly resolved.
 memory:
-  enabled: true                            # default on; set false to disable learning
+  enabled: false                           # experimental, off by default; true costs extra LLM calls
   journal_path: null                       # null -> data/journal/<agent_name>.journal.md
   min_trade_usdc: 0.0                       # "significant": only reflect on fills >= this
   max_chars: 4000                          # bound the journal (curated/pruned, like a playbook)

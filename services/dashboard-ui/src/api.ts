@@ -1,5 +1,8 @@
 import type {
   ActivityEvent,
+  AgentJournal,
+  ShadowSummary,
+  LearningSummary,
   ArchetypesResponse,
   PromptArchetype,
   PromptArchetypeInput,
@@ -94,6 +97,12 @@ export const api = {
   configs: () => http<ConfigSummary[]>("/configs"),
   configHistory: (configHash: string) =>
     http<ConfigHistory>(`/configs/${encodeURIComponent(configHash)}/history`),
+  agentJournal: (agentName: string) =>
+    http<AgentJournal>(`/agents/${encodeURIComponent(agentName)}/journal`),
+  agentShadow: (agentName: string) =>
+    http<ShadowSummary>(`/agents/${encodeURIComponent(agentName)}/shadow`),
+  agentLearning: (agentName: string) =>
+    http<LearningSummary>(`/agents/${encodeURIComponent(agentName)}/learning`),
   runs: () => http<RunSummary[]>("/runs"),
   activity: (limit = 80) => http<ActivityEvent[]>(`/activity?limit=${limit}`),
   run: (id: string) => http<Trajectory>(`/runs/${id}`),

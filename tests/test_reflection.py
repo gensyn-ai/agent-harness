@@ -22,6 +22,7 @@ def _cfg(tmp_path, **mem):
     cfg = load_config(EXAMPLE)
     cfg.model.model_identifier = "test/model"
     cfg.memory.journal_path = str(tmp_path / "agent.journal.md")
+    cfg.memory.enabled = True
     for k, v in mem.items():
         setattr(cfg.memory, k, v)
     return cfg
@@ -159,6 +160,82 @@ def test_below_significance_threshold_settles_but_does_not_reflect(tmp_path):
     assert out.reflected == 0
     assert llm.calls == []             # but no curation call
     assert repo.get_agent_trades(cfg.agent.name, settled=True)[0].won is True
+
+
+def test_trade_settled_elsewhere_still_reaches_the_journal(tmp_path):
+    """The dashboard loop, daemon, or run page often settles a trade before the agent's
+    next wake. Reflection must still learn from it."""
+    cfg = _cfg(tmp_path)
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+    _seed_filled_trade(repo, cfg, reasoning="bet the favourite")
+    _resolve(client, MARKET, 1)
+    assert len(reflection.settle_trades(repo, client, cfg.agent.name)) == 1  # someone else settled it
+
+    llm = MockLLMClient(responses=["# Journal\n- Favourites lose too."])
+    out = reflection.reflect(cfg, client=client, llm=llm, repo=repo)
+    assert out.settled == 0 and out.reflected == 1 and out.called_llm is True
+    _, user = llm.calls[0]
+    assert "bet the favourite" in user and "LOST" in user
+    assert repo.count_reflection_queue(cfg.agent.name) == (1, 0)
+
+
+def _add_market(client, market):
+    client._markets[market] = client._markets[MARKET].model_copy(update={"id": market})
+
+
+def test_backlog_drains_one_batch_of_markets_per_wake_without_repeats(tmp_path):
+    cfg = _cfg(tmp_path, max_trades_per_reflection=2)  # cap = markets (cases) per wake
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+    markets = [f"0x{str(i) * 40}" for i in range(3, 8)]
+    for i, m in enumerate(markets):
+        _add_market(client, m)
+        _seed_filled_trade(repo, cfg, market=m, reasoning=f"reason-{i}")
+        _resolve(client, m, 0)
+    llm = MockLLMClient(responses=["# J1", "# J2", "# J3", "# unused"])
+
+    reflected = [reflection.reflect(cfg, client=client, llm=llm, repo=repo).reflected for _ in range(4)]
+    assert reflected == [2, 2, 1, 0]
+    assert len(llm.calls) == 3
+    seen = [r for _, user in llm.calls for r in (f"reason-{i}" for i in range(5)) if r in user]
+    assert sorted(seen) == [f"reason-{i}" for i in range(5)]  # each market exactly once
+
+
+def test_repeat_buys_of_one_market_are_one_case(tmp_path):
+    cfg = _cfg(tmp_path)
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+    for _ in range(3):
+        _seed_filled_trade(repo, cfg, outcome_idx=1, fill_usdc=1.0)
+    _resolve(client, MARKET, 0)
+    llm = MockLLMClient(responses=["# J"])
+    out = reflection.reflect(cfg, client=client, llm=llm, repo=repo)
+    _, user = llm.calls[0]
+    assert out.reflected == 3
+    assert user.count("CASE ") == 1 and "3 buy(s)" in user and "P&L -3.00" in user
+
+
+def test_empty_curation_keeps_trades_queued(tmp_path):
+    cfg = _cfg(tmp_path)
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+    _seed_filled_trade(repo, cfg)
+    _resolve(client, MARKET, 0)
+    reflection.reflect(cfg, client=client, llm=MockLLMClient(responses=["   "]), repo=repo)
+    assert repo.count_reflection_queue(cfg.agent.name) == (0, 1)
+
+
+def test_long_rationale_is_capped_in_the_reflection_prompt(tmp_path):
+    cfg = _cfg(tmp_path)
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+    _seed_filled_trade(repo, cfg, reasoning="x" * 5000)
+    _resolve(client, MARKET, 0)
+    llm = MockLLMClient(responses=["# J"])
+    reflection.reflect(cfg, client=client, llm=llm, repo=repo)
+    _, user = llm.calls[0]
+    assert "x" * 800 + "…" in user and "x" * 801 not in user
 
 
 # prompt injection

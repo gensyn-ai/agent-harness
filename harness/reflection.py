@@ -1,12 +1,15 @@
+import json
 import re
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
+from harness.case_files import CaseFile, build_case_files, render_case
 from harness.config import HarnessConfig
-from harness.delphi.client import DelphiClientProtocol, HttpDelphiClient
-from harness.llm.base import LLMClient
-from harness.store.models import Step, Trade
+from harness.delphi.client import DelphiClientProtocol, DelphiError, HttpDelphiClient
+from harness.llm.base import LLMClient, extract_json_object
+from harness.store.models import Trade
 from harness.store.repository import Repository
 
 """
@@ -37,10 +40,15 @@ def _safe_name(agent_name: str) -> str:
 
 def journal_path(config: HarnessConfig) -> Path:
     """Resolve the journal path: config override, else <db dir>/journal/<agent>.journal.md."""
-    if config.memory.journal_path:
-        return Path(config.memory.journal_path)
-    data_dir = Path(config.logging.sqlite_path).parent
-    return data_dir / "journal" / f"{_safe_name(config.agent.name)}.journal.md"
+    return journal_path_for(
+        config.agent.name, config.memory.journal_path, config.logging.sqlite_path
+    )
+
+
+def journal_path_for(agent_name: str, override: Optional[str], sqlite_path: str) -> Path:
+    if override:
+        return Path(override)
+    return Path(sqlite_path).parent / "journal" / f"{_safe_name(agent_name)}.journal.md"
 
 
 def load_journal(config: HarnessConfig) -> str:
@@ -157,44 +165,110 @@ def settle_all_agents(repo: Repository, client: DelphiClientProtocol) -> dict[st
 
 
 # Reflection
+CATEGORIES = (
+    "wrong_source",     # used a source or instrument other than what settles the market
+    "stale_data",       # right source, but the figure was out of date for the window
+    "misread_rules",    # misunderstood what the settlement rules count
+    "miscalibrated",    # sound inputs, but the probability estimate was badly off
+    "sizing",           # direction defensible, size or repeated adds were not
+    "timing",           # traded too early/late relative to when the figure is fixed
+    "sound_unlucky",    # good process, lost anyway: NOT a lesson
+    "sound_correct",    # good process, won
+    "lucky_win",        # won despite a flawed process: a warning, not a pattern to repeat
+)
+
 REFLECTION_SYSTEM = """You are the keeper of a prediction-market trading agent's journal.
-You maintain a SMALL, curated set of durable, high-signal lessons and priors that improve future
-bets — like a concise playbook, NOT an append-only diary.
+You maintain a SMALL, curated playbook of durable, high-signal lessons that improve future
+bets, NOT an append-only diary.
 
-You are given the CURRENT journal and a batch of recently SETTLED trades: what the agent bet, the
-reasoning it gave, and whether it won or lost with realized P&L. Produce the UPDATED journal.
+You are given the CURRENT journal and CASE FILES for markets that have now resolved. Each case
+shows how the market settles (rules, official data sources), what the agent bet and paid, its
+own probability estimate, the evidence and web pages it relied on and when, and the result.
 
-Rules:
-- Integrate the new evidence into existing lessons: merge, replace, strengthen, or weaken them.
-- Remove stale, redundant, low-value, or contradicted lessons.
-- Prefer specific, actionable priors: probability biases by category, edge calibration, sizing
-  discipline, market types to favor or avoid.
-- Keep it tight — under about {max_chars} characters. Quality over quantity.
-- Output ONLY the Markdown journal. No preamble, no code fences, no commentary."""
+First grade the PROCESS behind each case, not just the result:
+- Compare the agent's evidence with the settlement rules and official data sources. Did it use
+  the governing source and instrument (same contract, venue, time window)? Was the figure
+  current? Did it read the rules correctly? Was its probability reasonable given the market's?
+- A loss with sound process is NOT a lesson. A win with a flawed process is a warning.
+- Pick exactly one category per case: {categories}.
+
+Then update the journal:
+- Prefer procedures over opinions: "Before betting X-type markets, do Y" (e.g. "for Yahoo
+  futures-close markets, quote the named contract on Yahoo, not spot gold from news sites").
+- Merge, strengthen, weaken, or remove lessons as the new cases warrant; drop stale ones.
+- Keep it under about {max_chars} characters.
+{web_search_note}
+Respond with ONLY this JSON object, no prose and no code fences:
+{{"cases": [{{"case": <case number>, "category": "<one category>", "note": "<one line: what went right or wrong and why>"}}],
+ "journal": "<the full updated journal as Markdown>"}}"""
+
+_WEB_SEARCH_NOTE = (
+    "\nYou may web-search a case's official data sources to find the figure that actually "
+    "settled it (e.g. the official close) and compare it with what the agent believed.\n"
+)
 
 
-def _reasoning_for(trade: Trade, steps: dict[int, Step]) -> str:
-    step = steps.get(trade.step_id) if trade.step_id is not None else None
-    params = (step.action_params_json or {}) if step else {}
-    return (params.get("reasoning") or "").strip() or "(no recorded reasoning)"
+@dataclass
+class Diagnosis:
+    case: CaseFile
+    category: str
+    note: str
 
 
-def _summaries(trades: list[Trade], steps: dict[int, Step]) -> str:
-    lines: list[str] = []
-    for t in trades:
-        pnl = round((t.payout_usdc or 0.0) - (t.fill_usdc or 0.0), 6)
-        if t.winning_outcome_idx is None:
-            result = "EXITED (sold before the market resolved)"
-        else:
-            result = "WON" if t.won else "LOST"
-        question = t.market_question or t.market_address
-        label = f' "{t.outcome_label}"' if t.outcome_label else ""
-        lines.append(
-            f'- "{question}" | bet outcome {t.outcome_idx}{label} '
-            f"for {t.fill_usdc:.4f} USDC | reasoning: {_reasoning_for(t, steps)} "
-            f"| result: {result}, realized_pnl={pnl} USDC"
-        )
-    return "\n".join(lines)
+def cases_path_for(agent_name: str, override: Optional[str], sqlite_path: str) -> Path:
+    """Per-case diagnoses log, next to the journal."""
+    j = journal_path_for(agent_name, override, sqlite_path)
+    return j.with_name(j.name.removesuffix(".md").removesuffix(".journal") + ".cases.jsonl")
+
+
+def cases_path(config: HarnessConfig) -> Path:
+    return cases_path_for(config.agent.name, config.memory.journal_path, config.logging.sqlite_path)
+
+
+def load_diagnoses(path: Path) -> list[dict[str, Any]]:
+    try:
+        lines = path.read_text().splitlines()
+    except FileNotFoundError:
+        return []
+    out: list[dict[str, Any]] = []
+    for line in lines:
+        try:
+            out.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return out
+
+
+def _append_diagnoses(config: HarnessConfig, diagnoses: list[Diagnosis]) -> None:
+    if not diagnoses:
+        return
+    p = cases_path(config)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    now = datetime.now(timezone.utc).isoformat()
+    with p.open("a") as f:
+        for d in diagnoses:
+            c = d.case
+            f.write(
+                json.dumps(
+                    {
+                        "reflected_at": now,
+                        "market_address": c.market_address,
+                        "question": c.question,
+                        "category": d.category,
+                        "note": d.note,
+                        "won": c.won,
+                        "pnl_usdc": c.pnl_usdc,
+                        "cost_usdc": c.total_cost_usdc,
+                        "brier": c.brier,
+                        "official_source_used": c.official_source_used,
+                        "official_source_claimed": c.official_source_claimed,
+                        "has_data_sources": bool(c.data_sources),
+                        "first_trade_at": c.trades[0].created_at if c.trades else None,
+                        "trade_ids": c.trade_ids,
+                    }
+                )
+                + "\n"
+            )
 
 
 def _clean(text: str) -> str:
@@ -206,6 +280,29 @@ def _clean(text: str) -> str:
     return t
 
 
+def parse_reflection(text: str, cases: list[CaseFile]) -> tuple[Optional[str], list[Diagnosis]]:
+    """(journal, diagnoses) from the reflection output. JSON is expected; plain Markdown is
+    accepted as the journal alone. Broken JSON yields no journal, so the cases stay queued."""
+    obj = extract_json_object(text)
+    if isinstance(obj, dict) and isinstance(obj.get("journal"), str):
+        diagnoses: list[Diagnosis] = []
+        for item in obj.get("cases") or []:
+            if not isinstance(item, dict):
+                continue
+            try:
+                n = int(item.get("case"))
+            except (TypeError, ValueError):
+                continue
+            category = str(item.get("category") or "").strip().lower()
+            if 1 <= n <= len(cases) and category in CATEGORIES:
+                diagnoses.append(Diagnosis(cases[n - 1], category, str(item.get("note") or "")[:400]))
+        return _clean(obj["journal"]), diagnoses
+    cleaned = _clean(text)
+    if not cleaned or cleaned.startswith("{"):
+        return None, []
+    return cleaned, []
+
+
 def reflect(
     config: HarnessConfig,
     *,
@@ -213,8 +310,10 @@ def reflect(
     llm: Optional[LLMClient] = None,
     repo: Optional[Repository] = None,
 ) -> ReflectionOutcome:
-    """Settle the agent's past bets and, if any significant trade newly resolved,
-    make ONE LLM call to curate the journal. Cheap (reads only) when nothing settled."""
+    """Settle the agent's past bets, then make ONE LLM call that reviews the oldest resolved,
+    unreflected markets as case files and folds them into the journal. Trades settled
+    elsewhere (dashboard loop, daemon, run page) still queue here; a backlog drains one batch
+    of markets per wake. Cheap (reads only) when the queue is empty."""
     owns_client = client is None
     if client is None:
         client = HttpDelphiClient()
@@ -224,10 +323,14 @@ def reflect(
 
         newly = settle_trades(repo, client, config.agent.name)
 
-        significant = [
-            t for t in newly if (t.fill_usdc or 0.0) >= config.memory.min_trade_usdc
-        ][: config.memory.max_trades_per_reflection]
-        if not significant:
+        cases = build_case_files(
+            repo,
+            config.agent.name,
+            client=client,
+            min_fill_usdc=config.memory.min_trade_usdc,
+            max_cases=config.memory.max_trades_per_reflection,
+        )
+        if not cases:
             # Nothing new to learn from — cheap reads only, no LLM/API key needed.
             return ReflectionOutcome(len(newly), 0, called_llm=False, journal=None)
 
@@ -236,28 +339,45 @@ def reflect(
 
             llm = OpenRouterClient(api_key_env=config.model.api_key_env)
 
+        web = config.memory.reflection_web_search
         old = load_journal(config)
-        steps = repo.get_steps_by_ids([t.step_id for t in significant])
-        system = REFLECTION_SYSTEM.format(max_chars=config.memory.max_chars)
+        system = REFLECTION_SYSTEM.format(
+            categories=", ".join(CATEGORIES),
+            max_chars=config.memory.max_chars,
+            web_search_note=_WEB_SEARCH_NOTE if web else "",
+        )
         user = (
             "CURRENT JOURNAL:\n"
             + (old if old.strip() else "(empty — start one)")
-            + "\n\nNEWLY SETTLED TRADES:\n"
-            + _summaries(significant, steps)
-            + "\n\nRewrite the journal. Output ONLY the Markdown."
+            + "\n\nRESOLVED CASES:\n\n"
+            + "\n\n".join(render_case(i + 1, c) for i, c in enumerate(cases))
+            + "\n\nGrade each case, then rewrite the journal. Output ONLY the JSON object."
         )
+        kw: dict[str, Any] = {}
+        if web:
+            kw = {
+                "web_search": True,
+                "web_search_max_results": config.model.web_search_max_results,
+                "web_search_max_total_results": config.model.web_search_max_total_results,
+            }
         result = llm.complete(
             system,
             user,
             model_identifier=config.model.resolve_model_identifier(),
             temperature=config.model.temperature,
             max_tokens=config.model.max_tokens,
+            **kw,
         )
-        text = _clean(result.text)[: config.memory.max_chars]
+        text, diagnoses = parse_reflection(result.text, cases)
         journal = None
-        if text.strip():  # keep the old journal if the model returned nothing usable
-            journal = str(_write_journal(config, text))
-        return ReflectionOutcome(len(newly), len(significant), called_llm=True, journal=journal)
+        trade_ids = [i for c in cases for i in c.trade_ids if i]
+        if text and text.strip():  # keep the old journal (and the queue) if nothing usable came back
+            journal = str(_write_journal(config, text[: config.memory.max_chars]))
+            _append_diagnoses(config, diagnoses)
+            repo.mark_trades_reflected(trade_ids)
+        return ReflectionOutcome(
+            len(newly), len(trade_ids) if journal else 0, called_llm=True, journal=journal
+        )
     finally:
         if owns_client:
             client.close()

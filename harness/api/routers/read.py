@@ -1,12 +1,17 @@
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from harness import reflection
+from harness import learning, reflection, shadow
+from harness.config import MemoryCfg
+from harness.learning import LearningSummary
+from harness.shadow import ShadowSummary
 from harness.aggregation import ConfigSummary, history_for_config, summarize_by_config
 from harness.api.deps import Settings, get_repo, get_settings
 from harness.api.schemas import (
     ActivityEvent,
+    AgentJournal,
     ConfigHistory,
     HealthInfo,
     RunSummary,
@@ -82,6 +87,62 @@ def config_history(
             for step, run in payload["steps"]
         ],
         step_count=payload["step_count"],
+    )
+
+
+@router.get("/agents/{agent_name}/shadow", response_model=ShadowSummary)
+def agent_shadow(agent_name: str, repo: Repository = Depends(get_repo)) -> ShadowSummary:
+    """With-journal vs without-journal decisions on the same observations."""
+    return shadow.summarize(repo, agent_name)
+
+
+def _agent_memory(agent_name: str, repo: Repository, settings: Settings) -> tuple[dict, str]:
+    """(memory settings, sqlite path) from the agent's newest run; 404 if it never ran."""
+    latest = next((r for r in repo.list_runs() if r.agent_name == agent_name), None)
+    if latest is None:
+        raise HTTPException(status_code=404, detail=f"no runs for agent: {agent_name}")
+    cfg = latest.config_json or {}
+    return cfg.get("memory") or {}, (cfg.get("logging") or {}).get("sqlite_path") or settings.db_path
+
+
+@router.get("/agents/{agent_name}/learning", response_model=LearningSummary)
+def agent_learning(
+    agent_name: str,
+    repo: Repository = Depends(get_repo),
+    settings: Settings = Depends(get_settings),
+) -> LearningSummary:
+    """Process metrics: official-source use, calibration, diagnosed error categories."""
+    mem, sqlite_path = _agent_memory(agent_name, repo, settings)
+    path = reflection.cases_path_for(agent_name, mem.get("journal_path"), sqlite_path)
+    return learning.summarize(repo, agent_name, path)
+
+
+@router.get("/agents/{agent_name}/journal", response_model=AgentJournal)
+def agent_journal(
+    agent_name: str,
+    repo: Repository = Depends(get_repo),
+    settings: Settings = Depends(get_settings),
+) -> AgentJournal:
+    """The journal the agent's next wake will read, resolved from its newest run's config."""
+    mem, sqlite_path = _agent_memory(agent_name, repo, settings)
+    defaults = MemoryCfg()
+    path = reflection.journal_path_for(agent_name, mem.get("journal_path"), sqlite_path)
+    try:
+        text = path.read_text()
+        updated_at = iso_utc(datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc))
+    except FileNotFoundError:
+        text, updated_at = "", None
+    min_fill = float(mem.get("min_trade_usdc", defaults.min_trade_usdc))
+    reflected, waiting = repo.count_reflection_queue(agent_name, min_fill_usdc=min_fill)
+    return AgentJournal(
+        agent_name=agent_name,
+        memory_enabled=bool(mem.get("enabled", defaults.enabled)),
+        text=text,
+        updated_at=updated_at,
+        max_chars=int(mem.get("max_chars", defaults.max_chars)),
+        reflected_trades=reflected,
+        waiting_trades=waiting,
+        batch_size=int(mem.get("max_trades_per_reflection", defaults.max_trades_per_reflection)),
     )
 
 

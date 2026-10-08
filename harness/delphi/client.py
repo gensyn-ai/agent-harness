@@ -61,7 +61,9 @@ class Market(BaseModel):
     created_at: str | None = None
     verifiable: bool | None = None
     market_url: str | None = None
-    prompt_context: str | None = None
+    prompt_context: str | None = None  # settlement rules written for the settlement judge
+    data_sources: list[str] = Field(default_factory=list)  # URLs the judge settles from
+    settled_at: str | None = None
 
     @classmethod
     def from_raw(cls, d: dict[str, Any]) -> "Market":
@@ -86,6 +88,8 @@ class Market(BaseModel):
             verifiable=d.get("verifiable"),
             market_url=d.get("marketUrl"),
             prompt_context=model_meta.get("prompt_context"),
+            data_sources=[str(s) for s in (d.get("dataSources") or []) if s],
+            settled_at=d.get("settledAt"),
         )
 
 

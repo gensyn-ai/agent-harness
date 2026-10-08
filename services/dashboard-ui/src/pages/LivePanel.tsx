@@ -569,6 +569,14 @@ function AgentsTable({
                     {stopping ? "Stopping…" : "Stop"}
                   </button>
                   {r.openRunId ? <Link to={`/runs/${r.openRunId}`}>open →</Link> : null}
+                  {r.openRunId ? (
+                    <Link
+                      to={`/runs/${r.openRunId}#journal`}
+                      title="What this agent has learned from its resolved bets"
+                    >
+                      journal
+                    </Link>
+                  ) : null}
                 </div>
               </td>
             </tr>
