@@ -106,10 +106,10 @@ decided, and why), the trades it placed, the performance **metrics**, and the **
 - **edge_threshold** — minimum edge to act (see glossary).
 - **max_trade_usdc** — the most USDC a single trade may use.
 - **max_position_per_market_usdc** — the most total USDC held in one market.
-- **max_buys** (on screen: "**Max filled buys / evaluation**") — turnover cap on filled
+- **max_buys** (on screen: "**Max buys / evaluation**") — turnover cap on filled
   buys in one `runner.run` evaluation. Continuous agents reset it on every wake. Sells do
   not consume or replenish it. Set **-1 for unlimited**. (`0` means no buys.)
-- **max_sells** (on screen: "**Max filled sells / evaluation**") — cap on filled sells in
+- **max_sells** (on screen: "**Max sells / evaluation**") — cap on filled sells in
   one evaluation. Defaults to **-1 (unlimited)** so exiting a bad position is not blocked.
   Legacy YAML `max_trades` is accepted as an alias for `max_buys`.
 - **max_open_markets** — how many distinct markets may have positive shares at once.
@@ -126,18 +126,34 @@ decided, and why), the trades it placed, the performance **metrics**, and the **
   - **order_by** — prioritize by high liquidity, most recently created, or closing soon.
   - **limit** — prompt breadth: how many markets the agent sees each decision after
     filtering and ranking. It is not a position/open-market limit.
-  - **verifiable** — default **true** (only markets with verifiable settlement). Set false for
-    legacy non-verifiable markets only, or null to include both.
+  - Agents only see markets with verifiable settlement. This isn't a dashboard setting; a
+    hand-written YAML can still set `verifiable` (false = legacy only, null = both).
 
 Size limits only **shrink** a trade to fit, never grow it. Transaction and
 open-market limits reject actions that are not permitted.
 
-## Advanced settings (model & tuning knobs)
+## Configure & Launch steps
 
-These live under "**Advanced settings**" on **Configure & Launch** (click to expand). They all
-have sensible defaults, so a beginner can ignore them.
+**Configure & Launch** is a numbered, seven-step form with a progress bar at the top; any step
+can be clicked at any time, and Back / Next move between them. Rarely-changed knobs sit under
+"**More options**" inside their step. Everything has sensible defaults.
 
-- **Max steps** (on screen: "**Max steps (−1 = unlimited)**") — how many times the agent repeats
+1. **Agent** — agent name and archetype (with "New archetype").
+2. **Network & money** — network (testnet / mainnet), mode (paper / live), paper starting cash,
+   and the real-money acknowledgement on mainnet.
+3. **Markets** — categories, keywords to prioritize, prioritize markets by, markets shown per
+   decision (what it trades).
+4. **Trading rules** — max trade, max position per market, max buys / sells per evaluation, max
+   open markets, minimum edge to trade (edge threshold); slippage under More options.
+5. **Schedule** — cadence (one-shot / continuous), max steps per evaluation, and for continuous
+   agents the re-evaluate timer and price-move trigger. Continuous agents need a finite max
+   steps and max open markets.
+6. **Model & memory** — model, web search, memory and memory comparison; temperature, max
+   tokens and web-search result limits under More options.
+7. **Review & launch** — a summary of every step with Edit links; Validate, Save to library,
+   Launch. Steps with a problem are marked ⚠ in the bar and the summary.
+
+- **Max steps** (on screen: "**Max steps / evaluation (−1 = unlimited)**") — how many times the agent repeats
   its think-and-act loop **in a single run** (default 20). Each step is one full cycle: look at the
   markets, ask the AI model for a decision, then buy, sell, or hold. So Max steps is the most "thinking
   turns" (and AI calls) one run is allowed — the agent may trade, hold, or re-examine across these
@@ -148,7 +164,7 @@ have sensible defaults, so a beginner can ignore them.
   continuous (watch) agent it caps the work done **each time it wakes**, and the agent then wakes
   again later. Raise it to let an agent reconsider more within one run; lower it to keep runs short
   and cheap.
-- **Edge threshold** — minimum edge before the agent acts (see the glossary); lower it if an agent
+- **Minimum edge to trade** (edge threshold) — minimum edge before the agent acts (see the glossary); lower it if an agent
   only ever holds.
 - **Temperature** — how much randomness/creativity the AI model uses (lower = steadier and more
   repeatable, higher = more varied).
@@ -157,9 +173,8 @@ have sensible defaults, so a beginner can ignore them.
 - **Re-evaluate every (seconds)** / **Price-move trigger** — *continuous (watch) agents only* — how
   often to wake on a timer, and how big a market price move wakes the agent early.
 
-On the main **Configure & Launch** form (not Advanced): **Categories**, **Keywords to prioritize**,
-**Prioritize markets by**, and **Markets shown per decision** control which markets enter each
-decision.
+The **Markets** step (**Categories**, **Keywords to prioritize**, **Prioritize markets by**,
+**Markets shown per decision**) controls which markets enter each decision.
 
 ## Mainnet & safety
 

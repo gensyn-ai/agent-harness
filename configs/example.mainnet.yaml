@@ -29,7 +29,6 @@ market_selection:
                                # (UI labels: Crypto/Web3, Culture, Economics, Finance, Miscellaneous, Politics, Sports, Tech)
   keywords: []
   order_by: "liquidity"
-  verifiable: true                         # true = verifiable settlement only (default)
   limit: 20
   market_ids: []
 
