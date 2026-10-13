@@ -28,7 +28,6 @@ market_selection:
                                            # (UI: Crypto/Web3, Culture, Economics, Finance, Miscellaneous, Politics, Sports, Tech)
   keywords: []                             # if set, ONLY question matches are shown (hard filter)
   order_by: "liquidity"                    # liquidity | created | closes_soon
-  verifiable: true                         # true = verifiable only (default); false = legacy only; null = both
   limit: 20                                # max markets shown to the agent per step
   market_ids: []                           # required non-empty when mode == "explicit"
 

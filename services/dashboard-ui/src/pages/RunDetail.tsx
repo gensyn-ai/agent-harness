@@ -652,13 +652,6 @@ function strList(v: unknown): string[] {
   return v.filter((x): x is string => typeof x === "string" && x.trim().length > 0);
 }
 
-function fmtVerifiable(v: unknown): string {
-  if (v === true) return "verifiable only";
-  if (v === false) return "non-verifiable only (legacy)";
-  if (v === null || v === undefined) return "all markets";
-  return String(v);
-}
-
 function fmtOrderBy(v: unknown): string {
   if (v === "created") return "most recent";
   if (v === "closes_soon") return "closing soon";
@@ -749,8 +742,6 @@ function AgentConfigSummary({ run }: { run: Trajectory["run"] }) {
           </dd>
           <dt>Prioritize by</dt>
           <dd>{fmtOrderBy(ms.order_by)}</dd>
-          <dt>Settlement</dt>
-          <dd>{fmtVerifiable(ms.verifiable)}</dd>
           <dt>Markets shown / decision</dt>
           <dd>{limit ?? "—"}</dd>
           <dt>Edge threshold</dt>
