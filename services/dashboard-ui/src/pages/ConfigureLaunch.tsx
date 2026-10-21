@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { ApiError, api, getToken, runningJobFor, setToken } from "../api";
+import { api, errStr, getToken, runningJobFor, setToken } from "../api";
 import { ErrorBox } from "../components/common";
+import { DuplicateLaunchModal, MainnetConfirmModal, launchFlash } from "../components/LaunchModals";
 import { useArchetypeEditor } from "./ArchetypeForm";
 import { useAsync } from "../hooks";
 import type { ValidateResponse } from "../types";
@@ -16,23 +17,6 @@ import {
   RulesStep,
   ScheduleStep,
 } from "./configure/steps";
-
-function errStr(e: unknown): string {
-  if (e instanceof ApiError) {
-    const d = e.detail;
-    if (Array.isArray(d)) {
-      return d
-        .map((x) =>
-          x && typeof x === "object" && "msg" in x
-            ? `${(x as { loc?: string }).loc ?? ""} ${(x as { msg?: string }).msg ?? ""}`.trim()
-            : String(x),
-        )
-        .join("; ");
-    }
-    return typeof d === "string" ? d : e.message;
-  }
-  return e instanceof Error ? e.message : String(e);
-}
 
 const REVIEW = STEPS.length - 1;
 
@@ -72,11 +56,12 @@ export function ConfigureLaunch() {
   const testnetSelectable = testnetConfigured && (!currentNetwork || currentNetwork === "testnet");
   const mainnetSelectable = mainnetConfigured && (!currentNetwork || currentNetwork === "mainnet");
   const isMainnetLive = f.network === "mainnet" && f.mode === "live";
-  const [confirmText, setConfirmText] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [relaunching, setRelaunching] = useState(false);
-  // Edit-from-library: ?load=<name>&dir=<dir> prefills the form. ?step=<n> keeps the section.
+  // Edit-from-library: ?load=<name>&dir=<dir> prefills the form. Edit & re-run from a run
+  // page: ?run=<runId> prefills it from that run's config. ?step=<n> keeps the section.
   const [params, setParams] = useSearchParams();
+  const loadRun = params.get("run");
   const loadName = params.get("load");
   const loadDir = params.get("dir") ?? undefined;
   const rawStep = Number(params.get("step") ?? 1) - 1;
@@ -108,16 +93,28 @@ export function ConfigureLaunch() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadName, loadDir]);
 
+  useEffect(() => {
+    if (!loadRun) return;
+    api.run(loadRun).then(
+      (t) => {
+        setF(formFromConfig(t.run.config_json));
+        setLoaded(true);
+        setMsg(`Loaded the config of run ${loadRun.slice(0, 8)}… — change it and launch.`);
+      },
+      (e) => setErr(errStr(e)),
+    );
+  }, [loadRun]);
+
   // With only mainnet configured, default the picker to mainnet (testnet is disabled) so the
   // form isn't pre-set to a network the operator can't run. Skip when editing a saved config;
   // the functional update leaves a non-testnet selection (incl. a later manual one) untouched.
   useEffect(() => {
-    if (loadName || !networks.data) return;
+    if (loadName || loadRun || !networks.data) return;
     if (!networks.data.testnet_configured && networks.data.mainnet_configured) {
       setF((p) => (p.network === "testnet" ? { ...p, network: "mainnet" } : p));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loadName, networks.data?.testnet_configured, networks.data?.mainnet_configured]);
+  }, [loadName, loadRun, networks.data?.testnet_configured, networks.data?.mainnet_configured]);
 
   // When the sidecar is up, pin the network to the chain it's actually on — even a loaded saved
   // config must match the running sidecar to launch, so the selector shouldn't sit on the other
@@ -165,12 +162,7 @@ export function ConfigureLaunch() {
       (r) => {
         // Hand over to Live — that's where the agent now reports, and where it's stopped.
         navigate("/live", {
-          state: {
-            flash:
-              f.cadence === "continuous"
-                ? `Launched continuous agent "${f.name}" (job ${r.job_id.slice(0, 8)}…). Stop it here when you're done.`
-                : `Launched run "${f.name}" (job ${r.job_id.slice(0, 8)}…).`,
-          },
+          state: { flash: launchFlash(f.name, f.cadence === "continuous", r.job_id) },
         });
       },
     );
@@ -180,7 +172,6 @@ export function ConfigureLaunch() {
   // confirmation. Everything else launches straight away.
   function launchOrConfirm() {
     if (isMainnetLive) {
-      setConfirmText("");
       setConfirming(true);
       return;
     }
@@ -383,72 +374,30 @@ export function ConfigureLaunch() {
       </p>
 
       {relaunching ? (
-        <div className="modal-backdrop" onClick={() => setRelaunching(false)}>
-          <div className="card modal" onClick={(e) => e.stopPropagation()}>
-            <h3>Launch another agent?</h3>
-            <p>
-              An agent named <b>{f.name}</b> is already running. Launching again starts a{" "}
-              <b>separate</b> agent under the same name — both run concurrently. Change the name
-              if you meant to launch a different one.
-            </p>
-            <div className="toolbar" style={{ marginTop: 10 }}>
-              <button className="btn" onClick={() => setRelaunching(false)}>
-                Cancel
-              </button>
-              <span className="spacer" />
-              <button
-                className="btn btn-primary"
-                disabled={busy}
-                onClick={() => {
-                  setRelaunching(false);
-                  launchOrConfirm();
-                }}
-              >
-                Launch another
-              </button>
-            </div>
-          </div>
-        </div>
+        <DuplicateLaunchModal
+          name={f.name}
+          busy={busy}
+          onCancel={() => setRelaunching(false)}
+          onConfirm={() => {
+            setRelaunching(false);
+            launchOrConfirm();
+          }}
+        />
       ) : null}
 
       {confirming ? (
-        <div className="modal-backdrop" onClick={() => setConfirming(false)}>
-          <div className="card modal" onClick={(e) => e.stopPropagation()}>
-            <h3 className="neg">⚠ Real-money mainnet trade</h3>
-            <p>
-              You are about to launch a <b>live</b> agent on <b>mainnet</b>. This trades{" "}
-              <b>REAL money</b> — up to {f.maxTradeUsdc} USDC per trade,{" "}
-              {f.maxBuys < 0 ? "unlimited" : f.maxBuys} buy(s)
-              {f.maxSells < 0 ? ", unlimited sells" : `, ${f.maxSells} sell(s)`}.
-            </p>
-            {!mainnetAllowed ? (
-              <div className="errorbox">
-                Heads up: the sidecar isn't started with <span className="mono">ALLOW_MAINNET=1</span>,
-                so trades will be rejected until it is.
-              </div>
-            ) : null}
-            <p>
-              Type <b>MAINNET</b> to confirm:
-            </p>
-            <input value={confirmText} onChange={(e) => setConfirmText(e.target.value)} autoFocus />
-            <div className="toolbar" style={{ marginTop: 10 }}>
-              <button className="btn" onClick={() => setConfirming(false)}>
-                Cancel
-              </button>
-              <span className="spacer" />
-              <button
-                className="btn btn-danger"
-                disabled={confirmText !== "MAINNET" || busy}
-                onClick={() => {
-                  setConfirming(false);
-                  doLaunch();
-                }}
-              >
-                Launch REAL-MONEY run
-              </button>
-            </div>
-          </div>
-        </div>
+        <MainnetConfirmModal
+          maxTradeUsdc={f.maxTradeUsdc}
+          maxBuys={f.maxBuys}
+          maxSells={f.maxSells}
+          mainnetAllowed={mainnetAllowed}
+          busy={busy}
+          onCancel={() => setConfirming(false)}
+          onConfirm={() => {
+            setConfirming(false);
+            doLaunch();
+          }}
+        />
       ) : null}
     </div>
   );

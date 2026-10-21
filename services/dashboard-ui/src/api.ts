@@ -64,6 +64,24 @@ export class ApiError extends Error {
   }
 }
 
+/** A readable message for a failed call, including FastAPI field errors. */
+export function errStr(e: unknown): string {
+  if (e instanceof ApiError) {
+    const d = e.detail;
+    if (Array.isArray(d)) {
+      return d
+        .map((x) =>
+          x && typeof x === "object" && "msg" in x
+            ? `${(x as { loc?: string }).loc ?? ""} ${(x as { msg?: string }).msg ?? ""}`.trim()
+            : String(x),
+        )
+        .join("; ");
+    }
+    return typeof d === "string" ? d : e.message;
+  }
+  return e instanceof Error ? e.message : String(e);
+}
+
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   const token = getToken();
