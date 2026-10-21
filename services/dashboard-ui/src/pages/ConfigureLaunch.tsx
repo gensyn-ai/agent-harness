@@ -199,7 +199,10 @@ export function ConfigureLaunch() {
       return;
     }
     // A failed jobs fetch means the server is unreachable; the launch reports that itself.
+    // Disable Launch during the fetch so a second click can't launch a duplicate.
+    setBusy(true);
     const jobs = await api.jobs().catch(() => []);
+    setBusy(false);
     if (runningJobFor(jobs, f.name)) {
       setRelaunching(true);
       return;
