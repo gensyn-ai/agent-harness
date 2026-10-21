@@ -99,7 +99,9 @@ export function RunDetail() {
 
   async function onRerunClick() {
     setRerunErr(null);
+    setRerunning(true);
     const jobs = await api.jobs().catch(() => []);
+    setRerunning(false);
     if (runningJobFor(jobs, run.agent_name)) setRerunAsk("duplicate");
     else rerunOrConfirm();
   }
@@ -155,7 +157,7 @@ export function RunDetail() {
               <button
                 className="btn"
                 disabled={rerunning}
-                title="Launch this exact config again, under the same agent name"
+                title="Launch this exact config again, under the same agent name. Runs as continuous only if the saved config has no cycle limit (watch.max_cycles null); otherwise as a single run."
                 onClick={() => void onRerunClick()}
               >
                 {rerunning ? "Launching…" : "Re-run"}
