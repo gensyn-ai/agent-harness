@@ -29,6 +29,7 @@ export interface FormState {
   mode: string;          // "paper" (simulated) | "live" (real on-chain trade)
   mainnetAck: boolean;   // acknowledge REAL-money trading (required for mainnet live)
   cadence: string;       // "one-shot" | "continuous"
+  maxCycles?: number;    // cycle limit carried over from a loaded config; unset = unbounded
   memory: boolean;       // learn from settled trades (reflection)
   memoryShadow: boolean; // also ask without the journal each decision (recorded, not executed)
   webSearch: boolean;    // let the model use web search when recent news is relevant
@@ -156,7 +157,7 @@ export function buildConfig(f: FormState): Record<string, unknown> {
             price_move_points: f.priceMovePoints,
             timer_seconds: f.timerSeconds,
             evaluate_on_start: true,
-            max_cycles: null,
+            max_cycles: f.maxCycles ?? null,
           },
         }
       : {}),
@@ -168,6 +169,12 @@ export function buildConfig(f: FormState): Record<string, unknown> {
  *  `max_cycles: null` (the server default is 24). */
 export function isContinuous(c: any): boolean {
   return c?.watch?.max_cycles === null;
+}
+
+/** Did this run come from a continuous agent? Every wake of one carries a session id, however
+ *  it was launched; the config check covers runs stored before session ids existed. */
+export function runIsContinuous(run: { session_id?: string | null; config_json?: unknown }): boolean {
+  return !!run.session_id || isContinuous(run.config_json);
 }
 
 function asNum(v: unknown, d: number): number {
@@ -208,6 +215,7 @@ export function formFromConfig(c: any): FormState {
     mode: c?.mode ?? "paper",
     mainnetAck: !!c?.mainnet_ack,
     cadence: isContinuous(c) ? "continuous" : "one-shot",
+    maxCycles: typeof w?.max_cycles === "number" ? w.max_cycles : undefined,
     memory: mem?.enabled === true,
     memoryShadow: mem?.shadow_without_journal === true,
     webSearch: m?.web_search !== false,

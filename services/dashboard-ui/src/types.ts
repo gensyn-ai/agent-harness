@@ -144,6 +144,8 @@ export interface TrajRun {
   config_json?: Record<string, unknown> | null;
   config_hash: string;
   error?: string | null;
+  /** Set on every wake of a continuous agent, null on a one-shot run. */
+  session_id?: string | null;
 }
 
 export interface Trajectory {
