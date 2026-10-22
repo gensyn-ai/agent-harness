@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -26,6 +27,7 @@ from harness.metrics import (
 )
 from harness.scaffolds import get_scaffold
 from harness.scaffolds.base import Scaffold, sanitize_rules
+from harness.settlement import market_closes_at
 from harness.store.repository import Repository
 
 """
@@ -77,7 +79,20 @@ def _market_by_id(markets: list[Market], market_id: str) -> Optional[Market]:
 
 
 def _market_is_open(market: Market) -> bool:
+    # Delphi can lag in flipping status after the close time, so check both.
+    closes_at = market_closes_at(market)
+    if closes_at is not None and closes_at <= datetime.now(timezone.utc):
+        return False
     return (market.status or "open").lower() == "open"
+
+
+def _closed_buy_message(market: Market) -> str:
+    """Readable stand-in for the raw MarketNotOpen revert."""
+    msg = f"Buy order failed at {datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC"
+    closes_at = market_closes_at(market)
+    if closes_at is None:
+        return msg + " — this market is no longer open"
+    return msg + f" — this market closed at {closes_at:%Y-%m-%d %H:%M} UTC"
 
 
 def _is_market_not_open_error(err: str | None) -> bool:
@@ -95,10 +110,10 @@ def _refresh_open_market(
         fresh = client.get_market(market.id, with_prices=True)
     except DelphiError as e:
         if _is_market_not_open_error(f"{e.code}: {e.message}"):
-            return None, "market is not open"
+            return None, _closed_buy_message(market)
         raise
     if not _market_is_open(fresh):
-        return None, f"market status is {fresh.status or 'unknown'}"
+        return None, _closed_buy_message(fresh)
     return fresh, None
 
 
@@ -364,7 +379,11 @@ def run(
                     status = "stopped"
                     break
                 stop_reason = _fill_caps_stop_reason(
-                    config, buys_done=buys_done, sells_done=sells_done, portfolio=portfolio
+                    config,
+                    buys_done=buys_done,
+                    sells_done=sells_done,
+                    portfolio=portfolio,
+                    one_shot=session_id is None,
                 )
                 if stop_reason:
                     notes.append(stop_reason)
@@ -723,9 +742,10 @@ def run(
                             tx_hash = fill.tx_hash
                             if not fill.ok and _is_market_not_open_error(fill.error):
                                 skipped_closed.add(market.id.lower())
+                                closed_reason = _closed_buy_message(market)
                                 action_result = {
                                     "status": "rejected",
-                                    "reason": fill.error,
+                                    "reason": closed_reason,
                                     "policy_code": "market_not_open",
                                 }
                                 trade_row = {
@@ -743,7 +763,7 @@ def run(
                                     "simulated": config.mode == "paper",
                                     "tx_hash": None,
                                     "status": "rejected",
-                                    "error": fill.error,
+                                    "error": closed_reason,
                                 }
                             else:
                                 action_result = {
@@ -1128,9 +1148,12 @@ def _fill_caps_stop_reason(
     buys_done: int,
     sells_done: int,
     portfolio: VirtualPortfolio,
+    one_shot: bool,
 ) -> Optional[str]:
     """Return a stop note when buy/sell fill caps leave nothing useful to do."""
     buys_capped = config.risk.max_buys >= 0 and buys_done >= config.risk.max_buys
+    if buys_capped and one_shot:
+        return f"completed: max_buys ({config.risk.max_buys}) reached on a one-shot run"
     sells_capped = config.risk.max_sells >= 0 and sells_done >= config.risk.max_sells
     if buys_capped and sells_capped:
         return (
