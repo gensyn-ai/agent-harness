@@ -664,7 +664,7 @@ def run(
                 else:
                     closed_reason = None
                     if market.id.lower() in skipped_closed:
-                        closed_reason = "market is not open"
+                        closed_reason = _closed_buy_message(market)
                     else:
                         fresh, closed_reason = _refresh_open_market(client, market)
                         if fresh is not None:

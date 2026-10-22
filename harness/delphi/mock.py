@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 from harness.delphi.client import (
     Balances,
     Health,
@@ -35,7 +37,7 @@ def _default_markets() -> list[Market]:
             market_url="https://testnet.delphi.fyi/markets/0x1111",
             prompt_context="ETH price prediction.",
             data_sources=["https://api.coingecko.com/api/v3/coins/ethereum"],
-            resolves_at="2026-12-31T23:59:00Z",
+            resolves_at=(datetime.now(timezone.utc) + timedelta(days=365)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         ),
         Market(
             id="0x2222222222222222222222222222222222222222",
