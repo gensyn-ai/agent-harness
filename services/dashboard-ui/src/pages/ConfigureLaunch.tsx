@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { ApiError, api, getToken, setToken } from "../api";
+import { ApiError, api, getToken, runningJobFor, setToken } from "../api";
 import { ErrorBox } from "../components/common";
 import { useArchetypeEditor } from "./ArchetypeForm";
 import { useAsync } from "../hooks";
@@ -16,26 +16,6 @@ import {
   RulesStep,
   ScheduleStep,
 } from "./configure/steps";
-
-// A launch hands the page over to /live, so the "you already launched this exact config"
-// guard has to outlive the unmount — keep the signature for the browser session.
-const LAUNCHED_SIG_KEY = "configure:lastLaunchedConfig";
-
-function readLaunchedSig(): string | null {
-  try {
-    return sessionStorage.getItem(LAUNCHED_SIG_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function writeLaunchedSig(sig: string) {
-  try {
-    sessionStorage.setItem(LAUNCHED_SIG_KEY, sig);
-  } catch {
-    /* ignore */
-  }
-}
 
 function errStr(e: unknown): string {
   if (e instanceof ApiError) {
@@ -94,7 +74,6 @@ export function ConfigureLaunch() {
   const isMainnetLive = f.network === "mainnet" && f.mode === "live";
   const [confirmText, setConfirmText] = useState("");
   const [confirming, setConfirming] = useState(false);
-  const [lastLaunched, setLastLaunched] = useState<string | null>(readLaunchedSig);
   const [relaunching, setRelaunching] = useState(false);
   // Edit-from-library: ?load=<name>&dir=<dir> prefills the form. ?step=<n> keeps the section.
   const [params, setParams] = useSearchParams();
@@ -181,12 +160,9 @@ export function ConfigureLaunch() {
   }
 
   function doLaunch() {
-    const sig = JSON.stringify(buildConfig(f));
     run(
       () => api.launchRun(buildConfig(f), f.cadence === "continuous"),
       (r) => {
-        setLastLaunched(sig);
-        writeLaunchedSig(sig);
         // Hand over to Live — that's where the agent now reports, and where it's stopped.
         navigate("/live", {
           state: {
@@ -201,9 +177,19 @@ export function ConfigureLaunch() {
   }
 
   // Mainnet live launches require the persisted acknowledgement AND a typed-MAINNET
-  // confirmation. Everything else launches straight away — unless this exact config was
-  // already launched this session, in which case confirm the duplicate first.
-  function onLaunchClick() {
+  // confirmation. Everything else launches straight away.
+  function launchOrConfirm() {
+    if (isMainnetLive) {
+      setConfirmText("");
+      setConfirming(true);
+      return;
+    }
+    doLaunch();
+  }
+
+  // If an agent with this name is already running (from any tab or user), confirm the
+  // duplicate first.
+  async function onLaunchClick() {
     if (blocking.length) {
       fail(
         `Fix the marked step${blocking.length > 1 ? "s" : ""} first: ` +
@@ -212,18 +198,16 @@ export function ConfigureLaunch() {
       );
       return;
     }
-    if (isMainnetLive) {
-      setConfirmText("");
-      setConfirming(true);
-      return;
-    }
-    // The mainnet path already gates every launch behind a typed-MAINNET confirm, so the
-    // duplicate check only matters for the straight-through (testnet / paper) launches.
-    if (lastLaunched !== null && lastLaunched === JSON.stringify(buildConfig(f))) {
+    // A failed jobs fetch means the server is unreachable; the launch reports that itself.
+    // Disable Launch during the fetch so a second click can't launch a duplicate.
+    setBusy(true);
+    const jobs = await api.jobs().catch(() => []);
+    setBusy(false);
+    if (runningJobFor(jobs, f.name)) {
       setRelaunching(true);
       return;
     }
-    doLaunch();
+    launchOrConfirm();
   }
 
   const stepBody = (() => {
@@ -406,9 +390,9 @@ export function ConfigureLaunch() {
           <div className="card modal" onClick={(e) => e.stopPropagation()}>
             <h3>Launch another agent?</h3>
             <p>
-              You already launched an agent with this exact configuration this session. Launching
-              again starts a <b>separate</b> agent using the same config — both run concurrently.
-              Edit any field if you meant to launch a different one.
+              An agent named <b>{f.name}</b> is already running. Launching again starts a{" "}
+              <b>separate</b> agent under the same name — both run concurrently. Change the name
+              if you meant to launch a different one.
             </p>
             <div className="toolbar" style={{ marginTop: 10 }}>
               <button className="btn" onClick={() => setRelaunching(false)}>
@@ -420,7 +404,7 @@ export function ConfigureLaunch() {
                 disabled={busy}
                 onClick={() => {
                   setRelaunching(false);
-                  doLaunch();
+                  launchOrConfirm();
                 }}
               >
                 Launch another

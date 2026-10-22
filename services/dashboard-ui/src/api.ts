@@ -217,3 +217,8 @@ export const api = {
       body: JSON.stringify({ network, api_key: apiKey ?? null }),
     }),
 };
+
+/** An unfinished job (from any tab or user) that is running an agent with this name. */
+export function runningJobFor(jobs: JobInfo[], agentName: string): JobInfo | undefined {
+  return jobs.find((j) => !j.finished_at && (j.agent_names ?? []).includes(agentName));
+}
