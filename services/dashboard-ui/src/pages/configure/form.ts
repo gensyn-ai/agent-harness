@@ -5,10 +5,12 @@ export const DELPHI_CATEGORIES = [
   { slug: "culture", label: "Culture" },
   { slug: "economics", label: "Economics" },
   { slug: "finance", label: "Finance" },
+  { slug: "gaming", label: "Gaming" },
   { slug: "miscellaneous", label: "Miscellaneous" },
   { slug: "politics", label: "Politics" },
   { slug: "sports", label: "Sports" },
   { slug: "tech", label: "Tech" },
+  { slug: "weather", label: "Weather" },
 ] as const;
 
 export type OrderBy = "liquidity" | "created" | "closes_soon";

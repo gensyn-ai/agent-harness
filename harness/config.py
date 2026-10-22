@@ -79,10 +79,12 @@ DELPHI_CATEGORIES = frozenset(
         "culture",
         "economics",
         "finance",
+        "gaming",
         "miscellaneous",
         "politics",
         "sports",
         "tech",
+        "weather",
     }
 )
 
@@ -92,10 +94,12 @@ DELPHI_CATEGORY_LABELS: dict[str, str] = {
     "culture": "Culture",
     "economics": "Economics",
     "finance": "Finance",
+    "gaming": "Gaming",
     "miscellaneous": "Miscellaneous",
     "politics": "Politics",
     "sports": "Sports",
     "tech": "Tech",
+    "weather": "Weather",
 }
 
 
