@@ -7,7 +7,7 @@ import { EquityChart } from "../components/EquityChart";
 import { Markdown } from "../components/Markdown";
 import { ErrorBox, Loading, StatCard, modeBadge, statusBadge } from "../components/common";
 import { DuplicateLaunchModal, MainnetConfirmModal, launchFlash } from "../components/LaunchModals";
-import { STEPS, isContinuous } from "./configure/form";
+import { STEPS, runIsContinuous } from "./configure/form";
 import { clock, num, pct, pnlClass, shortAddr, ts, usd } from "../fmt";
 import { useAsync } from "../hooks";
 import type {
@@ -94,7 +94,7 @@ export function RunDetail() {
   // Re-run sends this run's exact saved config, so the agent name (and with it history, P&L
   // and the journal) carries over.
   const cfg = run.config_json;
-  const continuous = isContinuous(cfg);
+  const continuous = runIsContinuous(run);
   const risk = (cfg?.risk ?? {}) as Record<string, number | undefined>;
 
   async function onRerunClick() {
@@ -157,7 +157,7 @@ export function RunDetail() {
               <button
                 className="btn"
                 disabled={rerunning}
-                title="Launch this exact config again, under the same agent name. Runs as continuous only if the saved config has no cycle limit (watch.max_cycles null); otherwise as a single run."
+                title={`Launch this exact config again, under the same agent name, as a ${continuous ? "continuous agent" : "single run"}.`}
                 onClick={() => void onRerunClick()}
               >
                 {rerunning ? "Launching…" : "Re-run"}

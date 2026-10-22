@@ -168,6 +168,12 @@ export function isContinuous(c: any): boolean {
   return c?.watch?.max_cycles === null;
 }
 
+/** Did this run come from a continuous agent? Every wake of one carries a session id, however
+ *  it was launched; the config check covers runs stored before session ids existed. */
+export function runIsContinuous(run: { session_id?: string | null; config_json?: unknown }): boolean {
+  return !!run.session_id || isContinuous(run.config_json);
+}
+
 function asNum(v: unknown, d: number): number {
   return typeof v === "number" ? v : d;
 }

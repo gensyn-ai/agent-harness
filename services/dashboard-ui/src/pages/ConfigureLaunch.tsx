@@ -6,7 +6,7 @@ import { DuplicateLaunchModal, MainnetConfirmModal, launchFlash } from "../compo
 import { useArchetypeEditor } from "./ArchetypeForm";
 import { useAsync } from "../hooks";
 import type { ValidateResponse } from "../types";
-import { DEFAULTS, STEPS, buildConfig, formFromConfig, stepIssues, type FormState } from "./configure/form";
+import { DEFAULTS, STEPS, buildConfig, formFromConfig, runIsContinuous, stepIssues, type FormState } from "./configure/form";
 import { Stepper } from "./configure/Stepper";
 import {
   AgentStep,
@@ -97,7 +97,10 @@ export function ConfigureLaunch() {
     if (!loadRun) return;
     api.run(loadRun).then(
       (t) => {
-        setF(formFromConfig(t.run.config_json));
+        setF({
+          ...formFromConfig(t.run.config_json),
+          cadence: runIsContinuous(t.run) ? "continuous" : "one-shot",
+        });
         setLoaded(true);
         setMsg(`Loaded the config of run ${loadRun.slice(0, 8)}… — change it and launch.`);
       },
