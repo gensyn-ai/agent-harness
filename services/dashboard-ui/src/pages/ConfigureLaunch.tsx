@@ -97,9 +97,13 @@ export function ConfigureLaunch() {
     if (!loadRun) return;
     api.run(loadRun).then(
       (t) => {
+        const form = formFromConfig(t.run.config_json);
+        const continuous = runIsContinuous(t.run);
         setF({
-          ...formFromConfig(t.run.config_json),
-          cadence: runIsContinuous(t.run) ? "continuous" : "one-shot",
+          ...form,
+          cadence: continuous ? "continuous" : "one-shot",
+          // the stored default limit means nothing for a one-shot run; keep it only for continuous
+          maxCycles: continuous ? form.maxCycles : undefined,
         });
         setLoaded(true);
         setMsg(`Loaded the config of run ${loadRun.slice(0, 8)}… — change it and launch.`);
