@@ -161,6 +161,13 @@ export function buildConfig(f: FormState): Record<string, unknown> {
   };
 }
 
+/** Was this saved config launched continuous? The server fills in a `watch` block on every
+ *  saved config, so its presence says nothing; only `buildConfig`'s continuous path writes
+ *  `max_cycles: null` (the server default is 24). */
+export function isContinuous(c: any): boolean {
+  return c?.watch?.max_cycles === null;
+}
+
 function asNum(v: unknown, d: number): number {
   return typeof v === "number" ? v : d;
 }
@@ -198,7 +205,7 @@ export function formFromConfig(c: any): FormState {
     network: c?.network ?? "testnet",
     mode: c?.mode ?? "paper",
     mainnetAck: !!c?.mainnet_ack,
-    cadence: "one-shot",
+    cadence: isContinuous(c) ? "continuous" : "one-shot",
     memory: mem?.enabled === true,
     memoryShadow: mem?.shadow_without_journal === true,
     webSearch: m?.web_search !== false,
