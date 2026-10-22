@@ -7,7 +7,7 @@ import { EquityChart } from "../components/EquityChart";
 import { Markdown } from "../components/Markdown";
 import { ErrorBox, Loading, StatCard, modeBadge, statusBadge } from "../components/common";
 import { DuplicateLaunchModal, MainnetConfirmModal, launchFlash } from "../components/LaunchModals";
-import { STEPS, isContinuous } from "./configure/form";
+import { DELPHI_CATEGORIES, STEPS, isContinuous } from "./configure/form";
 import { clock, num, pct, pnlClass, shortAddr, ts, usd } from "../fmt";
 import { useAsync } from "../hooks";
 import type {
@@ -798,19 +798,7 @@ function AgentConfigSummary({ run }: { run: Trajectory["run"] }) {
           <dd>
             {categories.length
               ? categories
-                  .map((c) => {
-                    const labels: Record<string, string> = {
-                      crypto: "Crypto/Web3",
-                      culture: "Culture",
-                      economics: "Economics",
-                      finance: "Finance",
-                      miscellaneous: "Miscellaneous",
-                      politics: "Politics",
-                      sports: "Sports",
-                      tech: "Tech",
-                    };
-                    return labels[c] ?? c;
-                  })
+                  .map((c) => DELPHI_CATEGORIES.find((d) => d.slug === c)?.label ?? c)
                   .join(", ")
               : "all categories"}
           </dd>

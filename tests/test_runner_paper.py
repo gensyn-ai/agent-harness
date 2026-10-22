@@ -306,7 +306,7 @@ def test_max_buys_violation_ends_evaluation_instead_of_spamming_rejections():
         ]
     )
 
-    result = runner.run(cfg, client=client, llm=llm, repo=repo)
+    result = runner.run(cfg, client=client, llm=llm, repo=repo, session_id="sess")
     traj = repo.get_trajectory(result.run_id)
     assert len(traj["steps"]) == 2
     assert traj["steps"][-1]["action_result_json"]["policy_code"] == "max_buys"
@@ -390,7 +390,25 @@ def test_repeated_blocked_buys_stop_the_evaluation():
     assert any("consecutive rejected actions" in note for note in result.notes)
 
 
-def test_sell_still_allowed_after_max_buys():
+def test_one_shot_run_completes_at_max_buys():
+    cfg = _paper_config()
+    cfg.risk.max_buys = 1
+    cfg.risk.max_sells = -1
+    cfg.scaffold.params["max_steps"] = 4
+    repo = Repository(make_engine(":memory:"))
+    llm = MockLLMClient(
+        responses=[
+            example_buy_decision(MOCK_MARKET, 0, 5.0),
+            '{"action":"hold","reasoning":"x"}',
+        ]
+    )
+    result = runner.run(cfg, client=MockDelphiClient(), llm=llm, repo=repo)
+    assert result.status == "completed"
+    assert len(repo.get_trajectory(result.run_id)["steps"]) == 1
+    assert any("one-shot" in n for n in result.notes)
+
+
+def test_sell_still_allowed_after_max_buys():  # continuous: hold/sell after the cap
     from harness.scaffolds.single_market_analyst import example_sell_decision
 
     cfg = _paper_config()
@@ -406,7 +424,7 @@ def test_sell_still_allowed_after_max_buys():
             '{"action":"hold","reasoning":"flat"}',
         ]
     )
-    result = runner.run(cfg, client=client, llm=llm, repo=repo)
+    result = runner.run(cfg, client=client, llm=llm, repo=repo, session_id="sess")
     assert result.trades == 2  # 1 buy + 1 sell
     traj = repo.get_trajectory(result.run_id)
     sides = [t["side"] for t in traj["trades"] if t["status"] == "filled"]
@@ -636,6 +654,7 @@ def test_closed_market_is_one_rejection_not_a_retry_loop():
     codes = [(s.get("action_result_json") or {}).get("policy_code") for s in traj["steps"]]
     assert codes.count("market_not_open") == 1
     assert sum(t["status"] == "rejected" for t in traj["trades"]) == 1
+    assert "this market" in traj["trades"][0]["error"]
 
 
 def test_session_buy_cap_does_not_reset_across_evaluations():
@@ -671,3 +690,20 @@ def test_session_buy_cap_does_not_reset_across_evaluations():
     traj = repo.get_trajectory(first.run_id)
     assert traj["run"]["session_id"] == session
     assert traj["run"]["wake_reason"] == "startup"
+
+def test_market_past_close_time_is_not_open():
+    from harness.delphi.mock import MockDelphiClient as M
+
+    m = M().get_market(MOCK_MARKET)
+    assert runner._market_is_open(m)
+    assert not runner._market_is_open(m.model_copy(update={"resolves_at": "2020-01-01T00:00:00Z"}))
+
+
+def test_closed_buy_message_is_human_readable():
+    from harness.delphi.mock import MockDelphiClient as M
+
+    m = M().get_market(MOCK_MARKET).model_copy(update={"resolves_at": "2026-01-02T03:04:00Z"})
+    msg = runner._closed_buy_message(m)
+    assert msg.startswith("Buy order failed at ")
+    assert msg.endswith("this market closed at 2026-01-02 03:04 UTC")
+    assert "no longer open" in runner._closed_buy_message(m.model_copy(update={"resolves_at": None}))
