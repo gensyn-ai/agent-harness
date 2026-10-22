@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
-import { Link, useLocation, useParams } from "react-router-dom";
-import { api } from "../api";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { api, errStr, runningJobFor } from "../api";
 import { ActionLine } from "../components/ActivityFeed";
 import { CalibrationChart } from "../components/CalibrationChart";
 import { EquityChart } from "../components/EquityChart";
 import { Markdown } from "../components/Markdown";
 import { ErrorBox, Loading, StatCard, modeBadge, statusBadge } from "../components/common";
+import { DuplicateLaunchModal, MainnetConfirmModal, launchFlash } from "../components/LaunchModals";
+import { STEPS, isContinuous } from "./configure/form";
 import { clock, num, pct, pnlClass, shortAddr, ts, usd } from "../fmt";
 import { useAsync } from "../hooks";
 import type {
@@ -47,6 +49,11 @@ export function RunDetail() {
   const [settling, setSettling] = useState(false);
   const [settleMsg, setSettleMsg] = useState<string | null>(null);
   const [settleErr, setSettleErr] = useState<string | null>(null);
+  const navigate = useNavigate();
+  const networks = useAsync(() => api.sidecarNetworks(), [], undefined, "sidecar:networks");
+  const [rerunAsk, setRerunAsk] = useState<"duplicate" | "mainnet" | null>(null);
+  const [rerunning, setRerunning] = useState(false);
+  const [rerunErr, setRerunErr] = useState<string | null>(null);
 
   if (!id) return <ErrorBox message="missing run id" />;
   if (traj.error) return <ErrorBox message={traj.error} />;
@@ -84,6 +91,39 @@ export function RunDetail() {
     }
   }
 
+  // Re-run sends this run's exact saved config, so the agent name (and with it history, P&L
+  // and the journal) carries over.
+  const cfg = run.config_json;
+  const continuous = isContinuous(cfg);
+  const risk = (cfg?.risk ?? {}) as Record<string, number | undefined>;
+
+  async function onRerunClick() {
+    setRerunErr(null);
+    setRerunning(true);
+    const jobs = await api.jobs().catch(() => []);
+    setRerunning(false);
+    if (runningJobFor(jobs, run.agent_name)) setRerunAsk("duplicate");
+    else rerunOrConfirm();
+  }
+
+  function rerunOrConfirm() {
+    if (cfg?.network === "mainnet" && cfg?.mode === "live") setRerunAsk("mainnet");
+    else void rerun();
+  }
+
+  async function rerun() {
+    setRerunAsk(null);
+    setRerunning(true);
+    try {
+      const r = await api.launchRun(cfg, continuous);
+      navigate("/live", { state: { flash: launchFlash(run.agent_name, continuous, r.job_id) } });
+    } catch (e) {
+      setRerunErr(errStr(e));
+    } finally {
+      setRerunning(false);
+    }
+  }
+
   async function refreshSettlement() {
     setSettleErr(null);
     setSettleMsg(null);
@@ -112,6 +152,27 @@ export function RunDetail() {
           </p>
         </div>
         <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
+          {cfg ? (
+            <>
+              <button
+                className="btn"
+                disabled={rerunning}
+                title="Launch this exact config again, under the same agent name. Runs as continuous only if the saved config has no cycle limit (watch.max_cycles null); otherwise as a single run."
+                onClick={() => void onRerunClick()}
+              >
+                {rerunning ? "Launching…" : "Re-run"}
+              </button>
+              <button
+                className="btn"
+                title="Open Configure & Launch with this config, on the Review step"
+                onClick={() =>
+                  navigate(`/configure?run=${encodeURIComponent(run.run_id)}&step=${STEPS.length}`)
+                }
+              >
+                Edit &amp; re-run
+              </button>
+            </>
+          ) : null}
           <button
             className="btn"
             disabled={settling}
@@ -138,6 +199,27 @@ export function RunDetail() {
       </div>
       {stopErr ? <ErrorBox message={stopErr} /> : null}
       {settleErr ? <ErrorBox message={settleErr} /> : null}
+      {rerunErr ? <ErrorBox message={rerunErr} /> : null}
+      {rerunAsk === "duplicate" ? (
+        <DuplicateLaunchModal
+          name={run.agent_name}
+          busy={rerunning}
+          hint="Use Edit & re-run to change the name first."
+          onCancel={() => setRerunAsk(null)}
+          onConfirm={rerunOrConfirm}
+        />
+      ) : null}
+      {rerunAsk === "mainnet" ? (
+        <MainnetConfirmModal
+          maxTradeUsdc={risk.max_trade_usdc ?? 0}
+          maxBuys={risk.max_buys ?? -1}
+          maxSells={risk.max_sells ?? -1}
+          mainnetAllowed={networks.data?.mainnet_allowed ?? false}
+          busy={rerunning}
+          onCancel={() => setRerunAsk(null)}
+          onConfirm={() => void rerun()}
+        />
+      ) : null}
       {settleMsg ? <p className="muted" style={{ marginTop: 0 }}>{settleMsg}</p> : null}
       {run.error ? <ErrorBox message={run.error} /> : null}
 

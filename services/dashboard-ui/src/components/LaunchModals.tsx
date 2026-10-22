@@ -1,0 +1,101 @@
+import { useState } from "react";
+
+/** The "Launched …" message the Live page shows after a launch. */
+export function launchFlash(name: string, continuous: boolean, jobId: string): string {
+  return continuous
+    ? `Launched continuous agent "${name}" (job ${jobId.slice(0, 8)}…). Stop it here when you're done.`
+    : `Launched run "${name}" (job ${jobId.slice(0, 8)}…).`;
+}
+
+/** Confirm starting a second agent under a name that is already running. */
+export function DuplicateLaunchModal({
+  name,
+  busy,
+  onCancel,
+  onConfirm,
+  hint = "Change the name if you meant to launch a different one.",
+}: {
+  name: string;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+  hint?: string;
+}) {
+  return (
+    <div className="modal-backdrop" onClick={onCancel}>
+      <div className="card modal" onClick={(e) => e.stopPropagation()}>
+        <h3>Launch another agent?</h3>
+        <p>
+          An agent named <b>{name}</b> is already running. Launching again starts a{" "}
+          <b>separate</b> agent under the same name — both run concurrently. {hint}
+        </p>
+        <div className="toolbar" style={{ marginTop: 10 }}>
+          <button className="btn" onClick={onCancel}>
+            Cancel
+          </button>
+          <span className="spacer" />
+          <button className="btn btn-primary" disabled={busy} onClick={onConfirm}>
+            Launch another
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Typed-MAINNET confirmation for a live mainnet launch. */
+export function MainnetConfirmModal({
+  maxTradeUsdc,
+  maxBuys,
+  maxSells,
+  mainnetAllowed,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  maxTradeUsdc: number;
+  maxBuys: number;
+  maxSells: number;
+  mainnetAllowed: boolean;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const [confirmText, setConfirmText] = useState("");
+  return (
+    <div className="modal-backdrop" onClick={onCancel}>
+      <div className="card modal" onClick={(e) => e.stopPropagation()}>
+        <h3 className="neg">⚠ Real-money mainnet trade</h3>
+        <p>
+          You are about to launch a <b>live</b> agent on <b>mainnet</b>. This trades{" "}
+          <b>REAL money</b> — up to {maxTradeUsdc} USDC per trade,{" "}
+          {maxBuys < 0 ? "unlimited" : maxBuys} buy(s)
+          {maxSells < 0 ? ", unlimited sells" : `, ${maxSells} sell(s)`}.
+        </p>
+        {!mainnetAllowed ? (
+          <div className="errorbox">
+            Heads up: the sidecar isn't started with <span className="mono">ALLOW_MAINNET=1</span>,
+            so trades will be rejected until it is.
+          </div>
+        ) : null}
+        <p>
+          Type <b>MAINNET</b> to confirm:
+        </p>
+        <input value={confirmText} onChange={(e) => setConfirmText(e.target.value)} autoFocus />
+        <div className="toolbar" style={{ marginTop: 10 }}>
+          <button className="btn" onClick={onCancel}>
+            Cancel
+          </button>
+          <span className="spacer" />
+          <button
+            className="btn btn-danger"
+            disabled={confirmText !== "MAINNET" || busy}
+            onClick={onConfirm}
+          >
+            Launch REAL-MONEY run
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
