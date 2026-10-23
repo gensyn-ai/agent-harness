@@ -43,3 +43,11 @@ export function pnlClass(n: number | null | undefined): string {
   if (n === null || n === undefined) return "";
   return n > 0 ? "pos" : n < 0 ? "neg" : "";
 }
+
+// Scheduled stop of a "run for X hours" agent: "ends 14:30:00 (2h 05m left)".
+export function endsLabel(s: string, nowMs = Date.now()): string {
+  const left = Math.max(0, new Date(s).getTime() - nowMs);
+  const h = Math.floor(left / 3_600_000);
+  const m = Math.floor((left % 3_600_000) / 60_000);
+  return `ends ${clock(s)} (${left ? `${h}h ${String(m).padStart(2, "0")}m left` : "stopping"})`;
+}

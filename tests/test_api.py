@@ -537,6 +537,28 @@ def test_launch_continuous_then_stop(app_ctx, sidecar_up, monkeypatch):
     assert status == "completed"
 
 
+
+def test_timed_continuous_reports_end_and_completes(app_ctx, sidecar_up, monkeypatch):
+    """A "Run for X hours" agent carries its scheduled end, and hitting the deadline
+    (watch() returning on its own) records the job as completed, not failed."""
+    from datetime import datetime, timezone
+
+    client, _rid, _db, _tmp = app_ctx
+    monkeypatch.setattr("harness.watcher.watch", lambda config, **_kw: [])
+
+    cfg = load_config(EXAMPLE).canonical_dict()
+    cfg["watch"].update(max_cycles=None, max_runtime_seconds=7200)
+    job = client.post("/api/runs/launch", json={"config": cfg, "continuous": True}).json()
+    left = datetime.fromisoformat(job["ends_at"]) - datetime.now(timezone.utc)
+    assert 7100 < left.total_seconds() <= 7200
+
+    deadline = time.monotonic() + 5.0
+    status = "running"
+    while time.monotonic() < deadline and status not in ("completed", "failed", "error"):
+        status = client.get(f"/api/jobs/{job['job_id']}").json()["status"]
+        time.sleep(0.05)
+    assert status == "completed"
+
 def _seed_running_run(db: str, agent: str = "daemon-agent") -> str:
     """A DB run stuck at status=running with NO in-memory job — how a background
     fleet daemon's (or orphaned) run looks to the dashboard process."""

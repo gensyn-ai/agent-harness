@@ -459,6 +459,7 @@ class JobInfo(BaseModel):
     last_wake_error: Optional[str] = None
     started_at: Optional[str] = None
     finished_at: Optional[str] = None
+    ends_at: Optional[str] = None       # continuous jobs with watch.max_runtime_seconds: scheduled stop
 
 
 class StopRunResponse(BaseModel):

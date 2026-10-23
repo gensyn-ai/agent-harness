@@ -2,6 +2,7 @@ import os
 import re
 import sys
 import threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import yaml
@@ -391,6 +392,10 @@ def launch_run(req: LaunchRunRequest, settings: Settings = Depends(get_settings)
                 status="running",
                 agent_names=[config.agent.name],
             )
+            runtime = config.watch.max_runtime_seconds
+            if runtime:
+                ends = datetime.now(timezone.utc) + timedelta(seconds=runtime)
+                jobs.update_job(job_id, ends_at=ends.isoformat())
             stop = threading.Event()
             wake = threading.Event()
             jobs.register_stop(job_id, stop)

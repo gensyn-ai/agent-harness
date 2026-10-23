@@ -8,7 +8,7 @@ import { Markdown } from "../components/Markdown";
 import { ErrorBox, Loading, StatCard, modeBadge, statusBadge } from "../components/common";
 import { DuplicateLaunchModal, MainnetConfirmModal, launchFlash } from "../components/LaunchModals";
 import { DELPHI_CATEGORIES, STEPS, runIsContinuous } from "./configure/form";
-import { clock, num, pct, pnlClass, shortAddr, ts, usd } from "../fmt";
+import { clock, endsLabel, num, pct, pnlClass, shortAddr, ts, usd } from "../fmt";
 import { useAsync } from "../hooks";
 import type {
   ActivityEvent,
@@ -149,6 +149,7 @@ export function RunDetail() {
             {run.archetype} · {modeBadge(run.mode)} · {statusBadge(run.status)} ·{" "}
             {run.model_identifier} · <span className="mono">{run.run_id.slice(0, 12)}…</span> ·{" "}
             {ts(run.started_at)}
+            {job?.ends_at ? <> · {endsLabel(job.ends_at)}</> : null}
           </p>
         </div>
         <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>

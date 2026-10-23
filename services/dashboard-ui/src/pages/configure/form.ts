@@ -28,7 +28,8 @@ export interface FormState {
   network: string;       // "testnet" | "mainnet" (the chain)
   mode: string;          // "paper" (simulated) | "live" (real on-chain trade)
   mainnetAck: boolean;   // acknowledge REAL-money trading (required for mainnet live)
-  cadence: string;       // "one-shot" | "continuous"
+  cadence: string;       // "one-shot" | "timed" (run for X hours) | "continuous"
+  runHours: number;      // timed: stop the session after this many hours
   maxCycles?: number;    // cycle limit carried over from a loaded config; unset = unbounded
   memory: boolean;       // learn from settled trades (reflection)
   memoryShadow: boolean; // also ask without the journal each decision (recorded, not executed)
@@ -66,6 +67,7 @@ export const DEFAULTS: FormState = {
   mode: "paper",
   mainnetAck: false,
   cadence: "one-shot",
+  runHours: 8,
   memory: false,
   memoryShadow: false,
   webSearch: true,
@@ -148,9 +150,10 @@ export function buildConfig(f: FormState): Record<string, unknown> {
     paper: { starting_cash_usdc: f.startingCash },
     logging: { backend: "sqlite", sqlite_path: "./data/batch.db", export_jsonl: false, tags: [] },
     memory: { enabled: f.memory, shadow_without_journal: f.memory && f.memoryShadow },
-    // Watch cadence only matters for continuous launches; omit it otherwise so
-    // one-shot configs keep the defaults.
-    ...(f.cadence === "continuous"
+    // Watch cadence only matters for continuous/timed launches; omit it otherwise so
+    // one-shot configs keep the defaults. Continuous writes an explicit null runtime
+    // (the server default is a 12h cap), so a number here always means "run for X hours".
+    ...(f.cadence !== "one-shot"
       ? {
           watch: {
             poll_interval_seconds: 60,
@@ -158,6 +161,7 @@ export function buildConfig(f: FormState): Record<string, unknown> {
             timer_seconds: f.timerSeconds,
             evaluate_on_start: true,
             max_cycles: f.maxCycles ?? null,
+            max_runtime_seconds: f.cadence === "timed" ? Math.round(f.runHours * 3600) : null,
           },
         }
       : {}),
@@ -214,7 +218,13 @@ export function formFromConfig(c: any): FormState {
     network: c?.network ?? "testnet",
     mode: c?.mode ?? "paper",
     mainnetAck: !!c?.mainnet_ack,
-    cadence: isContinuous(c) ? "continuous" : "one-shot",
+    cadence: !isContinuous(c)
+      ? "one-shot"
+      : typeof w?.max_runtime_seconds === "number"
+        ? "timed"
+        : "continuous",
+    runHours:
+      typeof w?.max_runtime_seconds === "number" ? w.max_runtime_seconds / 3600 : DEFAULTS.runHours,
     maxCycles: typeof w?.max_cycles === "number" ? w.max_cycles : undefined,
     memory: mem?.enabled === true,
     memoryShadow: mem?.shadow_without_journal === true,
@@ -285,7 +295,11 @@ export function stepIssues(
   if (f.maxPosUsdc <= 0) add("rules", "Max position per market must be more than 0 USDC.");
   if (f.slippage < 0 || f.slippage > 100) add("rules", "Slippage must be 0–100%.");
   // Mirrors the server's continuous-session guard (assert_continuous_session_bounds).
-  if (f.cadence === "continuous") {
+  if (f.cadence === "timed" && !(Math.round(f.runHours * 3600) >= 1))
+    add("schedule", "Run for X hours needs a number of hours more than 0.");
+  if (f.cadence === "continuous" && f.mode === "live" && f.maxCycles == null)
+    add("schedule", "Live agents need a finite stop: choose Run for X hours instead of Continuous.");
+  if (f.cadence !== "one-shot") {
     if (f.maxSteps < 0)
       add("schedule", "Continuous agents need a finite max steps per evaluation (not −1).");
     if (f.maxOpenMarkets < 0)

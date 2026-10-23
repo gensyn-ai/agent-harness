@@ -351,19 +351,20 @@ export function ScheduleStep({ f, set }: StepProps) {
   return (
     <>
       <StepIntro>
-        When it runs: once, or continuously, waking on a timer or when a price moves. Each run
-        or wake is one <b>evaluation</b>.
+        When it runs: once, for a set number of hours, or continuously, waking on a timer or when
+        a price moves. Each run or wake is one <b>evaluation</b>.
       </StepIntro>
       <div className="form-grid">
         <div className="field">
           <label>Cadence</label>
           <select value={f.cadence} onChange={(e) => set("cadence", e.target.value)}>
             <option value="one-shot">one-shot (run once, end-to-end)</option>
+            <option value="timed">run for X hours (re-run on price move / timer, then stop)</option>
             <option value="continuous">continuous (re-run on price move / timer)</option>
           </select>
           <FieldHint>
-            One-shot decides once and exits. Continuous stays up and re-evaluates until you stop
-            it from Live.
+            One-shot decides once and exits. Run for X hours re-evaluates like continuous, then
+            stops by itself. Continuous stays up and re-evaluates until you stop it from Live.
           </FieldHint>
         </div>
         <div className="field">
@@ -379,7 +380,20 @@ export function ScheduleStep({ f, set }: StepProps) {
             and sell limits or by holding. Continuous agents need a number here.
           </FieldHint>
         </div>
-        {f.cadence === "continuous" ? (
+        {f.cadence === "timed" ? (
+          <div className="field">
+            <label>Run for (hours)</label>
+            <NumberField
+              step="any"
+              min="0"
+              value={f.runHours}
+              title="Stop the agent after this many hours."
+              onChange={(n) => set("runHours", n)}
+            />
+            <FieldHint>Decimals are fine (1.5 = 90 minutes). The agent stops by itself then.</FieldHint>
+          </div>
+        ) : null}
+        {f.cadence !== "one-shot" ? (
           <>
             <div className="field">
               <label>Re-evaluate every (seconds)</label>
@@ -581,6 +595,14 @@ function summaryFor(id: StepId, f: FormState, archetypeSummary?: string): ReactN
         </>
       );
     case "schedule":
+      if (f.cadence === "timed")
+        return (
+          <>
+            Runs for {f.runHours} hour{f.runHours === 1 ? "" : "s"}, re-evaluating every{" "}
+            {duration(f.timerSeconds)} or on a {Math.round(f.priceMovePoints * 100)}-point move ·{" "}
+            {lim(f.maxSteps)} steps per evaluation
+          </>
+        );
       return f.cadence === "continuous" ? (
         <>
           Continuous: wakes every {duration(f.timerSeconds)} or on a{" "}

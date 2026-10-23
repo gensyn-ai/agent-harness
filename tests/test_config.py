@@ -347,6 +347,21 @@ def test_live_continuous_without_stop_is_refused():
         assert_continuous_session_bounds(cfg)
 
 
+
+def test_live_mainnet_run_for_x_hours_passes_the_bounds_check():
+    """The dashboard's "Run for X hours": unlimited cycles, but the time limit is a finite stop."""
+    from harness.config import assert_continuous_session_bounds
+
+    cfg = load_config(EXAMPLE)
+    cfg.network = "mainnet"
+    cfg.mode = "live"
+    cfg.mainnet_ack = True
+    cfg.watch.max_cycles = None
+    cfg.watch.max_runtime_seconds = 5400
+    cfg.scaffold.params["max_steps"] = 10
+    cfg.risk.max_open_markets = 5
+    assert_continuous_session_bounds(cfg)
+
 def test_live_continuous_unlimited_steps_need_the_flag():
     from harness.config import assert_continuous_session_bounds
 

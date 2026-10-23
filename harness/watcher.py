@@ -301,6 +301,8 @@ def watch(
             )
             if _stopping():
                 break  # stop set during the wait -> shut down
+            if _should_stop_session():
+                continue  # deadline passed during the wait: the loop top logs it and exits
 
             last_eval = state.get("last_eval")
             in_cooldown = (

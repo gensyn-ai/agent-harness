@@ -391,3 +391,13 @@ def test_runtime_cap_stops_the_session():
         max_cycles=99,
     )
     assert len(results) == 1
+
+
+def test_runtime_cap_reached_during_wait_skips_the_next_wake():
+    # Timer fires every poll; the 100s deadline lands in the second wait, so the
+    # wake that would have followed it must not run.
+    cfg = _cfg(max_cycles=None, max_runtime_seconds=100, timer_seconds=1)
+    records: list[int] = []
+    clock = Clock()
+    results = _watch(cfg, MockDelphiClient(), records, Sleeper(clock, advance=60.0, stop_after=10), clock)
+    assert len(results) == 1

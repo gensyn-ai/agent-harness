@@ -101,7 +101,7 @@ export function ConfigureLaunch() {
         const continuous = runIsContinuous(t.run);
         setF({
           ...form,
-          cadence: continuous ? "continuous" : "one-shot",
+          cadence: !continuous ? "one-shot" : form.cadence === "timed" ? "timed" : "continuous",
           // the stored default limit means nothing for a one-shot run; keep it only for continuous
           maxCycles: continuous ? form.maxCycles : undefined,
         });
@@ -165,11 +165,11 @@ export function ConfigureLaunch() {
 
   function doLaunch() {
     run(
-      () => api.launchRun(buildConfig(f), f.cadence === "continuous"),
+      () => api.launchRun(buildConfig(f), f.cadence !== "one-shot"),
       (r) => {
         // Hand over to Live — that's where the agent now reports, and where it's stopped.
         navigate("/live", {
-          state: { flash: launchFlash(f.name, f.cadence === "continuous", r.job_id) },
+          state: { flash: launchFlash(f.name, f.cadence !== "one-shot", r.job_id) },
         });
       },
     );
@@ -332,7 +332,9 @@ export function ConfigureLaunch() {
                 title={
                   f.cadence === "continuous"
                     ? "Start this agent continuously: it re-evaluates on a price move or the timer and keeps trading until you stop it from the Live page."
-                    : "Run this agent once, end-to-end, writing a retrievable trajectory."
+                    : f.cadence === "timed"
+                      ? `Start this agent for ${f.runHours} hours: it re-evaluates on a price move or the timer, then stops by itself.`
+                      : "Run this agent once, end-to-end, writing a retrievable trajectory."
                 }
                 onClick={onLaunchClick}
               >
@@ -342,7 +344,9 @@ export function ConfigureLaunch() {
                     ? "Launch (MAINNET, real money)"
                     : f.cadence === "continuous"
                       ? "Launch (continuous)"
-                      : "Launch run"}
+                      : f.cadence === "timed"
+                        ? `Launch (${f.runHours}h)`
+                        : "Launch run"}
               </button>
             </>
           ) : (
