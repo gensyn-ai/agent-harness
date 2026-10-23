@@ -12,7 +12,7 @@ import {
   networkBadge,
   statusBadge,
 } from "../components/common";
-import { num, parseTs, pnlClass, shortAddr, ts, usd } from "../fmt";
+import { endsAt, num, parseTs, pnlClass, shortAddr, ts, usd } from "../fmt";
 import { useAsync, type AsyncState } from "../hooks";
 import type {
   ActivityEvent,
@@ -204,6 +204,7 @@ function JobRow({
         <td>{job.mode ? modeBadge(job.mode) : "—"}</td>
         <td>
           {statusBadge(job.status)}
+          {isAlive && job.ends_at ? <div className="muted">{endsAt(job.ends_at)}</div> : null}
           {job.error ? <div className="neg">{job.error}</div> : null}
           {!job.error && job.last_wake_error ? (
             <div className="warn-text" title="The agent is still running; its last wake failed and it will retry.">

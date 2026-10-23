@@ -347,6 +347,18 @@ def test_live_continuous_without_stop_is_refused():
         assert_continuous_session_bounds(cfg)
 
 
+def test_live_continuous_with_only_a_time_limit_is_accepted():
+    from harness.config import assert_continuous_session_bounds
+
+    cfg = load_config(EXAMPLE)
+    cfg.network = "mainnet"
+    cfg.mode = "live"
+    cfg.mainnet_ack = True
+    cfg.watch.max_cycles = None
+    cfg.watch.max_runtime_seconds = 8 * 3600
+    assert_continuous_session_bounds(cfg)
+
+
 def test_live_continuous_unlimited_steps_need_the_flag():
     from harness.config import assert_continuous_session_bounds
 

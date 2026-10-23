@@ -537,6 +537,52 @@ def test_launch_continuous_then_stop(app_ctx, sidecar_up, monkeypatch):
     assert status == "completed"
 
 
+def test_timed_continuous_stops_at_its_deadline_as_completed(app_ctx, sidecar_up, monkeypatch):
+    from harness import watcher
+    from harness.delphi.mock import MockDelphiClient
+
+    client, _rid, _db, _tmp = app_ctx
+    clock = [0.0]
+
+    def fake_run(config, **_kw):
+        clock[0] += 10  # each evaluation burns 10s of the 5s budget
+        return RunResult("timed-run", "completed", config.mode, 0, None)
+
+    real_watch = watcher.watch
+    monkeypatch.setattr("harness.runner.run", fake_run)
+    monkeypatch.setattr(
+        "harness.watcher.watch",
+        lambda config, **kw: real_watch(
+            config, client=MockDelphiClient(), llm=object(), repo=object(),
+            monotonic=lambda: clock[0], **kw,
+        ),
+    )
+
+    cfg = load_config(EXAMPLE).canonical_dict()
+    cfg["watch"].update(max_cycles=None, max_runtime_seconds=5, min_wake_interval_seconds=0)
+    job = client.post("/api/runs/launch", json={"config": cfg, "continuous": True}).json()
+    assert job["ends_at"] is not None
+
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        job = client.get(f"/api/jobs/{job['job_id']}").json()
+        if job["finished_at"]:
+            break
+        time.sleep(0.05)
+    assert job["status"] == "completed"
+    assert job["run_ids"] == ["timed-run"]
+
+
+def test_saved_config_keeps_max_runtime_seconds(app_ctx):
+    client, _rid, _db, _tmp = app_ctx
+    cfg = load_config(EXAMPLE).canonical_dict()
+    cfg["watch"].update(max_cycles=None, max_runtime_seconds=5400)
+    assert client.post("/api/configs", json={"name": "timed", "config": cfg}).status_code == 200
+    item = client.get("/api/configs/library/item", params={"name": "timed"}).json()
+    assert item["config"]["watch"]["max_cycles"] is None
+    assert item["config"]["watch"]["max_runtime_seconds"] == 5400
+
+
 def _seed_running_run(db: str, agent: str = "daemon-agent") -> str:
     """A DB run stuck at status=running with NO in-memory job — how a background
     fleet daemon's (or orphaned) run looks to the dashboard process."""
