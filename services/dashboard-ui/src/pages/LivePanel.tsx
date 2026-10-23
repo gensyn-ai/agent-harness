@@ -784,8 +784,8 @@ function PositionsPanel({
         <span className="muted" title={data?.fetched_at ?? ""}>
           Updated {agoLabel(data?.fetched_at, nowMs)}
         </span>
-        <button className="btn" disabled={books.loading} onClick={() => onReload()}>
-          {books.loading ? "Refreshing…" : "Refresh"}
+        <button className="btn" disabled={books.refreshing} onClick={() => onReload()}>
+          {books.refreshing ? "Refreshing…" : "Refresh"}
         </button>
       </div>
 

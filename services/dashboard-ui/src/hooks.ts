@@ -4,6 +4,8 @@ export interface AsyncState<T> {
   data: T | null;
   error: string | null;
   loading: boolean;
+  // A fetch for this key is in flight — true while cached `data` revalidates too.
+  refreshing: boolean;
   reload: () => void;
 }
 
@@ -38,6 +40,7 @@ export function useAsync<T>(
   const [error, setError] = useState<string | null>(null);
   // A cache hit shows data right away; only a cold miss starts in a loading state.
   const [loading, setLoading] = useState(() => !hasCache());
+  const [refreshing, setRefreshing] = useState(true);
   const [tick, setTick] = useState(0);
   const reload = useCallback(() => setTick((t) => t + 1), []);
 
@@ -48,6 +51,7 @@ export function useAsync<T>(
     let active = true;
     // Spinner only on a cold miss; a cache hit revalidates silently behind the data.
     if (!hasCache()) setLoading(true);
+    setRefreshing(true);
 
     const fetchOnce = (): Promise<T> => {
       if (key === undefined) return memoFn();
@@ -69,6 +73,7 @@ export function useAsync<T>(
           setDataKey(key);
           setError(null);
           setLoading(false);
+          setRefreshing(false);
         }
       },
       (e: unknown) => {
@@ -79,6 +84,7 @@ export function useAsync<T>(
           }
           setError(e instanceof Error ? e.message : String(e));
           setLoading(false);
+          setRefreshing(false);
         }
       },
     );
@@ -121,7 +127,7 @@ export function useAsync<T>(
 
   if (dataKey !== key) {
     const cached = hasCache() ? (CACHE.get(key!) as T) : null;
-    return { data: cached, error: null, loading: cached === null, reload };
+    return { data: cached, error: null, loading: cached === null, refreshing: true, reload };
   }
-  return { data, error, loading, reload };
+  return { data, error, loading, refreshing, reload };
 }
