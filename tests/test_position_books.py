@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from harness import reflection
 from harness.api.position_books import (
     _StoreOpen,
     attribute_chain_to_agents,
@@ -11,6 +12,7 @@ from harness.api.position_books import (
 from harness.api.app import create_app
 from harness.config import load_config
 from harness.delphi.client import Position
+from harness.delphi.mock import MockDelphiClient
 from harness.store.db import make_engine
 from harness.store.repository import Repository
 from fastapi.testclient import TestClient
@@ -186,3 +188,54 @@ def test_api_books_history_only_when_sidecar_down(tmp_path):
 
     bad = client.get("/api/live/books")
     assert bad.status_code == 422
+
+
+def _round_trip_then_rebuy(repo, m):
+    rid = repo.start_run(_cfg(name="trader", network="mainnet", mode="live"), "m")
+    _buy(repo, rid, market=m, outcome=0, shares=10.0, fill=5.0, mode="live")
+    repo.write_step(
+        rid,
+        step_idx=1,
+        observation={},
+        action_type="sell",
+        trade={
+            "market_address": m,
+            "outcome_idx": 0,
+            "side": "sell",
+            "shares": 10.0,
+            "fill_usdc": 6.0,
+            "mode": "live",
+            "simulated": False,
+            "status": "filled",
+            "market_settled": True,
+            "payout_usdc": 5.0,
+        },
+    )
+    reflection.settle_trades(repo, MockDelphiClient(), "trader")  # closes the exited buy
+    _buy(repo, rid, market=m, outcome=0, shares=4.0, fill=2.0, mode="live", step_idx=2)
+
+
+def test_rebuy_after_round_trip_stays_in_positions():
+    """#22: a buy on a market the agent already exited must not be settled away by the old sell."""
+    m = "0x1111111111111111111111111111111111111111"
+    repo = Repository(make_engine(":memory:"))
+    _round_trip_then_rebuy(repo, m)
+    reflection.settle_trades(repo, MockDelphiClient(), "trader")  # runs on every wake
+
+    books = build_position_books(repo, None, network="mainnet", sidecar_network="testnet")
+    assert [(r.market_address, r.shares) for r in books.live] == [(m, 4.0)]
+
+
+def test_rebuy_wrongly_closed_by_old_settle_is_reopened():
+    m = "0x1111111111111111111111111111111111111111"
+    repo = Repository(make_engine(":memory:"))
+    _round_trip_then_rebuy(repo, m)
+    rebuy = repo.get_agent_trades("trader", settled=False)[0]
+    # What the pre-fix settle pass wrote for the re-buy.
+    repo.update_trade_settlement(
+        rebuy.trade_id, market_settled=True, winning_outcome_idx=None, won=None, payout_usdc=2.0
+    )
+    reflection.settle_trades(repo, MockDelphiClient(), "trader")
+
+    books = build_position_books(repo, None, network="mainnet", sidecar_network="testnet")
+    assert [(r.market_address, r.shares) for r in books.live] == [(m, 4.0)]
