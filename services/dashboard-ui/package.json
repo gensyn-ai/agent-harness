@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "gen:types": "openapi-typescript ./openapi.json -o src/api-types.ts",
-    "test": "TZ=America/Los_Angeles node --test src/fmt.test.mjs"
+    "test": "TZ=America/Los_Angeles node --test src/fmt.test.mjs src/hooks.test.mjs"
   },
   "engines": {
     "node": ">=22.18"
@@ -26,6 +26,7 @@
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.1",
     "openapi-typescript": "^7.4.1",
+    "react-test-renderer": "^18.3.1",
     "typescript": "^5.5.4",
     "vite": "^5.4.6"
   }
