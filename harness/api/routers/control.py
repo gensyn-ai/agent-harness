@@ -615,6 +615,13 @@ def _stop_daemon(settings: Settings) -> bool:
     """Stop the background fleet daemon (if up), then release rows it left behind.
     True if a running daemon was signaled."""
     pid_file, _log = _batch_pid_log(settings)
+    # Only rows started after the daemon (minus launch slack) can be its own; an older
+    # `running` row is another process's (e.g. a CLI run) and is left alone.
+    since = (
+        datetime.fromtimestamp(pid_file.stat().st_mtime, timezone.utc) - timedelta(seconds=5)
+        if pid_file.exists()
+        else None
+    )
     stopped, pid = daemon.stop(pid_file)
     if stopped and daemon._is_alive(pid):
         # Still finishing its current step past daemon.stop's timeout: keep its record so
@@ -624,11 +631,15 @@ def _stop_daemon(settings: Settings) -> bool:
     _live_marker(settings.db_path).unlink(missing_ok=True)
     if stopped:
         # A one-shot fleet killed mid-run, or a crashed one, leaves its rows `running`.
-        _finalize_orphaned_runs(settings, "stopped: background fleet stopped before the run ended")
+        _finalize_orphaned_runs(
+            settings, "stopped: background fleet stopped before the run ended", started_after=since
+        )
     return stopped
 
 
-def _finalize_orphaned_runs(settings: Settings, error: str) -> int:
+def _finalize_orphaned_runs(
+    settings: Settings, error: str, started_after: datetime | None = None
+) -> int:
     """Finalize DB runs still marked `running` that no live worker owns (dashboard
     restart, daemon crashed/killed). Leaves everything alone while a daemon is up."""
     pid_file, _log = _batch_pid_log(settings)
@@ -642,6 +653,8 @@ def _finalize_orphaned_runs(settings: Settings, error: str) -> int:
                 continue
             if _find_alive_job_for_run(run.run_id, run.agent_name, run.started_at) is not None:
                 continue  # a live job owns it — its thread finalizes the row itself
+            if started_after is not None and _as_utc(run.started_at) < started_after:
+                continue
             repo.finalize_run(run.run_id, "stopped", error=error)
             finalized += 1
     finally:

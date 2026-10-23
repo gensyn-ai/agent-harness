@@ -353,8 +353,12 @@ export function Library() {
             onClick={() =>
               run(
                 () => api.watchStop(),
-                () => {
-                  setMsg("Background fleet stopped.");
+                (res) => {
+                  setMsg(
+                    res.running
+                      ? "Stop signalled; the fleet is still finishing its current step."
+                      : "Background fleet stopped.",
+                  );
                   watch.reload();
                 },
               )

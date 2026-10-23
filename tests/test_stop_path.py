@@ -1,7 +1,9 @@
 """Issue #20: every dashboard Stop control ends in one shared stop path, and after a stop
 the "live run in progress" lock is released so redeem is allowed again."""
+import os
 import threading
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -186,3 +188,17 @@ def test_every_stop_endpoint_uses_the_shared_stop_path(ctx, monkeypatch):
 
     jobs.request_stop(job["job_id"])  # let the fake worker exit
     _wait_finished(client, job["job_id"])
+
+
+def test_daemon_stop_leaves_a_row_older_than_the_daemon_alone(ctx, monkeypatch):
+    """A `running` row that predates the daemon is another process's (e.g. a CLI run)."""
+    client, db = ctx
+    _fake_daemon(monkeypatch)
+    rid = _seed_running_live_run(db)
+    pid_file = Path(db).parent / "batch.pid"
+    pid_file.write_text("4242")
+    later = time.time() + 60
+    os.utime(pid_file, (later, later))
+
+    assert client.post("/api/watch/stop").status_code == 200
+    assert _status(db, rid) == "running"
