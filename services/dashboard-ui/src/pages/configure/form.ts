@@ -298,8 +298,8 @@ export function stepIssues(
   if (f.maxPosUsdc <= 0) add("rules", "Max position per market must be more than 0 USDC.");
   if (f.slippage < 0 || f.slippage > 100) add("rules", "Slippage must be 0–100%.");
   // Mirrors the server's continuous-session guard (assert_continuous_session_bounds).
-  if (f.cadence === "timed" && !(f.runHours > 0))
-    add("schedule", "Run for must be more than 0 hours.");
+  if (f.cadence === "timed" && !(Math.round(f.runHours * 3600) >= 1))
+    add("schedule", "Run for must be at least 1 second (more than 0 hours).");
   if (f.cadence !== "one-shot") {
     if (f.maxSteps < 0)
       add("schedule", "Continuous agents need a finite max steps per evaluation (not −1).");
