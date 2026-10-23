@@ -1315,6 +1315,8 @@ export interface components {
             started_at?: string | null;
             /** Finished At */
             finished_at?: string | null;
+            /** Ends At */
+            ends_at?: string | null;
         };
         /** LaunchBatchRequest */
         LaunchBatchRequest: {

@@ -29,6 +29,7 @@ def create_job(
     mode: Optional[str] = None,
     status: str = "queued",
     agent_names: Optional[list[str]] = None,
+    ends_at: Optional[str] = None,
 ) -> str:
     job_id = uuid.uuid4().hex
     with _LOCK:
@@ -45,6 +46,7 @@ def create_job(
             "last_wake_error": None,
             "started_at": _now(),
             "finished_at": None,
+            "ends_at": ends_at,
         }
     return job_id
 
