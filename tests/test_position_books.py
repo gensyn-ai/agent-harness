@@ -239,3 +239,19 @@ def test_rebuy_wrongly_closed_by_old_settle_is_reopened():
 
     books = build_position_books(repo, None, network="mainnet", sidecar_network="testnet")
     assert [(r.market_address, r.shares) for r in books.live] == [(m, 4.0)]
+
+
+def test_resolution_settled_buy_is_not_reopened():
+    m = "0x1111111111111111111111111111111111111111"
+    repo = Repository(make_engine(":memory:"))
+    rid = repo.start_run(_cfg(name="trader", network="mainnet", mode="live"), "m")
+    _buy(repo, rid, market=m, outcome=0, shares=10.0, fill=5.0, mode="live")
+    buy = repo.get_agent_trades("trader", settled=False)[0]
+    repo.update_trade_settlement(
+        buy.trade_id, market_settled=True, winning_outcome_idx=1, won=False, payout_usdc=0.0
+    )
+    reflection.settle_trades(repo, MockDelphiClient(), "trader")
+
+    assert repo.get_agent_trades("trader", settled=False) == []
+    books = build_position_books(repo, None, network="mainnet", sidecar_network="testnet")
+    assert books.live == []
