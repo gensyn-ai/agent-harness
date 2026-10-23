@@ -494,15 +494,22 @@ def _cmd_run_batch(args: argparse.Namespace) -> int:
 
         # --foreground: the detached one-shot body. Mirrors the watch daemon's marker/PID
         # bookkeeping so the dashboard's live-swap guard and Stop button work the same way.
+        import signal
+        import threading
         from pathlib import Path
 
         live_marker = Path(args.db).parent / "batch.live"
         if live:
             live_marker.write_text("1")
+        # SIGTERM (dashboard Stop) -> cooperative stop, so each run finalizes its own row
+        # instead of the process dying with them still marked `running`.
+        stop_event = threading.Event()
+        signal.signal(signal.SIGTERM, lambda *_: stop_event.set())
         print(f"run-batch: background fleet up; {fleet_desc}; live={live_desc}", flush=True)
         try:
             results = batch.run_batch(
-                items, db_path=args.db, max_workers=args.max_workers, manifest=manifest
+                items, db_path=args.db, max_workers=args.max_workers, manifest=manifest,
+                stop_event=stop_event,
             )
             for r in results:
                 if r.error:

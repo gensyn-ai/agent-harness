@@ -585,10 +585,20 @@ def stop_job(job_id: str) -> JobInfo:
         raise HTTPException(status_code=404, detail=f"no such job: {job_id}")
     if j.get("finished_at"):
         raise HTTPException(status_code=409, detail="job already finished")
+    _signal_stop(job_id)
+    return JobInfo(**jobs.get_job(job_id))
+
+
+# ------------------------------------------------------------------ shared stop path
+# Every Stop control in the dashboard ends in these helpers: `_signal_stop` for an
+# in-process job, `_stop_daemon` for the detached background fleet, and
+# `_finalize_orphaned_runs` so no dead worker's row keeps the live-run lock held.
+def _signal_stop(job_id: str) -> bool:
+    """Signal one in-process job to stop. True if a cooperative stop was signaled."""
     if jobs.request_stop(job_id):
         # Mark intent immediately so the UI doesn't wait for the next step boundary.
         jobs.update_job(job_id, status="stopping")
-        return JobInfo(**jobs.get_job(job_id))
+        return True
     # Legacy / bug: job thread started without a stop Event (old batch launches). Clear the
     # registry so Stop unsticks the UI; a process restart is still required to kill a
     # worker that never checks a stop flag.
@@ -598,11 +608,61 @@ def stop_job(job_id: str) -> JobInfo:
         finished_at=jobs._now(),
         error="stopped: no cooperative stop handler on this job (marked stopped)",
     )
-    return JobInfo(**jobs.get_job(job_id))
+    return False
 
 
-def _find_alive_job_for_run(run_id: str, agent_name: str | None = None) -> dict | None:
-    """Match an unfinished in-memory job to a DB run (by run_id history or agent name)."""
+def _stop_daemon(settings: Settings) -> bool:
+    """Stop the background fleet daemon (if up), then release rows it left behind.
+    True if a running daemon was signaled."""
+    pid_file, _log = _batch_pid_log(settings)
+    stopped, pid = daemon.stop(pid_file)
+    if stopped and daemon._is_alive(pid):
+        # Still finishing its current step past daemon.stop's timeout: keep its record so
+        # the live-run lock holds until it exits (it removes its own PID file then).
+        daemon.write_pid(pid_file, pid)
+        return True
+    _live_marker(settings.db_path).unlink(missing_ok=True)
+    if stopped:
+        # A one-shot fleet killed mid-run, or a crashed one, leaves its rows `running`.
+        _finalize_orphaned_runs(settings, "stopped: background fleet stopped before the run ended")
+    return stopped
+
+
+def _finalize_orphaned_runs(settings: Settings, error: str) -> int:
+    """Finalize DB runs still marked `running` that no live worker owns (dashboard
+    restart, daemon crashed/killed). Leaves everything alone while a daemon is up."""
+    pid_file, _log = _batch_pid_log(settings)
+    if daemon.status(pid_file)[0] or not Path(settings.db_path).exists():
+        return 0
+    finalized = 0
+    repo = Repository.from_sqlite(settings.db_path)
+    try:
+        for run in repo.list_runs():
+            if run.status != "running":
+                continue
+            if _find_alive_job_for_run(run.run_id, run.agent_name, run.started_at) is not None:
+                continue  # a live job owns it — its thread finalizes the row itself
+            repo.finalize_run(run.run_id, "stopped", error=error)
+            finalized += 1
+    finally:
+        repo.engine.dispose()
+    return finalized
+
+
+def _as_utc(ts) -> datetime:
+    if isinstance(ts, datetime):
+        return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+    return _as_utc(datetime.fromisoformat(str(ts).replace("Z", "+00:00")))
+
+
+def _find_alive_job_for_run(
+    run_id: str, agent_name: str | None = None, started_at=None
+) -> dict | None:
+    """Match an unfinished in-memory job to a DB run (by run_id history or agent name).
+
+    The agent-name fallback covers a run whose id the job hasn't recorded yet, so it only
+    matches a job that started before the run — an older row with the same agent name
+    (left over from a restart or a dead daemon) is an orphan, not that job's run."""
     for j in jobs.list_jobs():
         if j.get("finished_at"):
             continue
@@ -611,6 +671,8 @@ def _find_alive_job_for_run(run_id: str, agent_name: str | None = None) -> dict 
     if agent_name:
         for j in jobs.list_jobs():
             if j.get("finished_at"):
+                continue
+            if started_at is not None and _as_utc(started_at) < _as_utc(j["started_at"]):
                 continue
             names = j.get("agent_names") or []
             if j.get("label") == agent_name or agent_name in names:
@@ -631,47 +693,20 @@ def stop_all_runs(settings: Settings = Depends(get_settings)) -> StopAllResponse
     for j in jobs.list_jobs():
         if j.get("finished_at"):
             continue
-        if jobs.request_stop(j["job_id"]):
-            jobs.update_job(j["job_id"], status="stopping")
+        if _signal_stop(j["job_id"]):
             signaled += 1
         else:
-            # No stop Event (pre-fix batch jobs) — clear the in-memory "active" badge.
-            jobs.update_job(
-                j["job_id"],
-                status="stopped",
-                finished_at=jobs._now(),
-                error="stopped: no cooperative stop handler on this job (marked stopped)",
-            )
             forced += 1
 
     # The detached background fleet daemon is a separate process — in-memory job stops
     # never reach it, which used to leave its agents trading after a "Stop all".
-    pid_file, _log = _batch_pid_log(settings)
-    daemon_running, _pid = daemon.status(pid_file)
-    daemon_stopped = False
-    if daemon_running:
-        daemon_stopped, _ = daemon.stop(pid_file)
-        _live_marker(settings.db_path).unlink(missing_ok=True)
-        if daemon_stopped:
-            signaled += 1
+    daemon_stopped = _stop_daemon(settings)
+    if daemon_stopped:
+        signaled += 1
 
-    finalized = 0
-    repo = Repository.from_sqlite(settings.db_path)
-    try:
-        for run in repo.list_runs():
-            if run.status != "running":
-                continue
-            # Already signaled via a live job above — let the thread finalize itself.
-            if _find_alive_job_for_run(run.run_id, run.agent_name) is not None:
-                continue
-            repo.finalize_run(
-                run.run_id,
-                "stopped",
-                error="stopped: user requested stop-all (orphaned after restart)",
-            )
-            finalized += 1
-    finally:
-        repo.engine.dispose()
+    finalized = _finalize_orphaned_runs(
+        settings, "stopped: user requested stop-all (orphaned after restart)"
+    )
 
     parts = [f"Signaled {signaled} live job(s)"]
     if daemon_stopped:
@@ -750,10 +785,9 @@ def stop_run(run_id: str, settings: Settings = Depends(get_settings)) -> StopRun
         run = traj["run"]
         agent_name = run.get("agent_name")
 
-        job = _find_alive_job_for_run(run_id, agent_name)
+        job = _find_alive_job_for_run(run_id, agent_name, run.get("started_at"))
         if job is not None:
-            jobs.request_stop(job["job_id"])
-            jobs.update_job(job["job_id"], status="stopping")
+            _signal_stop(job["job_id"])
             return StopRunResponse(
                 ok=True,
                 mode="signal",
@@ -776,8 +810,7 @@ def stop_run(run_id: str, settings: Settings = Depends(get_settings)) -> StopRun
         pid_file, _log = _batch_pid_log(settings)
         daemon_running, _pid = daemon.status(pid_file)
         if daemon_running:
-            daemon.stop(pid_file)
-            _live_marker(settings.db_path).unlink(missing_ok=True)
+            _stop_daemon(settings)
             return StopRunResponse(
                 ok=True,
                 mode="daemon",
@@ -903,9 +936,10 @@ def watch_start(
 @router.post("/watch/stop", response_model=WatchStatus, dependencies=[Depends(require_auth)])
 def watch_stop(settings: Settings = Depends(get_settings)) -> WatchStatus:
     pid_file, _ = _batch_pid_log(settings)
-    _, pid = daemon.stop(pid_file)
-    _live_marker(settings.db_path).unlink(missing_ok=True)
-    return WatchStatus(running=False, pid=pid)
+    pid = daemon.read_pid(pid_file)
+    _stop_daemon(settings)
+    running, _ = daemon.status(pid_file)
+    return WatchStatus(running=running, pid=pid)
 
 
 @router.get("/watch/status", response_model=WatchStatus)
