@@ -114,6 +114,17 @@ def check_openrouter_key(
     return ("ok", "OpenRouter accepted the key")
 
 
+def list_openrouter_models(*, base_url: str = OPENROUTER_BASE_URL, timeout: float = 8.0) -> list[str]:
+    """Model ids from OpenRouter's public `GET /models` (no key needed), sorted. Returns []
+    on any failure so the config form falls back to free-text model entry."""
+    try:
+        resp = httpx.get(base_url.rstrip("/") + "/models", timeout=timeout)
+        resp.raise_for_status()
+        return sorted(m["id"] for m in resp.json()["data"])
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        return []
+
+
 class OpenRouterClient:
     def __init__(
         self,
