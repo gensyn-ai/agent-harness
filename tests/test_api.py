@@ -966,6 +966,45 @@ def test_launch_with_live_selection(app_ctx, sidecar_up, monkeypatch):
     )
 
 
+def test_batch_launch_allows_live_fleet_when_run_active(app_ctx, sidecar_up, monkeypatch):
+    # Library "Launch Fleet (N)" (#29): a running live agent must not block a fleet launch
+    # with "a live run is already in progress" — the sidecar serializes wallet writes.
+    from harness.batch import AgentResult
+
+    client, _rid, db, _tmp = app_ctx
+    cfg = load_config(EXAMPLE)
+    cfg.mode = "live"
+    cfg.model.model_identifier = "m"
+    cfg.logging.sqlite_path = db
+    repo = Repository.from_sqlite(db)
+    repo.start_run(cfg, "m", wallet_address="0xW")
+    repo.engine.dispose()
+
+    saved = load_config(EXAMPLE).canonical_dict()
+    client.post("/api/configs", json={"name": "alpha", "config": saved})
+    client.post("/api/configs", json={"name": "beta", "config": saved})
+    monkeypatch.setattr(
+        "harness.batch.run_batch",
+        lambda items, **_kw: [
+            AgentResult(
+                label=label, agent_name="a", archetype="x", mode=c.mode,
+                run_id="r", status="completed", trades=0,
+            )
+            for label, c in items
+        ],
+    )
+    r = client.post(
+        "/api/batch/launch", json={"names": ["alpha", "beta"], "live": ["alpha", "beta"]}
+    )
+    assert r.status_code == 200, r.text
+    # let the job finish while run_batch is still patched
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        if client.get(f"/api/jobs/{r.json()['job_id']}").json()["status"] != "running":
+            break
+        time.sleep(0.05)
+
+
 def test_sidecar_status_reports_offline_when_down(app_ctx):
     client, _rid, _db, _tmp = app_ctx
     s = client.get("/api/sidecar/status").json()
