@@ -1001,3 +1001,16 @@ def test_auth_guards_write_endpoints(tmp_path):
         headers={"X-Dashboard-Token": "secret"},
     )
     assert ok.status_code == 200
+
+
+def test_run_detail_timestamps_carry_utc_offset(app_ctx):
+    # SQLite drops tzinfo; an offset-less ISO string is parsed as local time by
+    # browsers, shifting every time the dashboard shows by the viewer's UTC offset.
+    from datetime import datetime, timedelta
+
+    client, rid, _db, _tmp = app_ctx
+    body = client.get(f"/api/runs/{rid}").json()
+    stamps = [body["run"]["started_at"], body["run"]["ended_at"]]
+    stamps += [s["timestamp"] for s in body["steps"]] + [t["created_at"] for t in body["trades"]]
+    for s in stamps:
+        assert datetime.fromisoformat(s).utcoffset() == timedelta(0), s

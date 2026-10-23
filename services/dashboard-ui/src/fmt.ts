@@ -26,16 +26,22 @@ export function shortAddr(a: string | null | undefined): string {
   return a.length > 13 ? `${a.slice(0, 8)}…${a.slice(-5)}` : a;
 }
 
+// The server stores UTC. Older payloads may lack an offset, which `new Date` would
+// read as local time, so treat an offset-less date-time as UTC.
+export function parseTs(s: string): Date {
+  return new Date(/T[^Z+-]*$/.test(s) ? `${s}Z` : s);
+}
+
 export function ts(s: string | null | undefined): string {
   if (!s) return "—";
-  const d = new Date(s);
+  const d = parseTs(s);
   return Number.isNaN(d.getTime()) ? s : d.toLocaleString();
 }
 
 // Compact wall-clock time (HH:MM:SS) for the live activity feed.
 export function clock(s: string | null | undefined): string {
   if (!s) return "";
-  const d = new Date(s);
+  const d = parseTs(s);
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString();
 }
 

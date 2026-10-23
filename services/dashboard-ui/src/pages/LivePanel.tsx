@@ -12,7 +12,7 @@ import {
   networkBadge,
   statusBadge,
 } from "../components/common";
-import { num, pnlClass, shortAddr, ts, usd } from "../fmt";
+import { num, parseTs, pnlClass, shortAddr, ts, usd } from "../fmt";
 import { useAsync, type AsyncState } from "../hooks";
 import type {
   ActivityEvent,
@@ -589,7 +589,7 @@ function AgentsTable({
 
 function agoLabel(iso: string | undefined | null, nowMs: number): string {
   if (!iso) return "—";
-  const t = Date.parse(iso);
+  const t = parseTs(iso).getTime();
   if (Number.isNaN(t)) return "—";
   const s = Math.max(0, Math.floor((nowMs - t) / 1000));
   if (s < 5) return "just now";
