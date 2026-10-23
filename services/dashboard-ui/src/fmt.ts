@@ -39,6 +39,15 @@ export function clock(s: string | null | undefined): string {
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString();
 }
 
+// "ends 10/23/2026, 6:30:00 PM · 2h 5m left" for an agent with a deadline.
+export function endsAt(s: string): string {
+  const ms = new Date(s).getTime() - Date.now();
+  if (Number.isNaN(ms)) return "";
+  if (ms <= 0) return "time's up, stopping";
+  const m = Math.ceil(ms / 60000);
+  return `ends ${ts(s)} · ${Math.floor(m / 60)}h ${m % 60}m left`;
+}
+
 export function pnlClass(n: number | null | undefined): string {
   if (n === null || n === undefined) return "";
   return n > 0 ? "pos" : n < 0 ? "neg" : "";

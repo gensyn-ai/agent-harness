@@ -2,6 +2,7 @@ import os
 import re
 import sys
 import threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import yaml
@@ -384,12 +385,18 @@ def launch_run(req: LaunchRunRequest, settings: Settings = Depends(get_settings)
             # Continuous: keep a long-running watcher up (one normal run per wake).
             # In-process thread + a stop Event; the job stays "running" (so it also
             # counts toward the <=1-live-trader guard) until stopped or it errors.
+            runtime = config.watch.max_runtime_seconds
             job_id = jobs.create_job(
                 "watch",
                 config.agent.name,
                 mode=config.mode,
                 status="running",
                 agent_names=[config.agent.name],
+                ends_at=(
+                    (datetime.now(timezone.utc) + timedelta(seconds=runtime)).isoformat()
+                    if runtime
+                    else None
+                ),
             )
             stop = threading.Event()
             wake = threading.Event()
