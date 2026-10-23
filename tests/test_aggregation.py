@@ -1,5 +1,7 @@
 from harness.aggregation import history_for_config, summarize_by_config
 from harness.config import load_config
+from harness.leaderboard.aggregation import summarize_leaderboard
+from harness.metrics import compute_run_metrics
 from harness.store.db import make_engine
 from harness.store.repository import Repository
 
@@ -100,3 +102,40 @@ def test_summarize_pnl_is_cumulative_not_latest_run_only():
     assert hist["metrics"].win_rate == 1.0
     assert hist["trade_count"] == 1
     assert hist["step_count"] == 3
+
+
+def test_win_rate_is_wins_over_resolved_and_every_view_agrees():
+    """Sells, buys closed by a sell, and open bets are not settled wins or losses."""
+    cfg = load_config(EXAMPLE)
+    cfg.model.model_identifier = "m"
+    repo = Repository(make_engine(":memory:"))
+    base = {"outcome_idx": 0, "shares": 10.0, "fill_usdc": 5.0, "mode": "paper",
+            "simulated": True, "status": "filled"}
+    # (side, settlement written later): resolved win, resolved loss, a buy closed by a
+    # sell (booked without a winner), the profitable sell itself, and an open buy.
+    rows = [
+        ("buy", "0xA", dict(market_settled=True, winning_outcome_idx=0, won=True, payout_usdc=10.0)),
+        ("buy", "0xB", dict(market_settled=True, winning_outcome_idx=1, won=False, payout_usdc=0.0)),
+        ("buy", "0xC", dict(market_settled=True, winning_outcome_idx=None, won=None, payout_usdc=5.0)),
+        ("sell", "0xC", dict(market_settled=True, winning_outcome_idx=None, won=True, payout_usdc=5.0)),
+        ("buy", "0xD", None),
+    ]
+    runs = []
+    for wake in range(2):
+        rid = repo.start_run(cfg, "m")
+        runs.append(rid)
+        for i, (side, market, settle) in enumerate(rows if wake == 0 else rows[:1]):
+            repo.write_step(rid, step_idx=i, action_type=side,
+                            trade={**base, "side": side, "market_address": f"{market}{wake}"})
+            if settle:
+                t = repo.get_trades_for_run(rid)[-1]
+                repo.update_trade_settlement(t.trade_id, **settle)
+        repo.finalize_run(rid, "completed", pnl=None)
+
+    fleet = summarize_by_config(repo)[0]
+    record = history_for_config(repo, cfg.config_hash())["metrics"]
+    board = summarize_leaderboard(repo)[0]
+    for view in (fleet, record, board):
+        assert (view.won_trades, view.settled_trades, view.win_rate) == (2, 3, 2 / 3)
+    wake0 = compute_run_metrics(repo, runs[0])
+    assert (wake0.won_trades, wake0.settled_trades, wake0.win_rate) == (1, 2, 0.5)

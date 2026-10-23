@@ -76,7 +76,10 @@ decided, and why), the trades it placed, the performance **metrics**, and the **
   70% implied chance).
 - **P&L (profit & loss)** — money made or lost. *Realized* P&L counts bets that have settled;
   on paper runs it's simulated, on live runs it's real.
-- **Win rate** — share of settled bets that paid out.
+- **Win rate** — wins over settled bets: of the trades whose market has resolved, the share
+  that picked the winning outcome. Open bets don't count yet, and a position sold before the
+  market resolved is neither a win nor a loss. Fleet and the run page show it the same way,
+  e.g. 78% (21/27 settled).
 - **Max drawdown** — the largest peak-to-trough drop in value during a run; a measure of how
   rough the ride was. Smaller is steadier.
 - **Sharpe-style return** — return divided by how bumpy it was (volatility). Higher means more

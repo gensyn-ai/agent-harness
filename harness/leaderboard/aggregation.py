@@ -13,6 +13,7 @@ from harness.metrics import (
     market_resolved,
     extract_settled_decisions,
     open_positions_from_trades,
+    win_record,
 )
 from harness.store.repository import Repository
 
@@ -256,7 +257,7 @@ def summarize_leaderboard(repo: Repository) -> list[LeaderboardRow]:
         filled = repo.get_agent_trades(agent, status="filled", settled=None)
         settled = [t for t in filled if market_resolved(t)]
         open_trades = [t for t in filled if t.market_settled is None]
-        won = sum(1 for t in settled if t.won)
+        won, _, win_rate = win_record(filled)
 
         rep_steps = repo.get_trajectory(rep.run_id)["steps"]
 
@@ -275,7 +276,7 @@ def summarize_leaderboard(repo: Repository) -> list[LeaderboardRow]:
                 pct_return=_pct(current_value, baseline),
                 abs_pnl_usdc=round(current_value - baseline, 6),
                 rank=0,  # assigned after sort
-                win_rate=(won / len(settled)) if settled else None,
+                win_rate=win_rate,
                 brier=_brier(repo, settled),
                 total_trades=len(filled),
                 settled_trades=len(settled),
