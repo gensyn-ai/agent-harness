@@ -55,6 +55,7 @@ from harness.config import (
 )
 from harness.delphi import preflight
 from harness.delphi.client import DelphiError, HttpDelphiClient
+from harness.llm.openrouter_client import list_openrouter_models
 from harness.scaffolds import REGISTRY
 from harness.store.repository import Repository
 
@@ -201,6 +202,13 @@ def _archetype_response() -> ArchetypesResponse:
 def archetypes() -> ArchetypesResponse:
     """Registered scaffold archetypes — the config-form dropdown source of truth."""
     return _archetype_response()
+
+
+@router.get("/models", response_model=list[str])
+def models() -> list[str]:
+    """OpenRouter model ids for the config-form model picker; [] if OpenRouter is
+    unreachable, and the form falls back to a free-text id."""
+    return list_openrouter_models()
 
 
 @router.get("/archetypes/{name}", response_model=PromptArchetypeResponse)

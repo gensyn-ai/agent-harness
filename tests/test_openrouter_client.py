@@ -3,7 +3,11 @@ import openai
 import pytest
 
 from harness.llm.base import LLMAuthError, LLMError, LLMRateLimitError
-from harness.llm.openrouter_client import DEFAULT_MAX_RETRIES, OpenRouterClient
+from harness.llm.openrouter_client import (
+    DEFAULT_MAX_RETRIES,
+    OpenRouterClient,
+    list_openrouter_models,
+)
 
 """
 Offline unit tests for OpenRouterClient's error wrapping: SDK/transport failures must surface
@@ -127,3 +131,29 @@ def test_pin_provider_sets_only_from_model_slug(monkeypatch):
         "only": ["anthropic"],
         "allow_fallbacks": False,
     }
+
+
+def test_list_models_sorted_ids(monkeypatch):
+    def fake_get(url, timeout):
+        assert url.endswith("/models")
+        return httpx.Response(200, json={"data": [{"id": "z/b"}, {"id": "a/c"}]}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    assert list_openrouter_models() == ["a/c", "z/b"]
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [httpx.ConnectError("down"), httpx.Response(503), httpx.Response(200, text="not json"), httpx.Response(200, json={})],
+)
+def test_list_models_falls_back_to_empty(monkeypatch, outcome):
+    """Any OpenRouter failure yields [] so the config form keeps its free-text model field."""
+
+    def fake_get(url, timeout):
+        if isinstance(outcome, Exception):
+            raise outcome
+        outcome.request = httpx.Request("GET", url)
+        return outcome
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    assert list_openrouter_models() == []

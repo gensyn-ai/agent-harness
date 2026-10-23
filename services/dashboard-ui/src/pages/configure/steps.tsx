@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
+import { api } from "../../api";
 import { Loading } from "../../components/common";
+import { useAsync } from "../../hooks";
 import type { ArchetypesResponse } from "../../types";
 import { CheckboxLabel, FieldHint, MoreOptions, NumberField } from "./fields";
 import {
@@ -426,6 +428,9 @@ export function ScheduleStep({ f, set }: StepProps) {
 
 // 6. Model & memory
 export function ModelStep({ f, set }: StepProps) {
+  // Suggestions only: the input stays free text, so a failed fetch or an id missing from the
+  // list (e.g. a saved config's model) still works.
+  const models = useAsync(() => api.models(), [], undefined, "models");
   return (
     <>
       <StepIntro>
@@ -436,11 +441,20 @@ export function ModelStep({ f, set }: StepProps) {
         <div className="field">
           <label>Model (blank → server default)</label>
           <input
+            list="openrouter-models"
             value={f.model}
             placeholder="e.g. anthropic/claude-sonnet-5"
             onChange={(e) => set("model", e.target.value)}
           />
-          <FieldHint>OpenRouter model id. Blank uses the server's OPENROUTER_MODEL.</FieldHint>
+          <datalist id="openrouter-models">
+            {(models.data ?? []).map((m) => (
+              <option key={m} value={m} />
+            ))}
+          </datalist>
+          <FieldHint>
+            OpenRouter model id: pick from the list or type any id. Blank uses the server's
+            OPENROUTER_MODEL.
+          </FieldHint>
         </div>
         <div className="field">
           <label>Web search</label>
