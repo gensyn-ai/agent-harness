@@ -78,14 +78,11 @@ def settle_trades(
     resolves BUY trades against on-chain winning outcomes, reducing share counts
     by prior sells so exited size is not paid out again.
     """
-    pending = repo.get_agent_trades(agent_name, status="filled", settled=False)
-    pending_buys = [t for t in pending if t.side == "buy"]
-    if not pending_buys:
-        return []
+    filled = repo.get_agent_trades(agent_name, status="filled", settled=None)
 
     # Shares already exited via sells (all filled sells, including settled exits).
     sold_remaining: dict[tuple[str, int], float] = {}
-    for t in repo.get_agent_trades(agent_name, status="filled", settled=None):
+    for t in filled:
         if t.side != "sell":
             continue
         key = ((t.market_address or "").lower(), int(t.outcome_idx))
@@ -94,13 +91,24 @@ def settle_trades(
     newly: list[Trade] = []
     # Cache per market — many trades share a few markets; avoid N identical get_market calls.
     market_cache: dict[str, int | None] = {}
-    for t in pending_buys:
+    # Walk every buy oldest-first so sells are spent on the buys they closed; skipping
+    # settled buys here would hand their sells to a later re-buy and settle it away.
+    for t in filled:
+        if t.side != "buy":
+            continue
         mid = (t.market_address or "").lower()
         key = (mid, int(t.outcome_idx))
         buy_shares = float(t.shares or 0.0)
         sell_alloc = min(buy_shares, sold_remaining.get(key, 0.0))
         sold_remaining[key] = sold_remaining.get(key, 0.0) - sell_alloc
         open_shares = buy_shares - sell_alloc
+        if t.market_settled is not None:
+            if t.winning_outcome_idx is not None or open_shares <= 1e-12:
+                continue
+            # Exit-closed by a sell that an earlier buy had already spent (#22): reopen it.
+            repo.update_trade_settlement(
+                t.trade_id, market_settled=None, winning_outcome_idx=None, won=None, payout_usdc=None
+            )
 
         if open_shares <= 1e-12:
             # Fully exited via sells — attribute P&L to sell rows; buy is cash-neutral.

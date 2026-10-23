@@ -385,7 +385,7 @@ class Repository:
         self,
         trade_id: int,
         *,
-        market_settled: bool,
+        market_settled: Optional[bool],
         winning_outcome_idx: Optional[int],
         won: Optional[bool],
         payout_usdc: Optional[float],
