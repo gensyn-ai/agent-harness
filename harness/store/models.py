@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from sqlalchemy import JSON, Column
+from sqlalchemy import JSON, Column, DateTime, TypeDecorator
 from sqlmodel import Field, SQLModel
 
 """
@@ -28,6 +28,27 @@ def iso_utc(dt: Optional[datetime]) -> Optional[str]:
     return dt.isoformat()
 
 
+class UTCDateTime(TypeDecorator):
+    """DateTime that always reads back tz-aware UTC.
+
+    SQLite stores no offset, so a plain DateTime column returns naive values and
+    every `model_dump(mode="json")` would emit an offset-less ISO string. Browsers
+    parse those as local time and shift them by the viewer's UTC offset. Storing
+    UTC and re-attaching it on read keeps every serialized timestamp unambiguous.
+    """
+
+    impl = DateTime
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is not None and value.tzinfo is not None:
+            value = value.astimezone(timezone.utc).replace(tzinfo=None)
+        return value
+
+    def process_result_value(self, value, dialect):
+        return value.replace(tzinfo=timezone.utc) if value is not None else None
+
+
 class Run(SQLModel, table=True):
     __tablename__ = "runs"
 
@@ -41,8 +62,8 @@ class Run(SQLModel, table=True):
     config_json: Optional[dict[str, Any]] = Field(default=None, sa_column=Column(JSON))
     config_hash: str
     status: str = "running"  # running | completed | failed
-    started_at: datetime = Field(default_factory=_utcnow)
-    ended_at: Optional[datetime] = None
+    started_at: datetime = Field(default_factory=_utcnow, sa_type=UTCDateTime)
+    ended_at: Optional[datetime] = Field(default=None, sa_type=UTCDateTime)
     # The portfolio baseline this run started from: paper = configured
     # risk.starting_capital_usdc; real = wallet USDC snapshotted at run start.
     starting_capital_usdc: Optional[float] = None
@@ -61,7 +82,7 @@ class Step(SQLModel, table=True):
     step_id: Optional[int] = Field(default=None, primary_key=True)
     run_id: str = Field(foreign_key="runs.run_id", index=True)
     step_idx: int
-    timestamp: datetime = Field(default_factory=_utcnow)
+    timestamp: datetime = Field(default_factory=_utcnow, sa_type=UTCDateTime)
     observation_json: Optional[dict[str, Any]] = Field(default=None, sa_column=Column(JSON))
     prompt_json: Optional[dict[str, Any]] = Field(default=None, sa_column=Column(JSON))
     llm_response_raw: Optional[str] = None
@@ -94,7 +115,7 @@ class Trade(SQLModel, table=True):
     tx_hash: Optional[str] = None
     status: str = "filled"  # filled | rejected | failed
     error: Optional[str] = None
-    created_at: datetime = Field(default_factory=_utcnow)
+    created_at: datetime = Field(default_factory=_utcnow, sa_type=UTCDateTime)
 
     # --- settlement backfill (nullable) ---
     market_settled: Optional[bool] = None
@@ -103,7 +124,7 @@ class Trade(SQLModel, table=True):
     payout_usdc: Optional[float] = None
     # When this resolved trade was fed into the agent's journal. Separate from settlement:
     # the dashboard/daemon settle trades on their own clocks, and reflection must still see them.
-    reflected_at: Optional[datetime] = None
+    reflected_at: Optional[datetime] = Field(default=None, sa_type=UTCDateTime)
 
 
 class MarketSettlementCheck(SQLModel, table=True):
@@ -118,12 +139,12 @@ class MarketSettlementCheck(SQLModel, table=True):
     __tablename__ = "market_settlement_checks"
 
     market_address: str = Field(primary_key=True)
-    closes_at: Optional[datetime] = None      # chain's resolve time, once it reports one
-    next_check_at: datetime = Field(default_factory=_utcnow, index=True)
-    last_checked_at: Optional[datetime] = None
+    closes_at: Optional[datetime] = Field(default=None, sa_type=UTCDateTime)  # chain's resolve time, once it reports one
+    next_check_at: datetime = Field(default_factory=_utcnow, sa_type=UTCDateTime, index=True)
+    last_checked_at: Optional[datetime] = Field(default=None, sa_type=UTCDateTime)
     checks: Optional[int] = 0                 # total chain queries for this market
     consecutive_errors: Optional[int] = 0     # unreadable market (e.g. dropped from the factory)
-    settled_at: Optional[datetime] = None     # set once the chain named a winner
+    settled_at: Optional[datetime] = Field(default=None, sa_type=UTCDateTime)  # set once the chain named a winner
     last_error: Optional[str] = None
 
 
@@ -139,7 +160,7 @@ class EquitySnapshot(SQLModel, table=True):
 
     id: Optional[int] = Field(default=None, primary_key=True)
     run_id: str = Field(foreign_key="runs.run_id", index=True)
-    ts: datetime = Field(default_factory=_utcnow, index=True)
+    ts: datetime = Field(default_factory=_utcnow, sa_type=UTCDateTime, index=True)
     portfolio_value_usdc: float       # cash + Σ(open_shares × current_spot)
     cash_usdc: float
     positions_value_usdc: float       # Σ(open_shares × current_spot)

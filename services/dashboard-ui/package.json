@@ -9,7 +9,11 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "gen:types": "openapi-typescript ./openapi.json -o src/api-types.ts"
+    "gen:types": "openapi-typescript ./openapi.json -o src/api-types.ts",
+    "test": "TZ=America/Los_Angeles node --test src/fmt.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.18"
   },
   "dependencies": {
     "react": "^18.3.1",
