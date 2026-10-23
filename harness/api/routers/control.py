@@ -617,16 +617,15 @@ def _stop_daemon(settings: Settings) -> bool:
     pid_file, _log = _batch_pid_log(settings)
     # Only rows started after the daemon (minus launch slack) can be its own; an older
     # `running` row is another process's (e.g. a CLI run) and is left alone.
-    since = (
-        datetime.fromtimestamp(pid_file.stat().st_mtime, timezone.utc) - timedelta(seconds=5)
-        if pid_file.exists()
-        else None
-    )
+    st = pid_file.stat() if pid_file.exists() else None
+    since = datetime.fromtimestamp(st.st_mtime, timezone.utc) - timedelta(seconds=5) if st else None
     stopped, pid = daemon.stop(pid_file)
     if stopped and daemon._is_alive(pid):
         # Still finishing its current step past daemon.stop's timeout: keep its record so
         # the live-run lock holds until it exits (it removes its own PID file then).
         daemon.write_pid(pid_file, pid)
+        if st:  # keep the launch mtime so a later Stop's sweep scope still covers its rows
+            os.utime(pid_file, (st.st_atime, st.st_mtime))
         return True
     _live_marker(settings.db_path).unlink(missing_ok=True)
     if stopped:
