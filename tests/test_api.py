@@ -997,6 +997,12 @@ def test_batch_launch_allows_live_fleet_when_run_active(app_ctx, sidecar_up, mon
         "/api/batch/launch", json={"names": ["alpha", "beta"], "live": ["alpha", "beta"]}
     )
     assert r.status_code == 200, r.text
+    # let the job finish while run_batch is still patched
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        if client.get(f"/api/jobs/{r.json()['job_id']}").json()["status"] != "running":
+            break
+        time.sleep(0.05)
 
 
 def test_sidecar_status_reports_offline_when_down(app_ctx):
