@@ -182,9 +182,12 @@ export const api = {
   libraryDelete: (name: string, dir?: string) =>
     http<{ deleted: string }>(`/configs/library/item${qs({ name, dir })}`, { method: "DELETE" }),
   jobs: () => http<JobInfo[]>("/jobs"),
-  jobStop: (id: string) => http<JobInfo>(`/jobs/${id}/stop`, { method: "POST" }),
+  /** Stop a job; with `agent`, only that agent of a fleet job (the rest keep running). */
+  jobStop: (id: string, agent?: string) =>
+    http<JobInfo>(`/jobs/${id}/stop${qs({ agent })}`, { method: "POST" }),
   jobWake: (id: string) => http<JobInfo>(`/jobs/${id}/wake`, { method: "POST" }),
-  /** Stop by run id: signals a live job if present, else finalizes an orphaned DB run. */
+  /** Stop one agent by run id: signals its own switch in a live job, drops its stop file
+   * for a background-fleet agent, else finalizes an orphaned DB run. */
   runStop: (runId: string) =>
     http<{ ok: boolean; mode: string; run_id: string; message: string }>(
       `/runs/${runId}/stop`,
@@ -209,7 +212,6 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ configs_dir, names, live: live ?? null, continuous }),
     }),
-  watchStop: () => http<WatchStatus>("/watch/stop", { method: "POST" }),
   sidecarStatus: () => http<SidecarStatus>("/sidecar/status"),
   sidecarNetworks: () => http<NetworksInfo>("/sidecar/networks"),
   sidecarStart: (allow_trades = false, network?: string | null) =>

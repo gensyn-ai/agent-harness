@@ -343,29 +343,8 @@ export function Library() {
       {watch.data?.running ? (
         <div className="toolbar" style={{ marginTop: 8 }}>
           <span className="muted">
-            Background fleet: running (pid {watch.data.pid})
+            Background fleet: running (pid {watch.data.pid}). Stop its agents on the Live page.
           </span>
-          <span className="spacer" />
-          <button
-            className="btn"
-            disabled={busy}
-            title="Stop the running background fleet daemon."
-            onClick={() =>
-              run(
-                () => api.watchStop(),
-                (res) => {
-                  setMsg(
-                    res.running
-                      ? "Stop signalled; the fleet is still finishing its current step."
-                      : "Background fleet stopped.",
-                  );
-                  watch.reload();
-                },
-              )
-            }
-          >
-            Stop background fleet
-          </button>
         </div>
       ) : null}
 

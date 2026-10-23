@@ -1307,6 +1307,11 @@ export interface components {
              * @default []
              */
             agent_names: string[];
+            /**
+             * Stopped Agents
+             * @default []
+             */
+            stopped_agents?: string[];
             /** Error */
             error?: string | null;
             /** Last Wake Error */

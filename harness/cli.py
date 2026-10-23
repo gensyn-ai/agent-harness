@@ -358,6 +358,23 @@ def _batch_paths(args: argparse.Namespace) -> tuple["Path", "Path"]:
     return pid, log
 
 
+def _fleet_stop(items, db_path: str):
+    """Daemon fleet stop: SIGTERM stops every agent; a per-agent stop file (written by
+    the dashboard's per-agent Stop) stops only that agent."""
+    import shutil
+    import threading
+
+    from harness import batch
+
+    # Stale files from an earlier fleet would stop a relaunched agent at once.
+    shutil.rmtree(batch.stop_dir(db_path), ignore_errors=True)
+    stop = batch.FleetStop(cfg.agent.name for _, cfg in items)
+    threading.Thread(
+        target=batch.watch_stop_files, args=(stop, db_path), name="stop-files", daemon=True
+    ).start()
+    return stop
+
+
 def _cmd_run_batch(args: argparse.Namespace) -> int:
     from harness import batch, daemon, wallets
 
@@ -448,7 +465,6 @@ def _cmd_run_batch(args: argparse.Namespace) -> int:
 
         # --foreground: the daemon body / systemd ExecStart.
         import signal
-        import threading
         from pathlib import Path
 
         # Record that THIS continuous daemon includes a live trader, so the dashboard's
@@ -458,7 +474,7 @@ def _cmd_run_batch(args: argparse.Namespace) -> int:
         if live:
             live_marker.write_text("1")
 
-        stop_event = threading.Event()
+        stop_event = _fleet_stop(items, args.db)
         signal.signal(signal.SIGTERM, lambda *_: stop_event.set())
         print(f"run-batch: continuous fleet up; {fleet_desc}; live={live_desc}", flush=True)
         try:
@@ -495,7 +511,6 @@ def _cmd_run_batch(args: argparse.Namespace) -> int:
         # --foreground: the detached one-shot body. Mirrors the watch daemon's marker/PID
         # bookkeeping so the dashboard's live-swap guard and Stop button work the same way.
         import signal
-        import threading
         from pathlib import Path
 
         live_marker = Path(args.db).parent / "batch.live"
@@ -503,7 +518,7 @@ def _cmd_run_batch(args: argparse.Namespace) -> int:
             live_marker.write_text("1")
         # SIGTERM (dashboard Stop) -> cooperative stop, so each run finalizes its own row
         # instead of the process dying with them still marked `running`.
-        stop_event = threading.Event()
+        stop_event = _fleet_stop(items, args.db)
         signal.signal(signal.SIGTERM, lambda *_: stop_event.set())
         print(f"run-batch: background fleet up; {fleet_desc}; live={live_desc}", flush=True)
         try:

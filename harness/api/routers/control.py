@@ -511,7 +511,7 @@ def launch_batch(req: LaunchBatchRequest, settings: Settings = Depends(get_setti
             status="running",
             agent_names=[cfg.agent.name for _, cfg in items],
         )
-        stop = threading.Event()
+        stop = batch.FleetStop(cfg.agent.name for _, cfg in items)  # one switch per agent
         jobs.register_stop(job_id, stop)
 
         def _work() -> None:
@@ -578,14 +578,15 @@ def get_job(job_id: str, settings: Settings = Depends(get_settings)) -> JobInfo:
 
 
 @router.post("/jobs/{job_id}/stop", response_model=JobInfo, dependencies=[Depends(require_auth)])
-def stop_job(job_id: str) -> JobInfo:
-    """Stop a running agent job (one-shot, batch, or continuous). Takes effect between steps/wakes."""
+def stop_job(job_id: str, agent: str | None = None) -> JobInfo:
+    """Stop a running agent job (one-shot, batch, or continuous). Takes effect between steps/wakes.
+    With `agent`, a fleet job stops only that agent and the rest keep running."""
     j = jobs.get_job(job_id)
     if j is None:
         raise HTTPException(status_code=404, detail=f"no such job: {job_id}")
     if j.get("finished_at"):
         raise HTTPException(status_code=409, detail="job already finished")
-    _signal_stop(job_id)
+    _signal_stop(job_id, agent)
     return JobInfo(**jobs.get_job(job_id))
 
 
@@ -593,8 +594,11 @@ def stop_job(job_id: str) -> JobInfo:
 # Every Stop control in the dashboard ends in these helpers: `_signal_stop` for an
 # in-process job, `_stop_daemon` for the detached background fleet, and
 # `_finalize_orphaned_runs` so no dead worker's row keeps the live-run lock held.
-def _signal_stop(job_id: str) -> bool:
-    """Signal one in-process job to stop. True if a cooperative stop was signaled."""
+def _signal_stop(job_id: str, agent_name: str | None = None) -> bool:
+    """Signal one in-process job to stop. True if a cooperative stop was signaled.
+    With `agent_name`, a fleet job stops only that agent (a single-agent job is the agent)."""
+    if agent_name is not None and jobs.request_agent_stop(job_id, agent_name):
+        return True
     if jobs.request_stop(job_id):
         # Mark intent immediately so the UI doesn't wait for the next step boundary.
         jobs.update_job(job_id, status="stopping")
@@ -799,7 +803,7 @@ def stop_run(run_id: str, settings: Settings = Depends(get_settings)) -> StopRun
 
         job = _find_alive_job_for_run(run_id, agent_name, run.get("started_at"))
         if job is not None:
-            _signal_stop(job["job_id"])
+            _signal_stop(job["job_id"], agent_name)
             return StopRunResponse(
                 ok=True,
                 mode="signal",
@@ -817,22 +821,20 @@ def stop_run(run_id: str, settings: Settings = Depends(get_settings)) -> StopRun
         # Not one of this process's jobs. If the detached background fleet daemon is up,
         # this run almost certainly belongs to it — finalizing the row here would only
         # repaint the UI while the daemon keeps trading (and, if continuous, opens a new
-        # run on its next wake). The daemon has one shared stop signal, so stopping this
-        # agent stops the whole background fleet — say so rather than pretend otherwise.
+        # run on its next wake). Drop this agent's stop file instead: the daemon polls it
+        # and stops only this agent; the rest of the background fleet keeps running.
         pid_file, _log = _batch_pid_log(settings)
         daemon_running, _pid = daemon.status(pid_file)
         if daemon_running:
-            _stop_daemon(settings)
+            f = batch.stop_file(settings.db_path, agent_name)
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.touch()
             return StopRunResponse(
                 ok=True,
                 mode="daemon",
                 run_id=run_id,
                 job_id=None,
-                message=(
-                    "This agent runs inside the background fleet daemon, which has one "
-                    "shared stop switch — the daemon was stopped, so every agent in it "
-                    "winds down after its current step."
-                ),
+                message="Stop sent to this background-fleet agent; it exits after its current step.",
             )
 
         repo.finalize_run(

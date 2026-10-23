@@ -42,6 +42,7 @@ def create_job(
             "run_id": None,
             "run_ids": [],
             "agent_names": list(agent_names or []),
+            "stopped_agents": [],
             "error": None,
             "last_wake_error": None,
             "started_at": _now(),
@@ -104,6 +105,19 @@ def request_stop(job_id: str) -> bool:
     if event is None:
         return False
     event.set()
+    return True
+
+
+def request_agent_stop(job_id: str, agent_name: str) -> bool:
+    """Stop one agent of a fleet job (its FleetStop switch); the rest keep running.
+    False if the job is not a fleet with that agent."""
+    with _LOCK:
+        event = _STOP_EVENTS.get(job_id)
+        if event is None or not hasattr(event, "stop_agent") or not event.stop_agent(agent_name):
+            return False
+        j = _JOBS.get(job_id)
+        if j is not None and agent_name not in j["stopped_agents"]:
+            j["stopped_agents"].append(agent_name)
     return True
 
 
