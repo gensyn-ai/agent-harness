@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "gen:types": "openapi-typescript ./openapi.json -o src/api-types.ts",
-    "test": "TZ=America/Los_Angeles node --test src/fmt.test.mjs src/hooks.test.mjs"
+    "test": "TZ=America/Los_Angeles node --test src/fmt.test.mjs src/hooks.test.mjs src/LaunchModals.test.mjs"
   },
   "engines": {
     "node": ">=22.18"

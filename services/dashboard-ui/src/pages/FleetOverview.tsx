@@ -39,11 +39,12 @@ export function FleetOverview() {
     }
   }
 
-  async function stopJob(id: string) {
+  /** Per-agent Stop: a fleet job stops only this agent; the rest keep running. */
+  async function stopAgent(id: string, agent: string) {
     setStopErr(null);
-    setStoppingId(id);
+    setStoppingId(`${id}:${agent}`);
     try {
-      await api.jobStop(id);
+      await api.jobStop(id, agent);
     } catch (e) {
       setStopErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -137,10 +138,14 @@ export function FleetOverview() {
               </tr>
             </thead>
             <tbody>
-              {ongoing.map((j) => (
-                <tr key={j.job_id}>
+              {ongoing.flatMap((j) =>
+                (j.agent_names?.length ? j.agent_names : [j.label])
+                  .filter((name) => !j.stopped_agents?.includes(name))
+                  .map((name) => ({ j, name, key: `${j.job_id}:${name}` })),
+              ).map(({ j, name, key }) => (
+                <tr key={key}>
                   <td className="muted">{ts(j.started_at)}</td>
-                  <td>{j.label}</td>
+                  <td>{name}</td>
                   <td className="muted">{j.kind}</td>
                   <td>{j.mode ? modeBadge(j.mode) : "—"}</td>
                   <td>
@@ -170,11 +175,11 @@ export function FleetOverview() {
                       ) : null}
                       <button
                         className="btn btn-danger"
-                        disabled={stoppingId === j.job_id || j.status === "stopping"}
+                        disabled={stoppingId === key || j.status === "stopping"}
                         title="Stop this agent after the current step finishes"
-                        onClick={() => void stopJob(j.job_id)}
+                        onClick={() => void stopAgent(j.job_id, name)}
                       >
-                        {stoppingId === j.job_id || j.status === "stopping" ? "Stopping…" : "Stop"}
+                        {stoppingId === key || j.status === "stopping" ? "Stopping…" : "Stop"}
                       </button>
                       {j.run_id ? (
                         <Link to={`/runs/${j.run_id}`}>latest →</Link>

@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
+from urllib.parse import quote
 
 from harness import runner, watcher, wallets
 from harness.config import HarnessConfig, assert_continuous_session_bounds, is_live_mode, load_config
@@ -20,8 +21,10 @@ the harness attributes each fill to the agent/run that requested it.
 
 Two shapes:
 - one-shot: each agent runs once (`run_batch`, a thread pool).
-- continuous: one process, one watcher thread per agent (`run_batch_watch`),
-  sharing a stop_event for clean shutdown.
+- continuous: one process, one watcher thread per agent (`run_batch_watch`).
+
+Pass a `FleetStop` as `stop_event` to give every agent its own stop switch:
+`stop_agent(name)` ends one agent, `set()` ends the whole fleet.
 
 `run_batch` takes an injectable `run_fn` (default `runner.run`) so the
 orchestration is exercised fully offline in tests.
@@ -45,6 +48,49 @@ class AgentResult:
 
 
 FleetItem = tuple[str, HarnessConfig]
+
+
+class FleetStop(threading.Event):
+    """Fleet-wide stop with one switch per agent: `set()` stops every agent,
+    `stop_agent(name)` stops only that one and the rest keep running."""
+
+    def __init__(self, names) -> None:
+        super().__init__()
+        self.agents = {n: threading.Event() for n in names}
+
+    def set(self) -> None:
+        for ev in self.agents.values():
+            ev.set()
+        super().set()
+
+    def stop_agent(self, name: str) -> bool:
+        ev = self.agents.get(name)
+        if ev is not None:
+            ev.set()
+        return ev is not None
+
+
+def _agent_stop(stop_event: Optional[threading.Event], name: str) -> Optional[threading.Event]:
+    """The switch one agent watches: its own under a FleetStop, else the shared one."""
+    return getattr(stop_event, "agents", {}).get(name, stop_event)
+
+
+def stop_dir(db_path: str | Path) -> Path:
+    return Path(db_path).parent / "batch.stop"
+
+
+def stop_file(db_path: str | Path, agent_name: str) -> Path:
+    """Per-agent stop file the background fleet daemon polls (`watch_stop_files`)."""
+    return stop_dir(db_path) / quote(agent_name, safe="")
+
+
+def watch_stop_files(stop: FleetStop, db_path: str | Path, interval: float = 1.0) -> None:
+    """Background-fleet poller: a stop file for an agent sets only that agent's switch.
+    Runs until the whole fleet is stopped (call in a daemon thread)."""
+    while not stop.wait(interval):
+        for name in stop.agents:
+            if stop_file(db_path, name).exists():
+                stop.stop_agent(name)
 
 
 def load_fleet(configs_dir: str | Path) -> list[FleetItem]:
@@ -163,7 +209,7 @@ def run_batch(
         if client is not None:
             kwargs["client"] = client
         if stop_event is not None:
-            kwargs["stop_event"] = stop_event
+            kwargs["stop_event"] = _agent_stop(stop_event, cfg.agent.name)
         if on_started is not None:
             kwargs["on_started"] = on_started
         if not kwargs:
@@ -175,7 +221,8 @@ def run_batch(
             return run_fn(cfg)
 
     def _one(label: str, cfg: HarnessConfig) -> AgentResult:
-        if stop_event is not None and stop_event.is_set():
+        agent_stop = _agent_stop(stop_event, cfg.agent.name)
+        if agent_stop is not None and agent_stop.is_set():
             return _result(
                 label, cfg, run_id=None, status="stopped", trades=0,
                 error="stopped: user requested stop",
@@ -222,8 +269,9 @@ def run_batch_watch(
     max_cycles: Optional[int] = None,
     manifest: Optional[dict[str, WalletEntry]] = None,
 ) -> None:
-    """Continuous fleet: one watcher thread per agent, all sharing `stop_event`.
-    Blocks until every watcher exits (set the event to shut the fleet down).
+    """Continuous fleet: one watcher thread per agent, each on its own switch when
+    `stop_event` is a FleetStop. Blocks until every watcher exits (set the event to
+    shut the fleet down).
 
     A config with a `wallet` label in `manifest` watches against that wallet's own
     sidecar (pool); otherwise it uses the shared default sidecar."""
@@ -238,7 +286,7 @@ def run_batch_watch(
         try:
             watch_fn(
                 cfg,
-                stop_event=stop_event,
+                stop_event=_agent_stop(stop_event, cfg.agent.name),
                 max_cycles=max_cycles,
                 base_url=entry.base_url if entry else None,
             )

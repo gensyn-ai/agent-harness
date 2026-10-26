@@ -595,11 +595,14 @@ def _seed_running_run(db: str, agent: str = "daemon-agent") -> str:
     return rid
 
 
-def test_stop_run_of_daemon_owned_agent_stops_the_daemon(app_ctx, monkeypatch):
-    """Stopping a run that belongs to the detached background fleet daemon must stop the
-    DAEMON — not just flip the DB row while the separate process keeps trading."""
+def test_stop_run_of_daemon_owned_agent_stops_only_that_agent(app_ctx, monkeypatch):
+    """Stopping a run that belongs to the detached background fleet daemon drops that
+    agent's stop file for the daemon to pick up — the daemon itself keeps running the
+    rest of the fleet, and the DB row is not just flipped while the process trades on."""
+    from harness import batch
+
     client, _rid, db, _tmp = app_ctx
-    rid = _seed_running_run(db)
+    rid = _seed_running_run(db, agent="daemon-agent")
 
     calls: dict = {}
     monkeypatch.setattr(
@@ -614,9 +617,10 @@ def test_stop_run_of_daemon_owned_agent_stops_the_daemon(app_ctx, monkeypatch):
     assert r.status_code == 200
     body = r.json()
     assert body["mode"] == "daemon"
-    assert calls.get("stopped") is True
-    assert "background fleet" in body["message"].lower()
-    # The row is NOT force-finalized — the daemon's own runner finalizes it on exit.
+    assert "stopped" not in calls  # the whole fleet is NOT stopped
+    assert batch.stop_file(db, "daemon-agent").exists()
+    assert "background-fleet agent" in body["message"].lower()
+    # The row is NOT force-finalized — the daemon's own runner finalizes it.
     repo = Repository.from_sqlite(db)
     run = next(x for x in repo.list_runs() if x.run_id == rid)
     repo.engine.dispose()

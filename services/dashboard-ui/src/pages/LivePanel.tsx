@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { CredentialSetup } from "../CredentialSetup";
 import { ActionLine, ActivityFeed } from "../components/ActivityFeed";
+import { TypedConfirmModal } from "../components/LaunchModals";
 import {
   Badge,
   ErrorBox,
@@ -174,15 +175,11 @@ function SidecarControl({ onChange }: { onChange: () => void }) {
 function JobRow({
   job,
   runById,
-  onStop,
   onWake,
-  stopping,
 }: {
   job: JobInfo;
   runById: Map<string, RunSummary>;
-  onStop: (id: string) => void;
   onWake: (id: string) => Promise<void>;
-  stopping?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [waking, setWaking] = useState(false);
@@ -192,7 +189,6 @@ function JobRow({
   const canExpand = isWatch && history.length > 1;
   // Alive job — one-shot or continuous — until finished_at is set.
   const isAlive = !job.finished_at;
-  const canStop = isAlive && (job.status === "running" || job.status === "idle" || job.status === "stopping" || job.status === "queued");
   const canWake = isWatch && isAlive && job.status !== "stopping";
 
   return (
@@ -229,7 +225,7 @@ function JobRow({
           ) : null}
         </td>
         <td>
-          {canStop || canWake ? (
+          {canWake ? (
             <div className="row-actions">
               {canWake ? (
                 <button
@@ -246,16 +242,6 @@ function JobRow({
                   }}
                 >
                   {waking ? "Waking…" : "Wake"}
-                </button>
-              ) : null}
-              {canStop ? (
-                <button
-                  className="btn btn-danger"
-                  disabled={stopping || job.status === "stopping"}
-                  title="Stop this agent after the current step finishes"
-                  onClick={() => onStop(job.job_id)}
-                >
-                  {job.status === "stopping" || stopping ? "Stopping…" : "Stop"}
                 </button>
               ) : null}
             </div>
@@ -434,9 +420,12 @@ function buildAgentRows(
       if (seen.has(name)) continue;
       seen.add(name);
       const run = liveRuns.find((r) => r.agent_name === name);
+      const agentStopped = job.stopped_agents?.includes(name) ?? false;
+      if (agentStopped && !run) continue;
       const known = run ?? (names.length === 1 && job.run_id ? runById.get(job.run_id) : undefined);
       const last = latest.get(name);
-      const status = job.status === "stopping" ? "stopping" : run ? "running" : job.status;
+      const status =
+        job.status === "stopping" || agentStopped ? "stopping" : run ? "running" : job.status;
       rows.push({
         name,
         job,
@@ -479,7 +468,7 @@ function AgentsTable({
   nowMs: number;
   stoppingIds: Set<string>;
   onStopRun: (runId: string) => void;
-  onStopJob: (jobId: string) => void;
+  onStopJob: (jobId: string, agent: string) => void;
   onWake: (jobId: string) => Promise<void>;
 }) {
   const [waking, setWaking] = useState<string | null>(null);
@@ -500,7 +489,7 @@ function AgentsTable({
           const stopping =
             r.status === "stopping" ||
             (r.run ? stoppingIds.has(r.run.run_id) : false) ||
-            (r.job ? stoppingIds.has(r.job.job_id) : false);
+            stoppingIds.has(r.name);
           const canWake = r.job?.kind === "watch" && r.status !== "stopping";
           return (
             <tr key={r.name}>
@@ -565,7 +554,7 @@ function AgentsTable({
                         ? "Stop this agent after the current step finishes"
                         : "Clear this stale row (no worker in this dashboard process)"
                     }
-                    onClick={() => (r.run ? onStopRun(r.run.run_id) : r.job && onStopJob(r.job.job_id))}
+                    onClick={() => (r.run ? onStopRun(r.run.run_id) : r.job && onStopJob(r.job.job_id, r.name))}
                   >
                     {stopping ? "Stopping…" : "Stop"}
                   </button>
@@ -935,7 +924,7 @@ export function LivePanel() {
 
   const [stoppingIds, setStoppingIds] = useState<Set<string>>(new Set());
   const [stoppingAll, setStoppingAll] = useState(false);
-  const [stoppingDaemon, setStoppingDaemon] = useState(false);
+  const [confirmStopAll, setConfirmStopAll] = useState(false);
   const [stopErr, setStopErr] = useState<string | null>(null);
 
   const aliveJobs = (jobs.data ?? []).filter((j) => !j.finished_at);
@@ -947,17 +936,18 @@ export function LivePanel() {
     books.reload();
   }
 
-  async function stopJob(id: string) {
+  /** Per-agent Stop for a fleet member with no run row yet: stops only that agent. */
+  async function stopJobAgent(id: string, agent: string) {
     setStopErr(null);
-    setStoppingIds((prev) => new Set(prev).add(id));
+    setStoppingIds((prev) => new Set(prev).add(agent));
     try {
-      await api.jobStop(id);
+      await api.jobStop(id, agent);
     } catch (e) {
       setStopErr(e instanceof Error ? e.message : String(e));
     } finally {
       setStoppingIds((prev) => {
         const next = new Set(prev);
-        next.delete(id);
+        next.delete(agent);
         return next;
       });
       jobs.reload();
@@ -971,8 +961,8 @@ export function LivePanel() {
     setStoppingIds((prev) => new Set(prev).add(runId));
     try {
       const r = await api.runStop(runId);
-      // A daemon-owned agent has no per-agent stop — the whole background fleet was
-      // stopped. Tell the user instead of letting the row just blink out.
+      // A background-fleet agent or an orphan row: say what happened instead of letting
+      // the row just blink out.
       if (r.mode !== "signal" && r.message) setStopErr(r.message);
     } catch (e) {
       setStopErr(e instanceof Error ? e.message : String(e));
@@ -988,22 +978,8 @@ export function LivePanel() {
     }
   }
 
-  async function stopDaemon() {
-    setStopErr(null);
-    setStoppingDaemon(true);
-    try {
-      await api.watchStop();
-    } catch (e) {
-      setStopErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setStoppingDaemon(false);
-      watch.reload();
-      jobs.reload();
-      live.reload();
-    }
-  }
-
   async function stopAll() {
+    setConfirmStopAll(false);
     setStopErr(null);
     setStoppingAll(true);
     try {
@@ -1049,7 +1025,7 @@ export function LivePanel() {
         </div>
       ) : null}
 
-      {stoppableCount > 0 ? (
+      {stoppableCount > 0 || watch.data?.running ? (
         <div className="card stop-bar">
           <div className="toolbar" style={{ marginBottom: 0 }}>
             <div>
@@ -1069,20 +1045,10 @@ export function LivePanel() {
             <button
               className="btn btn-danger"
               disabled={stoppingAll || stoppingIds.size > 0}
-              title="Stop every running one-shot and continuous agent"
-              onClick={() => {
-                if (
-                  window.confirm(
-                    `Stop all ${stoppableCount} active agent(s)? Live agents finish the current step; orphans are cleared immediately.`,
-                  )
-                ) {
-                  void stopAll();
-                }
-              }}
+              title="Stop every agent and every fleet, including the background fleet"
+              onClick={() => setConfirmStopAll(true)}
             >
-              {stoppingAll || stoppingIds.size > 0
-                ? "Stopping…"
-                : `Stop all (${stoppableCount})`}
+              {stoppingAll || stoppingIds.size > 0 ? "Stopping…" : "Stop all"}
             </button>
           </div>
           {stopErr ? <ErrorBox message={stopErr} /> : null}
@@ -1100,29 +1066,12 @@ export function LivePanel() {
                 </Badge>
                 <span className="muted" style={{ marginLeft: 8 }}>
                   pid {watch.data.pid} — detached process; its agents keep trading even if
-                  this dashboard restarts. Stop shuts down the whole fleet.
+                  this dashboard restarts. Stop on an agent row stops just that agent; Stop
+                  all shuts down the whole fleet.
                 </span>
               </div>
             </div>
-            <span className="spacer" />
-            <button
-              className="btn btn-danger"
-              disabled={stoppingDaemon}
-              title="Stop the detached background fleet daemon (all agents it runs wind down after their current step)"
-              onClick={() => {
-                if (
-                  window.confirm(
-                    "Stop the background fleet daemon? All agents it runs wind down after their current step.",
-                  )
-                ) {
-                  void stopDaemon();
-                }
-              }}
-            >
-              {stoppingDaemon ? "Stopping…" : "Stop background fleet"}
-            </button>
           </div>
-          {!stoppableCount && stopErr ? <ErrorBox message={stopErr} /> : null}
         </div>
       ) : null}
 
@@ -1136,7 +1085,7 @@ export function LivePanel() {
           nowMs={nowMs}
           stoppingIds={stoppingIds}
           onStopRun={(id) => void stopRun(id)}
-          onStopJob={(id) => void stopJob(id)}
+          onStopJob={(id, agent) => void stopJobAgent(id, agent)}
           onWake={wakeJob}
         />
       )}
@@ -1181,9 +1130,7 @@ export function LivePanel() {
                 key={j.job_id}
                 job={j}
                 runById={runById}
-                onStop={(id) => void stopJob(id)}
                 onWake={wakeJob}
-                stopping={stoppingIds.has(j.job_id)}
               />
             ))}
           </tbody>
@@ -1191,6 +1138,22 @@ export function LivePanel() {
       ) : (
         <div className="muted pad">No launches this session.</div>
       )}
+
+      {confirmStopAll ? (
+        <TypedConfirmModal
+          title="⚠ Stop every agent"
+          word="STOPALL"
+          confirmLabel="Stop all"
+          busy={stoppingAll}
+          onCancel={() => setConfirmStopAll(false)}
+          onConfirm={() => void stopAll()}
+        >
+          <p>
+            This stops <b>every</b> agent and every fleet, including the background fleet. Live
+            agents finish their current step; rows with no worker are cleared at once.
+          </p>
+        </TypedConfirmModal>
+      ) : null}
     </div>
   );
 }

@@ -455,6 +455,7 @@ class JobInfo(BaseModel):
     run_id: Optional[str] = None        # latest wake's run (continuous jobs); the run for a one-shot
     run_ids: list[str] = []             # full ordered history of wake runs (continuous jobs only)
     agent_names: list[str] = []         # fleet members this job owns (batch), else [label]
+    stopped_agents: list[str] = []      # fleet members stopped one by one (per-agent Stop)
     error: Optional[str] = None
     last_wake_error: Optional[str] = None
     started_at: Optional[str] = None
@@ -466,7 +467,7 @@ class StopRunResponse(BaseModel):
     """Stop one agent: signal a live job if present, else finalize an orphaned DB run."""
 
     ok: bool
-    mode: str  # "signal" | "finalize"
+    mode: str  # "signal" | "daemon" | "finalize"
     run_id: str
     job_id: Optional[str] = None
     message: str

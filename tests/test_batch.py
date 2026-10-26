@@ -100,8 +100,9 @@ def test_cli_run_batch_background_foreground_runs_selected(tmp_path, monkeypatch
 
     loaded: dict = {}
 
-    def fake_run_batch(items, *, db_path, max_workers=None, manifest=None):
+    def fake_run_batch(items, *, db_path, max_workers=None, manifest=None, stop_event=None):
         loaded["labels"] = sorted(label for label, _ in items)
+        loaded["stop_event"] = stop_event
         return [
             type("R", (), {"label": label, "status": "completed", "error": None})()
             for label, _ in items
@@ -119,6 +120,7 @@ def test_cli_run_batch_background_foreground_runs_selected(tmp_path, monkeypatch
     )
     assert cli._cmd_run_batch(args) == cli.EXIT_OK
     assert loaded["labels"] == ["a", "b"]            # c was not selected
+    assert loaded["stop_event"] is not None          # SIGTERM (Stop) ends runs cleanly
     assert not pid_file.exists()                     # foreground body cleaned up its PID
     assert not (tmp_path / "batch.live").exists()    # no live trader -> no marker
 
