@@ -622,15 +622,26 @@ def _stop_daemon(settings: Settings) -> bool:
     # Only rows started after the daemon (minus launch slack) can be its own; an older
     # `running` row is another process's (e.g. a CLI run) and is left alone.
     st = pid_file.stat() if pid_file.exists() else None
-    since = datetime.fromtimestamp(st.st_mtime, timezone.utc) - timedelta(seconds=5) if st else None
+    since = _daemon_since(pid_file)
+    stopping = pid_file.with_name("batch.stopping")  # PID an earlier Stop already SIGTERM'd
     stopped, pid = daemon.stop(pid_file)
     if stopped and daemon._is_alive(pid):
-        # Still finishing its current step past daemon.stop's timeout: keep its record so
-        # the live-run lock holds until it exits (it removes its own PID file then).
-        daemon.write_pid(pid_file, pid)
-        if st:  # keep the launch mtime so a later Stop's sweep scope still covers its rows
-            os.utime(pid_file, (st.st_atime, st.st_mtime))
-        return True
+        if daemon.read_pid(stopping) == pid:
+            # Second Stop and it is still up: it is wedged (e.g. hung in an RPC or LLM
+            # call), not finishing a step. Force it down so the live-run lock can release.
+            daemon.force_kill(pid)
+        else:
+            # Still finishing its current step past daemon.stop's timeout: keep its record
+            # so the live-run lock holds until it exits (it removes its own PID file then).
+            daemon.write_pid(stopping, pid)
+            daemon.write_pid(pid_file, pid)
+            if st:  # keep the launch mtime so a later Stop's sweep scope still covers its rows
+                try:
+                    os.utime(pid_file, (st.st_atime, st.st_mtime))
+                except FileNotFoundError:
+                    pass  # daemon exited and removed its own record in between
+            return True
+    stopping.unlink(missing_ok=True)
     _live_marker(settings.db_path).unlink(missing_ok=True)
     if stopped:
         # A one-shot fleet killed mid-run, or a crashed one, leaves its rows `running`.
@@ -638,6 +649,14 @@ def _stop_daemon(settings: Settings) -> bool:
             settings, "stopped: background fleet stopped before the run ended", started_after=since
         )
     return stopped
+
+
+def _daemon_since(pid_file: Path) -> datetime | None:
+    """When the background fleet daemon launched (PID file mtime, minus launch slack)."""
+    try:
+        return datetime.fromtimestamp(pid_file.stat().st_mtime, timezone.utc) - timedelta(seconds=5)
+    except FileNotFoundError:
+        return None
 
 
 def _finalize_orphaned_runs(
@@ -818,14 +837,16 @@ def stop_run(run_id: str, settings: Settings = Depends(get_settings)) -> StopRun
                 detail=f"run is already {run.get('status')!r} (nothing to stop)",
             )
 
-        # Not one of this process's jobs. If the detached background fleet daemon is up,
-        # this run almost certainly belongs to it — finalizing the row here would only
-        # repaint the UI while the daemon keeps trading (and, if continuous, opens a new
-        # run on its next wake). Drop this agent's stop file instead: the daemon polls it
-        # and stops only this agent; the rest of the background fleet keeps running.
+        # Not one of this process's jobs. If the detached background fleet daemon is up
+        # and the row started after it, the row is the daemon's — finalizing it here would
+        # only repaint the UI while the daemon keeps trading. Drop this agent's stop file
+        # instead: the daemon polls it and stops only this agent. A row older than the
+        # daemon is an orphan (e.g. a crashed earlier fleet); its stop file would stop the
+        # new same-name agent instead, so it falls through and is finalized.
         pid_file, _log = _batch_pid_log(settings)
         daemon_running, _pid = daemon.status(pid_file)
-        if daemon_running:
+        since = _daemon_since(pid_file)
+        if daemon_running and (since is None or _as_utc(run["started_at"]) >= since):
             f = batch.stop_file(settings.db_path, agent_name)
             f.parent.mkdir(parents=True, exist_ok=True)
             f.touch()

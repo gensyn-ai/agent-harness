@@ -108,6 +108,14 @@ def stop(
     return True, pid
 
 
+def force_kill(pid: int) -> None:
+    """SIGKILL a daemon that ignored SIGTERM. The kernel ends it; it gets no cleanup."""
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
 def start(
     foreground_argv: list[str], *, pid_file: Path, log_file: Path, label: str = "watch"
 ) -> int:

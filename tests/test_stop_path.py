@@ -12,6 +12,7 @@ from harness.api import jobs
 from harness.api.app import create_app
 from harness.api.routers import control
 from harness.config import load_config
+from harness.daemon import write_pid as _real_write_pid
 from harness.runner import RunResult
 from harness.store.repository import Repository
 
@@ -145,6 +146,25 @@ def test_daemon_still_finishing_its_step_keeps_the_lock(ctx, monkeypatch):
     assert client.post("/api/watch/stop").status_code == 200
     assert _status(db, rid) == "running"  # its own runner finalizes it on exit
     assert _redeem_locked(client)
+
+
+def test_second_stop_force_kills_a_wedged_daemon_and_releases_the_lock(ctx, monkeypatch):
+    """A daemon hung where it never checks its stop flag used to survive every Stop."""
+    client, db = ctx
+    state = _fake_daemon(monkeypatch, dies=False)
+    monkeypatch.setattr(control.daemon, "write_pid", _real_write_pid)
+    killed = []
+    monkeypatch.setattr(
+        control.daemon, "force_kill", lambda pid: killed.append(pid) or state.update(up=False)
+    )
+    rid = _seed_running_live_run(db)
+
+    assert client.post("/api/watch/stop").json()["running"] is True  # first Stop: grace
+    assert killed == [] and _redeem_locked(client)
+    assert client.post("/api/watch/stop").json()["running"] is False  # second: forced
+    assert killed == [4242]
+    assert _status(db, rid) == "stopped"
+    assert not _redeem_locked(client)
 
 
 def test_orphan_row_is_not_mistaken_for_a_newer_job_with_the_same_agent_name(ctx, monkeypatch):
@@ -306,6 +326,25 @@ def test_background_fleet_stops_one_agent_via_its_stop_file(ctx, monkeypatch, tm
     stop.set()  # SIGTERM from Stop all
     fleet.join(5)
     assert {r.status for r in results} == {"stopped"}
+
+
+def test_daemon_up_stop_on_an_older_orphan_finalizes_it_not_the_fleet_agent(ctx, monkeypatch):
+    """A crashed fleet's orphan row, then the fleet relaunched with the same agent: Stop
+    on the orphan used to drop the stop file and stop the healthy new agent instead."""
+    from harness import batch
+
+    client, db = ctx
+    _fake_daemon(monkeypatch)
+    orphan = _seed_running_live_run(db, agent="alpha-agent")
+    pid_file = Path(db).parent / "batch.pid"
+    pid_file.write_text("4242")
+    later = time.time() + 60  # the daemon launched after the orphan row
+    os.utime(pid_file, (later, later))
+
+    r = client.post(f"/api/runs/{orphan}/stop").json()
+    assert r["mode"] == "finalize"
+    assert _status(db, orphan) == "stopped"
+    assert not batch.stop_file(db, "alpha-agent").exists()
 
 
 def test_stop_all_stops_every_agent_and_fleet_then_redeem_is_allowed(ctx, monkeypatch):
