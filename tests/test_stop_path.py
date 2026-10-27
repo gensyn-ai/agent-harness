@@ -1,5 +1,5 @@
 """Issue #20: every dashboard Stop control ends in one shared stop path, and after a stop
-the "live run in progress" lock is released so redeem is allowed again."""
+the "live run in progress" lock (still guarding sidecar stop/switch) is released."""
 import os
 import threading
 import time
@@ -17,7 +17,6 @@ from harness.runner import RunResult
 from harness.store.repository import Repository
 
 EXAMPLE = "configs/example.testnet.yaml"
-LOCKED = "live run is in progress"
 
 
 @pytest.fixture
@@ -59,8 +58,8 @@ def _status(db: str, rid: str) -> str:
         repo.engine.dispose()
 
 
-def _redeem_locked(client) -> bool:
-    return LOCKED in client.post("/api/live/redeem", json={"market_address": "0xM"}).text
+def _live_locked(db) -> bool:
+    return control._live_active(db)
 
 
 def _fake_daemon(monkeypatch, *, dies: bool = True):
@@ -110,7 +109,7 @@ def _wait_finished(client, job_id: str) -> None:
 def test_after_stopping_an_in_process_live_run_redeem_is_allowed(ctx, monkeypatch, how):
     client, db = ctx
     job = _launch_live_one_shot(client, monkeypatch, db)
-    assert _redeem_locked(client)
+    assert _live_locked(db)
 
     rid = client.get(f"/api/jobs/{job['job_id']}").json()["run_id"]
     url = {"job": f"/api/jobs/{job['job_id']}/stop", "run": f"/api/runs/{rid}/stop",
@@ -119,7 +118,7 @@ def test_after_stopping_an_in_process_live_run_redeem_is_allowed(ctx, monkeypatc
     _wait_finished(client, job["job_id"])
 
     assert _status(db, rid) == "stopped"
-    assert not _redeem_locked(client)
+    assert not _live_locked(db)
 
 
 @pytest.mark.parametrize("how", ["watch", "all"])
@@ -129,13 +128,13 @@ def test_after_stopping_the_background_fleet_its_dead_rows_release_the_lock(ctx,
     client, db = ctx
     _fake_daemon(monkeypatch)
     rid = _seed_running_live_run(db)
-    assert _redeem_locked(client)
+    assert _live_locked(db)
 
     url = {"watch": "/api/watch/stop", "all": "/api/jobs/stop-all"}[how]
     assert client.post(url).status_code == 200
 
     assert _status(db, rid) == "stopped"
-    assert not _redeem_locked(client)
+    assert not _live_locked(db)
 
 
 def test_daemon_still_finishing_its_step_keeps_the_lock(ctx, monkeypatch):
@@ -145,7 +144,7 @@ def test_daemon_still_finishing_its_step_keeps_the_lock(ctx, monkeypatch):
 
     assert client.post("/api/watch/stop").status_code == 200
     assert _status(db, rid) == "running"  # its own runner finalizes it on exit
-    assert _redeem_locked(client)
+    assert _live_locked(db)
 
 
 def test_second_stop_force_kills_a_wedged_daemon_and_releases_the_lock(ctx, monkeypatch):
@@ -160,11 +159,11 @@ def test_second_stop_force_kills_a_wedged_daemon_and_releases_the_lock(ctx, monk
     rid = _seed_running_live_run(db)
 
     assert client.post("/api/watch/stop").json()["running"] is True  # first Stop: grace
-    assert killed == [] and _redeem_locked(client)
+    assert killed == [] and _live_locked(db)
     assert client.post("/api/watch/stop").json()["running"] is False  # second: forced
     assert killed == [4242]
     assert _status(db, rid) == "stopped"
-    assert not _redeem_locked(client)
+    assert not _live_locked(db)
 
 
 def test_orphan_row_is_not_mistaken_for_a_newer_job_with_the_same_agent_name(ctx, monkeypatch):
@@ -182,7 +181,7 @@ def test_orphan_row_is_not_mistaken_for_a_newer_job_with_the_same_agent_name(ctx
 
     client.post(f"/api/jobs/{job['job_id']}/stop")
     _wait_finished(client, job["job_id"])
-    assert not _redeem_locked(client)
+    assert not _live_locked(db)
 
 
 def test_every_stop_endpoint_uses_the_shared_stop_path(ctx, monkeypatch):
@@ -283,13 +282,13 @@ def test_stopping_one_agent_in_a_fleet_leaves_the_others_running(ctx, monkeypatc
     assert body["status"] == "running" and not body["finished_at"]
     assert body["stopped_agents"] == ["alpha-agent"]
     assert _status(db, started["beta-agent"]) == "running"
-    assert _redeem_locked(client)  # beta is still trading live
+    assert _live_locked(db)  # beta is still trading live
 
     # A member with no run row yet is reached by agent name on its job.
     client.post(f"/api/jobs/{job['job_id']}/stop", params={"agent": "beta-agent"})
     _wait_finished(client, job["job_id"])
     assert _status(db, started["beta-agent"]) == "stopped"
-    assert not _redeem_locked(client)
+    assert not _live_locked(db)
 
 
 def test_background_fleet_stops_one_agent_via_its_stop_file(ctx, monkeypatch, tmp_path):
@@ -353,7 +352,7 @@ def test_stop_all_stops_every_agent_and_fleet_then_redeem_is_allowed(ctx, monkey
     daemon_row = _seed_running_live_run(db, agent="daemon-agent")
     job, started = _launch_live_fleet(client, monkeypatch, db)
     one_shot = _launch_live_one_shot(client, monkeypatch, db, agent="solo-agent")
-    assert _redeem_locked(client)
+    assert _live_locked(db)
 
     assert client.post("/api/jobs/stop-all").status_code == 200
     _wait_finished(client, job["job_id"])
@@ -361,4 +360,4 @@ def test_stop_all_stops_every_agent_and_fleet_then_redeem_is_allowed(ctx, monkey
 
     for rid in (*started.values(), daemon_row):
         assert _status(db, rid) == "stopped"
-    assert not _redeem_locked(client)
+    assert not _live_locked(db)
