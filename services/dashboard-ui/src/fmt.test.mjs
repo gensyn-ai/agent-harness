@@ -1,7 +1,7 @@
 // Run with a non-UTC TZ (see `npm test`) so a naive string parsed as local would fail.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseTs } from "./fmt.ts";
+import { byPnlDesc, parseTs } from "./fmt.ts";
 
 test("offset-less timestamps are read as UTC", () => {
   const utc = Date.UTC(2026, 9, 23, 17, 0, 0);
@@ -10,4 +10,12 @@ test("offset-less timestamps are read as UTC", () => {
   assert.equal(parseTs("2026-10-23T17:00:00+00:00").getTime(), utc);
   assert.equal(parseTs("2026-10-23T17:00:00Z").getTime(), utc);
   assert.equal(parseTs("2026-10-23T13:00:00-04:00").getTime(), utc);
+});
+
+test("byPnlDesc ranks high to low with no-P&L rows last", () => {
+  const rows = [{ p: -2 }, { p: null }, { p: 5 }, { p: 0 }, { p: undefined }];
+  assert.deepEqual(
+    byPnlDesc(rows, (r) => r.p).map((r) => r.p),
+    [5, 0, -2, null, undefined],
+  );
 });

@@ -24,9 +24,10 @@ import type {
   Trajectory,
 } from "../types";
 
-export function RunDetail() {
+/** The run page; History also embeds it inline by passing `runId`. */
+export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
   const { runId } = useParams();
-  const id = runId ?? "";
+  const id = embeddedId ?? runId ?? "";
   const traj = useAsync<Trajectory>(() => api.run(id), [id], undefined, `run:${id}`);
   const metrics = useAsync<RunMetrics>(
     () => api.runMetrics(id),
