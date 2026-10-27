@@ -157,6 +157,11 @@ class Repository:
         return step_id
 
     # ------------------------------------------------------------ retrieval #
+    def get_run_status(self, run_id: str) -> Optional[str]:
+        with Session(self.engine) as s:
+            run = s.get(Run, run_id)
+            return run.status if run is not None else None
+
     def list_runs(self) -> list[Run]:
         """All runs, newest first — used by `report --by-config`."""
         with Session(self.engine) as s:

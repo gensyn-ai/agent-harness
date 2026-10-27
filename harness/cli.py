@@ -368,7 +368,7 @@ def _fleet_stop(items, db_path: str):
 
     # Stale files from an earlier fleet would stop a relaunched agent at once.
     shutil.rmtree(batch.stop_dir(db_path), ignore_errors=True)
-    stop = batch.FleetStop(cfg.agent.name for _, cfg in items)
+    stop = batch.FleetStop((cfg.agent.name for _, cfg in items), db_path)
     threading.Thread(
         target=batch.watch_stop_files, args=(stop, db_path), name="stop-files", daemon=True
     ).start()

@@ -50,13 +50,32 @@ class AgentResult:
 FleetItem = tuple[str, HarnessConfig]
 
 
+class _FileStop(threading.Event):
+    """An agent's switch that also counts as set while any of `paths` exists, so the
+    order-time check sees a recorded Stop before the 1 s poller copies it over."""
+
+    def __init__(self, *paths: Path) -> None:
+        super().__init__()
+        self.paths = paths
+
+    def is_set(self) -> bool:
+        return super().is_set() or any(p.exists() for p in self.paths)
+
+
 class FleetStop(threading.Event):
     """Fleet-wide stop with one switch per agent: `set()` stops every agent,
-    `stop_agent(name)` stops only that one and the rest keep running."""
+    `stop_agent(name)` stops only that one and the rest keep running.
+    With `db_path` (the background fleet), each switch also reads the agent's stop
+    file and the fleet-wide stop-all file."""
 
-    def __init__(self, names) -> None:
+    def __init__(self, names, db_path: str | Path | None = None) -> None:
         super().__init__()
-        self.agents = {n: threading.Event() for n in names}
+        self.agents = {
+            n: _FileStop(stop_file(db_path, n), stop_all_file(db_path))
+            if db_path is not None
+            else threading.Event()
+            for n in names
+        }
 
     def set(self) -> None:
         for ev in self.agents.values():
@@ -84,10 +103,18 @@ def stop_file(db_path: str | Path, agent_name: str) -> Path:
     return stop_dir(db_path) / quote(agent_name, safe="")
 
 
+def stop_all_file(db_path: str | Path) -> Path:
+    """Fleet-wide stop record (Stop all). `quote` escapes '%', so no agent's file is named this."""
+    return stop_dir(db_path) / "%all"
+
+
 def watch_stop_files(stop: FleetStop, db_path: str | Path, interval: float = 1.0) -> None:
-    """Background-fleet poller: a stop file for an agent sets only that agent's switch.
-    Runs until the whole fleet is stopped (call in a daemon thread)."""
+    """Background-fleet poller: a stop file for an agent sets only that agent's switch;
+    the stop-all file sets every switch. Runs until the whole fleet is stopped (call in a
+    daemon thread)."""
     while not stop.wait(interval):
+        if stop_all_file(db_path).exists():
+            stop.set()
         for name in stop.agents:
             if stop_file(db_path, name).exists():
                 stop.stop_agent(name)
