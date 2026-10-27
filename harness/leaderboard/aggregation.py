@@ -257,7 +257,7 @@ def summarize_leaderboard(repo: Repository) -> list[LeaderboardRow]:
         filled = repo.get_agent_trades(agent, status="filled", settled=None)
         settled = [t for t in filled if market_resolved(t)]
         open_trades = [t for t in filled if t.market_settled is None]
-        won, _, win_rate = win_record(filled)
+        won, n_settled, win_rate = win_record(filled)
 
         rep_steps = repo.get_trajectory(rep.run_id)["steps"]
 
@@ -279,7 +279,7 @@ def summarize_leaderboard(repo: Repository) -> list[LeaderboardRow]:
                 win_rate=win_rate,
                 brier=_brier(repo, settled),
                 total_trades=len(filled),
-                settled_trades=len(settled),
+                settled_trades=n_settled,
                 won_trades=won,
                 last_decision=_last_decision(rep_steps),
                 open_positions=_open_positions(repo, agent_runs, rep_steps, open_trades),
