@@ -77,6 +77,9 @@ export function Layout() {
           <NavLink to="/library" className={linkClass}>
             Library
           </NavLink>
+          <NavLink to="/history" className={linkClass}>
+            History
+          </NavLink>
         </nav>
         <RunningIndicator />
         <button

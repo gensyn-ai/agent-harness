@@ -1565,3 +1565,15 @@ pre.code {
     bottom: 12px;
   }
 }
+
+tr.clickable {
+  cursor: pointer;
+}
+.row-toggle {
+  all: unset;
+  cursor: pointer;
+}
+.row-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

@@ -58,3 +58,8 @@ export function pnlClass(n: number | null | undefined): string {
   if (n === null || n === undefined) return "";
   return n > 0 ? "pos" : n < 0 ? "neg" : "";
 }
+
+/** Highest P&L first; rows with no P&L yet (nothing settled) go last. */
+export function byPnlDesc<T>(rows: T[], pnl: (r: T) => number | null | undefined): T[] {
+  return [...rows].sort((a, b) => (pnl(b) ?? -Infinity) - (pnl(a) ?? -Infinity));
+}
