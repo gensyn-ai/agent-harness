@@ -2,7 +2,7 @@ from typing import Optional
 
 from pydantic import BaseModel
 
-from harness.metrics import market_resolved, metrics_from_trajectory, realized_pnl
+from harness.metrics import metrics_from_trajectory, realized_pnl, win_record
 from harness.store.models import iso_utc
 from harness.store.repository import Repository
 
@@ -23,7 +23,7 @@ class ConfigSummary(BaseModel):
     total_trades: int          # filled trades across all runs of this config
     settled_trades: int        # of those, how many markets resolved
     won_trades: int            # of settled, how many won
-    win_rate: Optional[float]  # won/settled in 0..1, or None when nothing settled
+    win_rate: Optional[float]  # won/settled from `metrics.win_record`, None when nothing settled
     last_pnl_usdc: Optional[float]   # cumulative settled P&L across this config's trades, not the latest run
     last_run_id: str
     last_started_at: Optional[str]   # ISO timestamp of the newest run
@@ -45,19 +45,13 @@ def summarize_by_config(repo: Repository) -> list[ConfigSummary]:
     summaries: list[ConfigSummary] = []
     for chash, grp in groups.items():
         rep = grp[0]  # newest run for this config
-        total_trades = settled = won = 0
         run_ids: list[str] = []
-        settled_rows: list[dict] = []
+        filled: list = []
         for run in grp:
             run_ids.append(run.run_id)
-            filled = [t for t in repo.get_trades_for_run(run.run_id) if t.status == "filled"]
-            total_trades += len(filled)
-            for t in filled:
-                if t.market_settled:
-                    settled_rows.append(t.model_dump())
-                if market_resolved(t):
-                    settled += 1
-                    won += 1 if t.won else 0
+            filled += [t for t in repo.get_trades_for_run(run.run_id) if t.status == "filled"]
+        settled_rows = [t.model_dump() for t in filled if t.market_settled]
+        won, settled, win_rate = win_record(filled)
         cum_pnl = realized_pnl(settled_rows) if settled_rows else None
         summaries.append(
             ConfigSummary(
@@ -67,10 +61,10 @@ def summarize_by_config(repo: Repository) -> list[ConfigSummary]:
                 mode=rep.mode,
                 model_identifier=rep.model_identifier,
                 runs=len(grp),
-                total_trades=total_trades,
+                total_trades=len(filled),
                 settled_trades=settled,
                 won_trades=won,
-                win_rate=(won / settled) if settled else None,
+                win_rate=win_rate,
                 last_pnl_usdc=cum_pnl,
                 last_run_id=rep.run_id,
                 last_started_at=iso_utc(rep.started_at),

@@ -34,7 +34,7 @@ class RunMetrics(BaseModel):
     trades: int                 # filled
     settled_trades: int
     won_trades: int
-    win_rate: Optional[float]   # 0..1 over settled trades
+    win_rate: Optional[float]   # won_trades / settled_trades, see `win_record`
     realized_pnl_usdc: float
     final_pnl_usdc: Optional[float]  # paper unrealized, copied from the Run row
     max_drawdown_usdc: float
@@ -68,6 +68,20 @@ def market_resolved(trade: Any) -> bool:
     wins or losses and must not feed win rate or calibration."""
     get = trade.get if isinstance(trade, dict) else lambda k: getattr(trade, k, None)
     return bool(get("market_settled")) and get("winning_outcome_idx") is not None
+
+
+def win_record(filled_trades: list[Any]) -> tuple[int, int, Optional[float]]:
+    """(won, settled, win_rate) for a set of filled trades. Every view uses this.
+
+    Win rate is wins over settled bets: a trade counts once its market has resolved
+    on chain (`market_resolved`), and it is a win when its outcome was the winner.
+    Unsettled trades are left out, and so are sells and the buys they fully closed,
+    which are booked without a winner: an exit realizes P&L but is not a win or a
+    loss. None when nothing has settled.
+    """
+    scored = [t for t in filled_trades if market_resolved(t)]
+    won = sum(1 for t in scored if (t.get("won") if isinstance(t, dict) else t.won))
+    return won, len(scored), (won / len(scored)) if scored else None
 
 
 def realized_pnl(settled_trades: list[dict[str, Any]]) -> float:
@@ -366,7 +380,7 @@ def metrics_from_trajectory(
     filled = [t for t in trades if t.get("status") == "filled"]
     settled = [t for t in filled if t.get("market_settled")]
     scored = [t for t in settled if market_resolved(t)]
-    won = sum(1 for t in scored if t.get("won"))
+    won, n_settled, win_rate = win_record(filled)
 
     curve = equity_curve(settled)
     decisions = extract_settled_decisions(scored, steps_by_id)
@@ -376,9 +390,9 @@ def metrics_from_trajectory(
         mode=run.get("mode", ""),
         status=run.get("status", ""),
         trades=len(filled),
-        settled_trades=len(scored),
+        settled_trades=n_settled,
         won_trades=won,
-        win_rate=(won / len(scored)) if scored else None,
+        win_rate=win_rate,
         realized_pnl_usdc=realized_pnl(settled),
         final_pnl_usdc=run.get("final_pnl_usdc"),
         max_drawdown_usdc=max_drawdown(curve),

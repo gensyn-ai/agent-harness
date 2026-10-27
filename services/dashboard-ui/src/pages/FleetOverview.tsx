@@ -108,7 +108,7 @@ export function FleetOverview() {
                 <td className="num">{c.total_trades}</td>
                 <td className="num">
                   {c.settled_trades
-                    ? `${pct(c.win_rate)} (${c.won_trades}/${c.settled_trades})`
+                    ? `${pct(c.win_rate)} (${c.won_trades}/${c.settled_trades} settled)`
                     : "—"}
                 </td>
                 <td className={`num ${pnlClass(c.last_pnl_usdc)}`}>{usd(c.last_pnl_usdc)}</td>
