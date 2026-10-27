@@ -4,6 +4,7 @@ worker loop never looks at its stop switch."""
 import pytest
 
 from harness import batch, runner
+from harness.api.routers import control
 from harness.delphi.mock import MockDelphiClient
 from harness.executor import LiveExecutor, PaperExecutor, StopRecorded, VirtualPortfolio
 from harness.llm.mock import MockLLMClient
@@ -124,6 +125,6 @@ def test_stop_all_records_a_fleet_wide_stop_for_the_daemon(ctx, monkeypatch):  #
     assert client.post("/api/jobs/stop-all").status_code == 200
     assert batch.stop_all_file(db).exists()
     # Redeem stays allowed after a Stop: the stop record only gates agent orders.
-    assert "live run is in progress" not in client.post(
-        "/api/live/redeem", json={"market_address": "0xM"}
-    ).text
+    monkeypatch.setattr(control.HttpDelphiClient, "redeem", MockDelphiClient().redeem)
+    r = client.post("/api/live/redeem", json={"market_address": MOCK_MARKET})
+    assert r.status_code == 200, r.text
