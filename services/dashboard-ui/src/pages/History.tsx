@@ -41,14 +41,14 @@ export function History() {
               const isOpen = open === c.config_hash;
               return (
                 <Fragment key={c.config_hash}>
-                  <tr
-                    className="clickable"
-                    aria-expanded={isOpen}
-                    onClick={() => setOpen(isOpen ? null : c.config_hash)}
-                  >
+                  <tr className="clickable" onClick={() => setOpen(isOpen ? null : c.config_hash)}>
                     <td className="num muted">{i + 1}</td>
                     <td>
-                      <span className="mono">{isOpen ? "▾" : "▸"}</span> {c.agent_name}
+                      {/* Real button so keyboard and screen-reader users can expand; the row
+                          click above still works for the mouse (the event bubbles to it). */}
+                      <button type="button" className="row-toggle" aria-expanded={isOpen}>
+                        <span className="mono">{isOpen ? "▾" : "▸"}</span> {c.agent_name}
+                      </button>
                     </td>
                     <td className="muted">{c.archetype}</td>
                     <td>{modeBadge(c.mode)}</td>
