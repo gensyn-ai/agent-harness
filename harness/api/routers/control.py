@@ -624,6 +624,12 @@ def _stop_daemon(settings: Settings) -> bool:
     st = pid_file.stat() if pid_file.exists() else None
     since = _daemon_since(pid_file)
     stopping = pid_file.with_name("batch.stopping")  # PID an earlier Stop already SIGTERM'd
+    if daemon.status(pid_file)[0]:
+        # Durable record first: every agent's order-time check refuses trades from now on,
+        # even if SIGTERM never reaches a stop check (the next fleet launch clears it).
+        f = batch.stop_all_file(settings.db_path)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.touch()
     stopped, pid = daemon.stop(pid_file)
     if stopped and daemon._is_alive(pid):
         if daemon.read_pid(stopping) == pid:

@@ -18,7 +18,14 @@ from harness.delphi.client import (
     HttpDelphiClient,
     Market,
 )
-from harness.executor import Fill, LiveExecutor, PaperExecutor, VirtualPortfolio, spot_price
+from harness.executor import (
+    Fill,
+    LiveExecutor,
+    PaperExecutor,
+    StopRecorded,
+    VirtualPortfolio,
+    spot_price,
+)
 from harness.llm.base import Decision, LLMAuthError, LLMClient, LLMError, LLMRateLimitError
 from harness.metrics import (
     mark_to_market,
@@ -344,10 +351,22 @@ def run(
                 portfolio,
                 wallet_address=health.wallet_address,
             )
+
+        def _recorded_stop() -> Optional[str]:
+            # Order-time backstop (#72): the agent's stop switch (a background-fleet
+            # switch also reads its stop files), then the run row, which a Stop from any
+            # process may have finalized.
+            if stop_event is not None and stop_event.is_set():
+                return "a Stop is recorded for this agent"
+            row_status = repo.get_run_status(run_id)
+            if row_status != "running":
+                return f"run row is marked {row_status!r}"
+            return None
+
         executor = (
-            PaperExecutor(portfolio)
+            PaperExecutor(portfolio, stop_check=_recorded_stop)
             if config.mode == "paper"
-            else LiveExecutor(portfolio)
+            else LiveExecutor(portfolio, stop_check=_recorded_stop)
         )
 
         # Realized P&L this agent has booked so far (from prior SETTLED trades). It is
@@ -839,6 +858,9 @@ def run(
                         "the agent is not making progress this evaluation"
                     )
                     break
+        except StopRecorded as e:
+            notes.append(f"stopped: order refused, {e} (no trade placed)")
+            status = "stopped"
         except LLMAuthError as e:
             err = f"LLM provider rejected the API key: {e}"
             repo.finalize_run(run_id, "failed", error=err)

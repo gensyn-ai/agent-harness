@@ -1,5 +1,6 @@
+import logging
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from harness.delphi.client import (
     REQUOTE_CODES,
@@ -13,6 +14,12 @@ Executors for both paper (simulated) and live (real on-chain) trading. The live
 executor is network-agnostic — it places a real trade on whatever chain the sidecar
 is on (testnet or mainnet); `network` in the config picks the chain.
 """
+
+logger = logging.getLogger(__name__)
+
+
+class StopRecorded(Exception):
+    """An order was refused because a Stop is recorded for this agent (see `_Guarded`)."""
 
 
 @dataclass
@@ -179,11 +186,30 @@ class VirtualPortfolio:
 
 
 # Executors
-class PaperExecutor:
+class _Guarded:
+    """Backstop under the cooperative Stop: `stop_check` is asked right before every
+    order and returns a reason when a Stop is recorded. Then the order is refused with
+    StopRecorded, even if the worker loop never looked at its stop switch."""
+
+    stop_check: Optional[Callable[[], Optional[str]]] = None
+
+    def _refuse_if_stopped(self, side: str) -> None:
+        reason = self.stop_check() if self.stop_check is not None else None
+        if reason:
+            logger.warning("refused %s %s order: %s", self.mode, side, reason)
+            raise StopRecorded(reason)
+
+
+class PaperExecutor(_Guarded):
     mode = "paper"
 
-    def __init__(self, portfolio: VirtualPortfolio):
+    def __init__(
+        self,
+        portfolio: VirtualPortfolio,
+        stop_check: Optional[Callable[[], Optional[str]]] = None,
+    ):
         self.portfolio = portfolio
+        self.stop_check = stop_check
 
     def buy(
         self,
@@ -206,6 +232,7 @@ class PaperExecutor:
         if cost <= 0 or shares <= 0:
             return Fill(False, error="quote produced non-positive fill")
 
+        self._refuse_if_stopped("buy")
         self.portfolio.apply_buy(market.id, outcome_idx, shares, cost)
         return Fill(
             ok=True,
@@ -237,6 +264,7 @@ class PaperExecutor:
         if shares <= 0 or proceeds <= 0:
             return Fill(False, error="sell quote produced non-positive fill")
 
+        self._refuse_if_stopped("sell")
         cost_basis = self.portfolio.apply_sell(market.id, outcome_idx, shares, proceeds)
         return Fill(
             ok=True,
@@ -249,13 +277,18 @@ class PaperExecutor:
         )
 
 
-class LiveExecutor:
+class LiveExecutor(_Guarded):
     mode = "live"
 
-    def __init__(self, portfolio: Optional[VirtualPortfolio] = None):
+    def __init__(
+        self,
+        portfolio: Optional[VirtualPortfolio] = None,
+        stop_check: Optional[Callable[[], Optional[str]]] = None,
+    ):
         # A virtual portfolio is still handy for observation/position tracking,
         # but the source of truth for a live run is the chain.
         self.portfolio = portfolio
+        self.stop_check = stop_check
 
     def buy(
         self,
@@ -275,10 +308,14 @@ class LiveExecutor:
         if shares <= 0:
             return Fill(False, error="quote produced non-positive size")
 
+        # Checked at the last moment before each broadcast (incl. the requote retry). The
+        # sidecar's first buy also sends the token approval, so this guards that too.
+        self._refuse_if_stopped("buy")
         try:
             tr = client.trade_buy(market.id, outcome_idx, shares, slippage_pct)
         except DelphiError as e:
             if e.code in REQUOTE_CODES:
+                self._refuse_if_stopped("buy")
                 # price moved between quote and broadcast — retry once with a fresh quote.
                 tr = client.trade_buy(market.id, outcome_idx, shares, slippage_pct)
             else:
@@ -320,10 +357,12 @@ class LiveExecutor:
         if shares <= 0:
             return Fill(False, error="sell quote produced non-positive size")
 
+        self._refuse_if_stopped("sell")
         try:
             tr = client.trade_sell(market.id, outcome_idx, shares, slippage_pct)
         except DelphiError as e:
             if e.code in REQUOTE_CODES:
+                self._refuse_if_stopped("sell")
                 tr = client.trade_sell(market.id, outcome_idx, shares, slippage_pct)
             else:
                 raise
