@@ -991,14 +991,20 @@ def watch_status(settings: Settings = Depends(get_settings)) -> WatchStatus:
 
 
 # --------------------------------------------------------------- wallet actions
-def _reject_if_live_active(settings: Settings) -> None:
-    """Redeem/liquidate mutate the shared wallet (and bump its nonce), so they must not
-    race a live trading run. Mirrors the sidecar-swap guard."""
-    if _live_active(settings.db_path):
+def _reject_if_market_open(client: HttpDelphiClient, market_address: str) -> None:
+    """Redeem/liquidate run beside live agents (#21): the sidecar's single signer already
+    queues every wallet write (buy/sell/redeem/liquidate) from every process, so nonces
+    can't collide. What a live run could still race is the same position, and agents only
+    trade OPEN markets, so refuse just those. Unknown markets fall through to the sidecar."""
+    try:
+        m = client.get_market(market_address, with_prices=False)
+    except DelphiError:
+        return
+    if runner._market_is_open(m):
         raise HTTPException(
             status_code=409,
-            detail="a live run is in progress; stop it before redeeming/liquidating on "
-            "the shared wallet",
+            detail="this market is still open for trading (a live agent may be trading it); "
+            "redeem/liquidate only apply once it has resolved or expired",
         )
 
 
@@ -1013,9 +1019,9 @@ def live_redeem(req: RedeemRequest, settings: Settings = Depends(get_settings)) 
     """Claim collateral from a resolved winning position. Real on-chain tx (REAL money on
     mainnet) — the sidecar gates it on ALLOW_TRADES (+ ALLOW_MAINNET on mainnet)."""
     with jobs.LIVE_LOCK:
-        _reject_if_live_active(settings)
         client = HttpDelphiClient(base_url=settings.sidecar_base_url)
         try:
+            _reject_if_market_open(client, req.market_address)
             r = client.redeem(req.market_address)
         except DelphiError as e:
             raise _delphi_http_error(e)
@@ -1039,9 +1045,9 @@ def live_liquidate(
     if not req.outcome_indices:
         raise HTTPException(status_code=422, detail="outcome_indices must be non-empty")
     with jobs.LIVE_LOCK:
-        _reject_if_live_active(settings)
         client = HttpDelphiClient(base_url=settings.sidecar_base_url)
         try:
+            _reject_if_market_open(client, req.market_address)
             r = client.liquidate(req.market_address, req.outcome_indices)
         except DelphiError as e:
             raise _delphi_http_error(e)
