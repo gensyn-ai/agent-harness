@@ -1103,3 +1103,16 @@ def test_run_detail_timestamps_carry_utc_offset(app_ctx):
     stamps += [s["timestamp"] for s in body["steps"]] + [t["created_at"] for t in body["trades"]]
     for s in stamps:
         assert datetime.fromisoformat(s).utcoffset() == timedelta(0), s
+
+
+def test_opening_a_run_never_waits_on_the_sidecar(app_ctx, monkeypatch):
+    """#40: the run page's two GETs are store reads. They used to ask the sidecar about
+    every unresolved market first, so the page hung for seconds before it rendered."""
+    client, rid, _db, _tmp = app_ctx
+
+    def no_sidecar(*_a, **_k):
+        raise AssertionError("run page GET reached the sidecar")
+
+    monkeypatch.setattr("harness.delphi.client.HttpDelphiClient.__init__", no_sidecar)
+    assert client.get(f"/api/runs/{rid}").status_code == 200
+    assert client.get(f"/api/runs/{rid}/metrics").status_code == 200
