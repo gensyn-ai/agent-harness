@@ -2,7 +2,7 @@
 
 While the FastAPI server is up, periodically ask Delphi which markets have
 resolved and backfill won/lost on filled trades. Without this, one-shot runs
-stay stuck at "pending" until someone opens the run detail or calls POST /settle.
+stay stuck at "pending" until someone calls POST /settle ("Refresh settlement").
 
 Settle-only (no mark-to-market equity spam) — cheap when nothing is pending.
 """
