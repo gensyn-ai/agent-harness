@@ -203,7 +203,7 @@ Paper-on-mainnet is safe — it reads real market data but never places an order
 5. **Redeem a settled position.** On **Live**, find the position in your wallet and use the
    Redeem button after the market resolves. While the dashboard API is running it also
    **periodically settles** filled trades whose markets have resolved on-chain (default ~60s).
-   Opening a run detail or clicking **Refresh settlement** does the same on demand —
+   Clicking **Refresh settlement** on a run does the same on demand —
    markets that are still open stay pending until they resolve on-chain.
 6. **Understand a red "mainnet" chip.** You're connected to the real-money chain. Switch to
    testnet on **Live** if you only meant to practice.
