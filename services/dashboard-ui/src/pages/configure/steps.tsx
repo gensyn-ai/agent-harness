@@ -442,7 +442,7 @@ const PROVIDER_PLACEHOLDER: Record<Provider, string> = {
 export function ModelStep({ f, set }: StepProps) {
   // Suggestions only: the input stays free text, so a failed fetch or an id missing from the
   // list (e.g. a saved config's model) still works.
-  const models = useAsync(() => api.models(f.provider), [f.provider], undefined, "models");
+  const models = useAsync(() => api.models(f.provider), [f.provider], undefined, `models:${f.provider}`);
   const creds = useAsync(() => api.credentialsStatus(), [], undefined, "credentials-status");
   const keySet: Record<Provider, boolean | undefined> = {
     openrouter: creds.data?.openrouter_configured,

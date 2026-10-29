@@ -21,6 +21,12 @@ export function Credentials() {
   const dirty = Object.values(draft).some((v) => v.trim());
 
   async function save() {
+    // Same typed confirmation as the setup modal before arming real money.
+    const armed = rows.find((r) => r.name === "ALLOW_MAINNET")?.value === "1";
+    if (draft.ALLOW_MAINNET === "1" && !armed) {
+      const typed = window.prompt("ALLOW_MAINNET arms real-money trading. Type MAINNET to confirm.");
+      if (typed?.trim() !== "MAINNET") return;
+    }
     setBusy(true);
     setError(null);
     setSaved(false);
