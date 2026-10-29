@@ -28,15 +28,14 @@ import type {
 export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
   const { runId } = useParams();
   const id = embeddedId ?? runId ?? "";
-  const traj = useAsync<Trajectory>(() => api.run(id), [id], undefined, `run:${id}`);
-  // Poll while running so the model-spend counter moves as the run goes.
-  const live = traj.data?.run.status === "running";
-  const metrics = useAsync<RunMetrics>(
-    () => api.runMetrics(id),
-    [id],
-    live ? 5000 : undefined,
-    `run-metrics:${id}`,
-  );
+  // Poll while running so the model-spend counter moves as the run goes. Held in state
+  // because the run fetch itself polls on it; it flips off when the run ends.
+  const [live, setLive] = useState(false);
+  const poll = live ? 5000 : undefined;
+  const traj = useAsync<Trajectory>(() => api.run(id), [id], poll, `run:${id}`);
+  const status = traj.data?.run.status;
+  useEffect(() => setLive(status === "running"), [status]);
+  const metrics = useAsync<RunMetrics>(() => api.runMetrics(id), [id], poll, `run-metrics:${id}`);
   const jobs = useAsync(() => api.jobs(), [], 3000, "jobs");
   // Fleet numbers are this config across every wake. This page is one run.
   const configs = useAsync(() => api.configs(), [id], undefined, "configs");
@@ -44,7 +43,7 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
   const history = useAsync<ConfigHistory | null>(
     () => (configHash ? api.configHistory(configHash) : Promise.resolve(null)),
     [configHash],
-    undefined,
+    poll,
     configHash ? `config-history:${configHash}` : undefined,
   );
   const [stopping, setStopping] = useState(false);
