@@ -274,3 +274,17 @@ def test_paper_only_roster_skips_funding_preflight(client, monkeypatch):
 def test_start_unknown_agent_404(client):
     r = client.post("/api/competition/agents/ghost/start")
     assert r.status_code == 404
+
+
+@pytest.mark.parametrize("flag", ["openrouter_configured", "anthropic_configured", "openai_configured"])
+def test_credentials_gate_accepts_any_llm_key(monkeypatch, flag):
+    status = {flag: True, "testnet_configured": True}
+    monkeypatch.setattr(credentials, "configured_status", lambda: status)
+    assert competition_router._credentials_configured()
+
+
+def test_credentials_gate_needs_llm_key_and_network(monkeypatch):
+    monkeypatch.setattr(credentials, "configured_status", lambda: {"testnet_configured": True})
+    assert not competition_router._credentials_configured()
+    monkeypatch.setattr(credentials, "configured_status", lambda: {"openai_configured": True})
+    assert not competition_router._credentials_configured()
