@@ -259,6 +259,7 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
           <StatCard
             label="Model spend"
             value={shown.model_spend_usd == null ? "not reported" : usd(shown.model_spend_usd, 4)}
+            small={shown.model_spend_usd == null}
             hint={
               shown.model_spend_usd == null
                 ? "provider returned no cost"
