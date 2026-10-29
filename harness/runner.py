@@ -31,6 +31,7 @@ from harness.metrics import (
     mark_to_market,
     open_positions_from_trades,
     reconstruct_portfolio_state,
+    usage_cost,
 )
 from harness.scaffolds import get_scaffold
 from harness.scaffolds.base import Scaffold, sanitize_rules
@@ -317,11 +318,15 @@ def run(
         # Settle past bets and curate the journal before deciding. Learning is
         # auxiliary: a reflection failure must never crash a trading run.
         journal_text = ""
+        spent_usd = 0.0  # reported model cost so far this run, for model.max_spend_usd
         if config.memory.enabled:
             from harness import reflection
 
             try:
                 out = reflection.reflect(config, client=client, llm=llm, repo=repo)
+                if out.usage is not None:
+                    repo.set_run_llm_usage(run_id, out.usage)
+                    spent_usd += usage_cost(out.usage) or 0.0
                 if out.reflected:
                     notes.append(
                         f"reflection: updated journal from {out.reflected} settled trade(s)"
@@ -386,6 +391,7 @@ def run(
         consecutive_rejections = 0
         status = "completed"
         interrupted: Optional[str] = None  # transient provider failure after partial progress
+        spend_stop: Optional[str] = None
 
         # max_steps = -1 means "no step cap": iterate until another stop condition fires
         # (buy/sell caps, an error, or — in continuous mode — the process is stopped).
@@ -412,6 +418,11 @@ def run(
                 )
                 if session_stop:
                     notes.append(session_stop)
+                    break
+                cap = config.model.max_spend_usd
+                if cap is not None and spent_usd >= cap:
+                    spend_stop = f"stopped: spend cap reached (${spent_usd:.4f} of ${cap:.2f})"
+                    notes.append(spend_stop)
                     break
 
                 # OBSERVE. Once this evaluation's buy budget is exhausted, only show held
@@ -500,6 +511,8 @@ def run(
                 latency_ms = int((time.monotonic() - t0) * 1000)
                 shadow = shadow_future.result() if shadow_future is not None else None
                 noise = noise_future.result() if noise_future is not None else None
+                for u in (usage, (shadow or {}).get("usage"), (noise or {}).get("usage")):
+                    spent_usd += usage_cost(u) or 0.0
 
                 # A stop requested while the model was thinking (which can take minutes
                 # with web search) must win over the decision it produced — never place
@@ -905,7 +918,7 @@ def run(
             notes.append(
                 f"run interrupted — {interrupted} (transient; {fills_done} filled trade(s) retained)"
             )
-        repo.finalize_run(run_id, status, pnl=final_pnl)
+        repo.finalize_run(run_id, status, pnl=final_pnl, stop_reason=spend_stop)
 
         export_path: Optional[str] = None
         if config.logging.export_jsonl:

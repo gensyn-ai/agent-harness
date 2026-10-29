@@ -29,6 +29,7 @@ class ReflectionOutcome:
     reflected: int        # significant settled trades fed into the journal update
     called_llm: bool      # whether an LLM reflection call was made
     journal: Optional[str]  # path to the journal file (None if untouched)
+    usage: Optional[dict[str, Any]] = None  # the reflection call's LLM usage (incl. reported cost)
 
 
 # Journal file
@@ -384,7 +385,11 @@ def reflect(
             _append_diagnoses(config, diagnoses)
             repo.mark_trades_reflected(trade_ids)
         return ReflectionOutcome(
-            len(newly), len(trade_ids) if journal else 0, called_llm=True, journal=journal
+            len(newly),
+            len(trade_ids) if journal else 0,
+            called_llm=True,
+            journal=journal,
+            usage=result.usage,
         )
     finally:
         if owns_client:

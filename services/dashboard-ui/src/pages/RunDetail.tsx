@@ -28,13 +28,14 @@ import type {
 export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
   const { runId } = useParams();
   const id = embeddedId ?? runId ?? "";
-  const traj = useAsync<Trajectory>(() => api.run(id), [id], undefined, `run:${id}`);
-  const metrics = useAsync<RunMetrics>(
-    () => api.runMetrics(id),
-    [id],
-    undefined,
-    `run-metrics:${id}`,
-  );
+  // Poll while running so the model-spend counter moves as the run goes. Held in state
+  // because the run fetch itself polls on it; it flips off when the run ends.
+  const [live, setLive] = useState(false);
+  const poll = live ? 5000 : undefined;
+  const traj = useAsync<Trajectory>(() => api.run(id), [id], poll, `run:${id}`);
+  const status = traj.data?.run.status;
+  useEffect(() => setLive(status === "running"), [status]);
+  const metrics = useAsync<RunMetrics>(() => api.runMetrics(id), [id], poll, `run-metrics:${id}`);
   const jobs = useAsync(() => api.jobs(), [], 3000, "jobs");
   // Fleet numbers are this config across every wake. This page is one run.
   const configs = useAsync(() => api.configs(), [id], undefined, "configs");
@@ -42,7 +43,7 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
   const history = useAsync<ConfigHistory | null>(
     () => (configHash ? api.configHistory(configHash) : Promise.resolve(null)),
     [configHash],
-    undefined,
+    poll,
     configHash ? `config-history:${configHash}` : undefined,
   );
   const [stopping, setStopping] = useState(false);
@@ -224,6 +225,7 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
       ) : null}
       {settleMsg ? <p className="muted" style={{ marginTop: 0 }}>{settleMsg}</p> : null}
       {run.error ? <ErrorBox message={run.error} /> : null}
+      {run.stop_reason ? <p className="muted" style={{ marginTop: 0 }}>{run.stop_reason}</p> : null}
 
       <AgentConfigSummary run={run} />
 
@@ -252,6 +254,18 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
             value={usd(shown.realized_pnl_usdc)}
             tone={shown.realized_pnl_usdc > 0 ? "pos" : shown.realized_pnl_usdc < 0 ? "neg" : ""}
             hint={`${shown.settled_trades} settled / ${shown.trades} filled`}
+          />
+          <StatCard
+            label="Model spend"
+            value={shown.model_spend_usd == null ? "not reported" : usd(shown.model_spend_usd, 4)}
+            small={shown.model_spend_usd == null}
+            hint={
+              shown.model_spend_usd == null
+                ? "provider returned no cost"
+                : shown.model_calls_unreported
+                  ? `${shown.model_calls_unreported} call(s) with no reported cost not counted`
+                  : "as reported by OpenRouter"
+            }
           />
           <StatCard
             label={run.mode === "live" ? "Unrealized" : "Unrealized (paper)"}
@@ -288,6 +302,15 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
       ) : (
         <Loading what="metrics" />
       )}
+      {shown?.model_spend_usd != null ? (
+        <p className="muted">
+          Net after model costs:{" "}
+          <span className={pnlClass(shown.realized_pnl_usdc - shown.model_spend_usd)}>
+            {usd(shown.realized_pnl_usdc - shown.model_spend_usd)}
+          </span>{" "}
+          (realized P&amp;L minus model spend)
+        </p>
+      ) : null}
 
       {shown ? (
         <div className="grid-2">
@@ -1044,6 +1067,9 @@ function StepRow({ step }: { step: TrajStep }) {
           <span className="muted">· {evidence.length} evidence</span>
         ) : null}
         <span className="spacer" />
+        <span className="muted" title="Model cost of this step's decision call, as reported by the provider">
+          {typeof usage.cost === "number" ? usd(usage.cost, 4) : "cost not reported"}
+        </span>
         {step.latency_ms != null ? <span className="muted">{step.latency_ms} ms</span> : null}
         <span className="muted">{open ? "▾" : "▸"}</span>
       </div>

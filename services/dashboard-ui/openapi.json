@@ -4422,6 +4422,22 @@
             },
             "type": "array",
             "title": "Calibration"
+          },
+          "model_spend_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Spend Usd"
+          },
+          "model_calls_unreported": {
+            "type": "integer",
+            "title": "Model Calls Unreported",
+            "default": 0
           }
         },
         "type": "object",

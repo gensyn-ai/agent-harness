@@ -37,6 +37,9 @@ class ModelCfg(_Strict):
     # historical hardcoded values; raise them in Configure / YAML for deeper research.
     web_search_max_results: int = Field(5, ge=1, le=25)
     web_search_max_total_results: int = Field(10, ge=1, le=100)
+    # Optional per-run model spend cap in USD; None = uncapped. Counts only the cost the
+    # provider reports (OpenRouter does; direct Anthropic/OpenAI keys do not).
+    max_spend_usd: float | None = Field(None, gt=0)
 
     @model_validator(mode="after")
     def _direct_provider_key(self) -> "ModelCfg":
@@ -243,6 +246,7 @@ class MemoryCfg(_Strict):
 # their default so existing configs keep their identity (and their fleet history).
 _HASH_OMIT_IF_DEFAULT: dict[str, tuple[str, ...]] = {
     "memory": ("reflection_web_search", "shadow_without_journal", "shadow_noise_rate"),
+    "model": ("max_spend_usd",),
 }
 
 

@@ -2,7 +2,7 @@ from typing import Optional
 
 from pydantic import BaseModel
 
-from harness.metrics import metrics_from_trajectory, realized_pnl, win_record
+from harness.metrics import llm_usages, metrics_from_trajectory, model_spend, realized_pnl, win_record
 from harness.store.models import iso_utc
 from harness.store.repository import Repository
 
@@ -111,6 +111,8 @@ def history_for_config(
         trades,
         steps_by_id,
     )
+    spend, unreported = model_spend(llm_usages(repo.llm_usage_rows_for_config(config_hash)))
+    metrics = metrics.model_copy(update={"model_spend_usd": spend, "model_calls_unreported": unreported})
     recent_trades = list(reversed(trades[-trade_limit:])) if trades else []
     recent_steps = repo.recent_steps_for_config(config_hash, limit=step_limit)
     return {

@@ -69,6 +69,10 @@ class Run(SQLModel, table=True):
     starting_capital_usdc: Optional[float] = None
     final_pnl_usdc: Optional[float] = None
     error: Optional[str] = None
+    # Why the runner ended the run early, when it is a reason the run page shows (spend cap).
+    stop_reason: Optional[str] = None
+    # Usage of model calls made for this run outside the step loop (start-of-run reflection).
+    llm_usage_json: Optional[dict[str, Any]] = Field(default=None, sa_column=Column(JSON))
     tags_json: Optional[list[str]] = Field(default=None, sa_column=Column(JSON))
     # Continuous-session identity (nullable for one-shot / pre-migration rows).
     session_id: Optional[str] = Field(default=None, index=True)

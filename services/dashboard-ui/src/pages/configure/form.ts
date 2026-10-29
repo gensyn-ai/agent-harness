@@ -41,6 +41,8 @@ export interface FormState {
   webSearchMaxResults: number;
   /** Cumulative results across all searches in one LLM request (1–100). */
   webSearchMaxTotalResults: number;
+  /** Per-run model spend cap in USD; null = uncapped. Counts only provider-reported cost. */
+  maxSpendUsd: number | null;
   timerSeconds: number;  // continuous: heartbeat re-evaluation
   priceMovePoints: number; // continuous: re-evaluate when a watched price moves this much
   temperature: number;
@@ -77,6 +79,7 @@ export const DEFAULTS: FormState = {
   webSearch: true,
   webSearchMaxResults: 5,
   webSearchMaxTotalResults: 10,
+  maxSpendUsd: null,
   timerSeconds: 3600,
   priceMovePoints: 0.05,
   temperature: 0.2,
@@ -128,6 +131,7 @@ export function buildConfig(f: FormState): Record<string, unknown> {
       web_search: f.webSearch,
       web_search_max_results: f.webSearchMaxResults,
       web_search_max_total_results: f.webSearchMaxTotalResults,
+      max_spend_usd: f.maxSpendUsd && f.maxSpendUsd > 0 ? f.maxSpendUsd : null,
     },
     scaffold: {
       archetype: f.archetype,
@@ -242,6 +246,7 @@ export function formFromConfig(c: any): FormState {
       m?.web_search_max_total_results,
       DEFAULTS.webSearchMaxTotalResults,
     ),
+    maxSpendUsd: typeof m?.max_spend_usd === "number" ? m.max_spend_usd : null,
     timerSeconds: asNum(w?.timer_seconds, DEFAULTS.timerSeconds),
     priceMovePoints: asNum(w?.price_move_points, DEFAULTS.priceMovePoints),
     temperature: asNum(m?.temperature, DEFAULTS.temperature),
