@@ -144,12 +144,16 @@ export function CredentialSetup({
 
   // Save requires BOTH: a working OpenRouter key (the agent can't reason without it) AND at least
   // one working Delphi network. Reuse cached passes; otherwise probe what's available in parallel.
+  // A direct Anthropic/OpenAI key (set on the Credentials page) stands in for OpenRouter.
   async function ensureVerified(): Promise<{ ok: boolean; reason: string }> {
+    const llmDone =
+      !!openrouterTest?.ok ||
+      (!!(status?.anthropic_configured || status?.openai_configured) && !openrouterKey.trim());
     const netCandidates: Net[] = [];
     if (testnetTestable) netCandidates.push("testnet");
     if (mainnetTestable) netCandidates.push("mainnet");
 
-    if (!openrouterTest?.ok && !openrouterTestable) {
+    if (!llmDone && !openrouterTestable) {
       return { ok: false, reason: "Enter your OpenRouter API key — the agent needs it to run." };
     }
     if (!(testnetTest?.ok || mainnetTest?.ok) && netCandidates.length === 0) {
@@ -161,12 +165,12 @@ export function CredentialSetup({
       let orResults: TestState[] = [];
       let netResults: TestState[] = [];
       await Promise.all([
-        openrouterTest?.ok ? Promise.resolve() : runTest("openrouter").then((r) => { orResults = [r]; }),
+        llmDone ? Promise.resolve() : runTest("openrouter").then((r) => { orResults = [r]; }),
         testnetTest?.ok || mainnetTest?.ok
           ? Promise.resolve()
           : Promise.all(netCandidates.map((n) => runTest(n))).then((rs) => { netResults = rs; }),
       ]);
-      const orOk = !!openrouterTest?.ok || orResults.some((r) => r.ok);
+      const orOk = llmDone || orResults.some((r) => r.ok);
       const netOk = !!(testnetTest?.ok || mainnetTest?.ok) || netResults.some((r) => r.ok);
       if (orOk && netOk) return { ok: true, reason: "" };
       return { ok: false, reason: !orOk ? failReason(orResults, "openrouter") : failReason(netResults, "network") };
@@ -257,8 +261,9 @@ export function CredentialSetup({
       <p className="subtitle">
         Enter your keys here instead of editing <span className="mono">.env</span>. They're stored
         locally (git-ignored, <span className="mono">data/credentials.json</span>, 0600) and never
-        sent anywhere but this dashboard. Saving needs a working <b>OpenRouter</b> key and at least
-        one <b>network</b> — use the Test buttons.
+        sent anywhere but this dashboard. Saving needs a working <b>OpenRouter</b> key (or an
+        Anthropic/OpenAI key set on the Credentials page) and at least one <b>network</b> — use the
+        Test buttons.
       </p>
 
       {/* LLM — required: the agent can't reason without it */}

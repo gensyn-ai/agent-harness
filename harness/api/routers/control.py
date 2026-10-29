@@ -4,6 +4,7 @@ import sys
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from fastapi import APIRouter, Depends, HTTPException
@@ -18,6 +19,8 @@ from harness.api.schemas import (
     PromptArchetypeResponse,
     CredentialsRequest,
     CredentialsSaveResult,
+    CredentialSetting,
+    CredentialSettingsRequest,
     CredentialsStatus,
     CredentialsTestRequest,
     CredentialsTestResult,
@@ -55,7 +58,7 @@ from harness.config import (
 )
 from harness.delphi import preflight
 from harness.delphi.client import DelphiError, HttpDelphiClient
-from harness.llm.openrouter_client import list_openrouter_models
+from harness.llm.openrouter_client import list_provider_models
 from harness.scaffolds import REGISTRY
 from harness.store.repository import Repository
 
@@ -205,10 +208,11 @@ def archetypes() -> ArchetypesResponse:
 
 
 @router.get("/models", response_model=list[str])
-def models() -> list[str]:
-    """OpenRouter model ids for the config-form model picker; [] if OpenRouter is
-    unreachable, and the form falls back to a free-text id."""
-    return list_openrouter_models()
+def models(provider: Literal["openrouter", "anthropic", "openai"] = "openrouter") -> list[str]:
+    """Model ids for the config-form model picker (OpenRouter by default; Anthropic/OpenAI via
+    the configured key, server-side). [] if unreachable or no key, and the form falls back to a
+    free-text id."""
+    return list_provider_models(provider)
 
 
 @router.get("/archetypes/{name}", response_model=PromptArchetypeResponse)
@@ -1144,6 +1148,26 @@ def credentials_status() -> CredentialsStatus:
     """Which credentials are configured (booleans only — never the secrets). Unauthenticated,
     same posture as `/sidecar/networks`."""
     return CredentialsStatus(**credentials.configured_status())
+
+
+@router.get("/credentials/settings", response_model=list[CredentialSetting],
+            dependencies=[Depends(require_auth)])
+def credential_settings() -> list[CredentialSetting]:
+    """Every env-level setting for the Credentials page. Secrets come back masked (last 4 chars
+    at most) plus set/not set; the full value never leaves the server."""
+    return [CredentialSetting(**row) for row in credentials.list_settings()]
+
+
+@router.post("/credentials/settings", response_model=list[CredentialSetting],
+             dependencies=[Depends(require_auth)])
+def save_credential_settings(req: CredentialSettingsRequest) -> list[CredentialSetting]:
+    """Save any subset of settings. Empty fields leave the existing value alone. Same store and
+    precedence as `POST /credentials`; nothing is echoed back except the masked listing."""
+    try:
+        credentials.save_settings(req.values)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return credential_settings()
 
 
 @router.post("/credentials/generate-testnet-wallet", response_model=GenerateWalletResult,

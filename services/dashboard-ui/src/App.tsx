@@ -1,6 +1,7 @@
 import { Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { ConfigureLaunch } from "./pages/ConfigureLaunch";
+import { Credentials } from "./pages/Credentials";
 import { FleetOverview } from "./pages/FleetOverview";
 import { History } from "./pages/History";
 import { Library } from "./pages/Library";
@@ -17,6 +18,7 @@ export default function App() {
         <Route path="configure" element={<ConfigureLaunch />} />
         <Route path="library" element={<Library />} />
         <Route path="history" element={<History />} />
+        <Route path="credentials" element={<Credentials />} />
       </Route>
     </Routes>
   );

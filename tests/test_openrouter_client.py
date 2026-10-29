@@ -134,7 +134,7 @@ def test_pin_provider_sets_only_from_model_slug(monkeypatch):
 
 
 def test_list_models_sorted_ids(monkeypatch):
-    def fake_get(url, timeout):
+    def fake_get(url, timeout, headers=None):
         assert url.endswith("/models")
         return httpx.Response(200, json={"data": [{"id": "z/b"}, {"id": "a/c"}]}, request=httpx.Request("GET", url))
 
@@ -149,7 +149,7 @@ def test_list_models_sorted_ids(monkeypatch):
 def test_list_models_falls_back_to_empty(monkeypatch, outcome):
     """Any OpenRouter failure yields [] so the config form keeps its free-text model field."""
 
-    def fake_get(url, timeout):
+    def fake_get(url, timeout, headers=None):
         if isinstance(outcome, Exception):
             raise outcome
         outcome.request = httpx.Request("GET", url)

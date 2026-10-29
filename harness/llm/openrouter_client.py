@@ -10,6 +10,15 @@ from harness.llm.base import CompletionResult, LLMAuthError, LLMError, LLMRateLi
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
+# Direct providers, reached through their OpenAI-compatible chat-completions endpoints so one
+# client covers all three. OpenRouter stays the default; the others are opt-in via
+# `model.provider` with the user's own key.
+PROVIDER_BASE_URLS = {
+    "openrouter": OPENROUTER_BASE_URL,
+    "anthropic": "https://api.anthropic.com/v1/",
+    "openai": "https://api.openai.com/v1",
+}
+
 # Retries for transient upstream failures (429/5xx/timeout).
 DEFAULT_MAX_RETRIES = 5
 
@@ -117,12 +126,49 @@ def check_openrouter_key(
 def list_openrouter_models(*, base_url: str = OPENROUTER_BASE_URL, timeout: float = 8.0) -> list[str]:
     """Model ids from OpenRouter's public `GET /models` (no key needed), sorted. Returns []
     on any failure so the config form falls back to free-text model entry."""
+    return _list_models(base_url.rstrip("/") + "/models", {}, timeout)
+
+
+def list_provider_models(provider: str, *, timeout: float = 8.0) -> list[str]:
+    """Model ids for the config-form picker. OpenRouter's list is public; Anthropic/OpenAI need
+    the configured key, which is used server-side only. [] when the key is unset or the call
+    fails, and the form falls back to free-text entry."""
+    if provider == "openrouter":
+        return list_openrouter_models(timeout=timeout)
+    key = os.environ.get(PROVIDER_KEY_ENVS.get(provider, ""))
+    if not key:
+        return []
+    if provider == "anthropic":
+        headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
+        # Anthropic pages /models (default 20); 1000 is its max and covers the whole catalogue.
+        return _list_models(PROVIDER_BASE_URLS[provider] + "models?limit=1000", headers, timeout)
+    return _list_models(PROVIDER_BASE_URLS[provider] + "/models", {"Authorization": f"Bearer {key}"}, timeout)
+
+
+def _list_models(url: str, headers: dict[str, str], timeout: float) -> list[str]:
     try:
-        resp = httpx.get(base_url.rstrip("/") + "/models", timeout=timeout)
+        resp = httpx.get(url, headers=headers, timeout=timeout)
         resp.raise_for_status()
         return sorted(m["id"] for m in resp.json()["data"])
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         return []
+
+
+PROVIDER_KEY_ENVS = {
+    "openrouter": "OPENROUTER_API_KEY",
+    "anthropic": "ANTHROPIC_API_KEY",
+    "openai": "OPENAI_API_KEY",
+}
+
+
+def client_for(model_cfg: Any) -> "OpenRouterClient":
+    """The LLM client for a run's `model:` block: OpenRouter (default, unchanged) or a direct
+    Anthropic/OpenAI endpoint with the user's own key."""
+    return OpenRouterClient(
+        api_key_env=model_cfg.api_key_env,
+        provider=model_cfg.provider,
+        base_url=PROVIDER_BASE_URLS[model_cfg.provider],
+    )
 
 
 class OpenRouterClient:
@@ -133,6 +179,7 @@ class OpenRouterClient:
         pin_provider: bool = True,
         base_url: str = OPENROUTER_BASE_URL,
         max_retries: "int | None" = None,
+        provider: str = "openrouter",
     ):
         api_key = os.environ.get(api_key_env)
         if not api_key:
@@ -142,7 +189,14 @@ class OpenRouterClient:
         self._client = OpenAI(
             api_key=api_key, base_url=base_url, max_retries=_resolve_max_retries(max_retries)
         )
-        self._pin_provider = pin_provider
+        self._api_key = api_key
+        self._provider = provider
+        # Provider pinning and the web-search server tool are OpenRouter features.
+        self._pin_provider = pin_provider and provider == "openrouter"
+
+    def _redact(self, e: Exception) -> str:
+        """Error text with the API key scrubbed, so it can't reach run logs or the UI."""
+        return str(e).replace(self._api_key, "[redacted]")
 
     def complete(
         self,
@@ -156,6 +210,12 @@ class OpenRouterClient:
         web_search_max_results: int | None = None,
         web_search_max_total_results: int | None = None,
     ) -> CompletionResult:
+        direct = self._provider != "openrouter"
+        if direct:
+            # Accept OpenRouter-style ids too ("openai/gpt-4o" -> "gpt-4o" on OpenAI).
+            model_identifier = model_identifier.removeprefix(self._provider + "/")
+            web_search_unsupported_direct = web_search
+            web_search = False
         base_extra: dict[str, Any] = {}
         if self._pin_provider:
             # Pin to the model slug's provider (e.g. anthropic/… → anthropic).
@@ -209,7 +269,7 @@ class OpenRouterClient:
                 extra_body=extra_body or None,
             )
 
-        web_search_unsupported = False
+        web_search_unsupported = direct and web_search_unsupported_direct
         # One extra attempt when the upstream body isn't valid JSON (blank/truncated gateway
         # responses). The SDK can raise json.JSONDecodeError directly — it is NOT an APIError.
         for attempt in range(2):
@@ -231,20 +291,20 @@ class OpenRouterClient:
                 raw_annotations = None if citations else _raw_annotations(choice.message)
                 break
             except openai.AuthenticationError as e:
-                raise LLMAuthError(str(e)) from e
+                raise LLMAuthError(self._redact(e)) from e
             except openai.RateLimitError as e:
                 # 429 — survived the SDK's retries/backoff, so the throttle is sustained.
                 # A distinct type lets continuous agents treat it as a transient skipped wake.
-                raise LLMRateLimitError(str(e)) from e
+                raise LLMRateLimitError(self._redact(e)) from e
             except json.JSONDecodeError as e:
                 if attempt == 0:
                     continue
                 raise LLMError(
-                    f"OpenRouter returned a non-JSON response body: {e}"
+                    f"{self._provider} returned a non-JSON response body: {e}"
                 ) from e
             except (openai.APIError, httpx.HTTPError) as e:
                 # Upstream 5xx, timeout, connection error — transient/retryable.
-                raise LLMError(str(e)) from e
+                raise LLMError(self._redact(e)) from e
             except (IndexError, AttributeError) as e:
                 # Empty `choices` or a malformed message object — a bad response, not a crash.
                 raise LLMError(f"malformed LLM response: {e}") from e

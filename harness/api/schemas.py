@@ -564,6 +564,26 @@ class CredentialsStatus(BaseModel):
     mainnet_configured: bool
     openrouter_configured: bool
     mainnet_allowed: bool
+    anthropic_configured: bool = False
+    openai_configured: bool = False
+
+
+class CredentialSetting(BaseModel):
+    """One row of the Credentials page. For secrets `value` is masked (last 4 chars at most);
+    the full secret is never sent to the browser."""
+    name: str                            # the env var name, e.g. "ANTHROPIC_API_KEY"
+    group: str
+    label: str
+    kind: str                            # secret | wallet_key | address | url | network | flag | text
+    secret: bool
+    set: bool
+    value: Optional[str] = None          # masked for secrets; None when unset
+    env_override: bool = False           # also set in .env / the shell, which wins on restart
+
+
+class CredentialSettingsRequest(BaseModel):
+    """{ENV_NAME: new value}. Empty or omitted names are left unchanged, never wiped."""
+    values: dict[str, Optional[str]]
 
 
 class CredentialsSaveResult(BaseModel):

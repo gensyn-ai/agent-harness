@@ -23,16 +23,33 @@ real exported env / `uv run --env-file .env` always wins — existing setups beh
 and this store is a fallback / UI-set source, never a hijack.
 """
 
-# The env var names this store manages — the SAME names the rest of the harness reads, so
-# readers/writers stay name-driven and the store can't drift from `_resolve_creds`/preflight.
-ENV_NAMES = (
-    "TESTNET_API_KEY",
-    "TESTNET_WALLET_PRIVATE_KEY",
-    "MAINNET_API_KEY",
-    "MAINNET_WALLET_PRIVATE_KEY",
-    "OPENROUTER_API_KEY",
-    "ALLOW_MAINNET",
-)
+# Every env-level setting the Credentials page manages: name -> (group, label, kind). The names
+# are the SAME ones the rest of the harness reads, so readers/writers stay name-driven and the
+# store can't drift from `_resolve_creds`/preflight. `kind` drives validation and masking:
+# "secret"/"wallet_key" values are never returned over HTTP, only "set" + their last 4 chars.
+SETTINGS: dict[str, tuple[str, str, str]] = {
+    "OPENROUTER_API_KEY": ("LLM providers", "OpenRouter API key", "secret"),
+    "OPENROUTER_MODEL": ("LLM providers", "Default OpenRouter model", "text"),
+    "ANTHROPIC_API_KEY": ("LLM providers", "Anthropic API key", "secret"),
+    "OPENAI_API_KEY": ("LLM providers", "OpenAI API key", "secret"),
+    "TESTNET_API_KEY": ("Delphi testnet", "Testnet API access key", "secret"),
+    "TESTNET_WALLET_PRIVATE_KEY": ("Delphi testnet", "Testnet wallet private key", "wallet_key"),
+    "TESTNET_WALLET_ADDRESS": ("Delphi testnet", "Testnet wallet address", "address"),
+    "MAINNET_API_KEY": ("Delphi mainnet", "Mainnet API access key", "secret"),
+    "MAINNET_WALLET_PRIVATE_KEY": ("Delphi mainnet", "Mainnet wallet private key", "wallet_key"),
+    "MAINNET_WALLET_ADDRESS": ("Delphi mainnet", "Mainnet wallet address", "address"),
+    "ALLOW_MAINNET": ("Delphi mainnet", "Allow real-money mainnet trades", "flag"),
+    "DELPHI_NETWORK": ("Endpoints", "Default network", "network"),
+    "DELPHI_SUBGRAPH_URL": ("Endpoints", "Delphi subgraph URL", "url"),
+}
+ENV_NAMES = tuple(SETTINGS)
+_SECRET_KINDS = ("secret", "wallet_key")
+_ADDRESS_RE = re.compile(r"0[xX][0-9a-fA-F]{40}\Z")
+
+# Names that were already in the real env (exported / `--env-file .env`) when the store loaded.
+# A dashboard save still takes effect immediately, but those sources win again on restart, so
+# the Credentials page flags them.
+_EXTERNAL: set[str] = set()
 
 # 64 hex chars, with an OPTIONAL 0x prefix — a raw private key is just 32 bytes; the prefix is
 # conventional and the SDK accepts the key either way (MetaMask exports it without 0x). We only
@@ -62,6 +79,7 @@ def read_store() -> dict[str, str]:
 def load_into_environ(*, override: bool = False) -> None:
     """Populate os.environ from the persisted store. With override=False (default) only fills
     names not already set, so an existing `.env`/exported env wins (backward compatible)."""
+    _EXTERNAL.update(n for n in ENV_NAMES if os.environ.get(n))
     for name, val in read_store().items():
         if not val:
             continue
@@ -114,6 +132,43 @@ def generate_testnet_wallet() -> str:
     return "0x" + secrets.token_hex(32)
 
 
+def validate_setting(name: str, value: str) -> str:
+    """Return the normalized value or raise ValueError. Messages name the field and the expected
+    FORMAT, never the value, so they're safe to surface."""
+    kind = SETTINGS[name][2]
+    label = SETTINGS[name][1]
+    if kind == "wallet_key":
+        validate_wallet_key(value)
+    elif kind == "address" and not _ADDRESS_RE.match(value):
+        raise ValueError(f"{label} must be 0x followed by 40 hex characters")
+    elif kind == "flag":
+        if value not in ("0", "1"):
+            raise ValueError(f"{label} must be 0 or 1")
+    elif kind == "network":
+        value = value.lower()
+        if value not in ("testnet", "mainnet"):
+            raise ValueError(f"{label} must be testnet or mainnet")
+    elif kind == "url" and not value.startswith(("http://", "https://")):
+        raise ValueError(f"{label} must start with http:// or https://")
+    return value
+
+
+def save_settings(values: dict[str, Optional[str]]) -> None:
+    """Validate, set os.environ (so the very next preflight/sidecar-start/run sees the values),
+    and persist. Empty/None fields are left UNCHANGED, never wiped. All fields are validated
+    before anything is written, so a bad field can't leave a half-applied save. Raises
+    ValueError on an unknown name or a malformed value (-> 422)."""
+    staged: dict[str, str] = {}
+    for name, value in values.items():
+        if name not in SETTINGS:
+            raise ValueError(f"unknown setting: {name}")
+        value = (value or "").strip()
+        if value:
+            staged[name] = validate_setting(name, value)
+    os.environ.update(staged)
+    write_store(staged)
+
+
 def save_credentials(
     *,
     testnet_api_key: Optional[str] = None,
@@ -123,34 +178,36 @@ def save_credentials(
     openrouter_api_key: Optional[str] = None,
     allow_mainnet: Optional[bool] = None,
 ) -> None:
-    """Validate, set os.environ (so the very next preflight/sidecar-start sees the values), and
-    persist. Only non-empty fields are touched; `allow_mainnet` is tri-state (True->"1",
-    False->"0", None->unchanged). Raises ValueError on a malformed wallet key (-> 422)."""
-    staged: dict[str, str] = {}
+    """The setup form's save: `allow_mainnet` is tri-state (True->"1", False->"0",
+    None->unchanged); everything else follows save_settings' leave-empty-unchanged rule."""
+    save_settings({
+        "TESTNET_API_KEY": testnet_api_key,
+        "TESTNET_WALLET_PRIVATE_KEY": testnet_wallet_key,
+        "MAINNET_API_KEY": mainnet_api_key,
+        "MAINNET_WALLET_PRIVATE_KEY": mainnet_wallet_key,
+        "OPENROUTER_API_KEY": openrouter_api_key,
+        "ALLOW_MAINNET": None if allow_mainnet is None else ("1" if allow_mainnet else "0"),
+    })
 
-    def _stage(name: str, value: Optional[str], *, is_wallet_key: bool = False) -> None:
-        if value is None:
-            return
-        value = value.strip()
-        if not value:
-            return
-        if is_wallet_key:
-            validate_wallet_key(value)
-        os.environ[name] = value
-        staged[name] = value
 
-    _stage("TESTNET_API_KEY", testnet_api_key)
-    _stage("TESTNET_WALLET_PRIVATE_KEY", testnet_wallet_key, is_wallet_key=True)
-    _stage("MAINNET_API_KEY", mainnet_api_key)
-    _stage("MAINNET_WALLET_PRIVATE_KEY", mainnet_wallet_key, is_wallet_key=True)
-    _stage("OPENROUTER_API_KEY", openrouter_api_key)
+def mask(value: str) -> str:
+    """Last 4 chars only, and nothing at all for short values (where 4 chars is most of it)."""
+    return "••••" + value[-4:] if len(value) >= 12 else "••••"
 
-    if allow_mainnet is not None:
-        val = "1" if allow_mainnet else "0"
-        os.environ["ALLOW_MAINNET"] = val
-        staged["ALLOW_MAINNET"] = val
 
-    write_store(staged)
+def list_settings() -> list[dict]:
+    """Every managed setting for the Credentials page. Secret values are reduced to `mask()`;
+    non-secret ones (addresses, URLs, model, network) are shown as-is."""
+    out = []
+    for name, (group, label, kind) in SETTINGS.items():
+        val = os.environ.get(name) or ""
+        out.append({
+            "name": name, "group": group, "label": label, "kind": kind,
+            "secret": kind in _SECRET_KINDS, "set": bool(val),
+            "value": (mask(val) if kind in _SECRET_KINDS else val) if val else None,
+            "env_override": name in _EXTERNAL,
+        })
+    return out
 
 
 def configured_status() -> dict[str, bool]:
@@ -160,5 +217,7 @@ def configured_status() -> dict[str, bool]:
         "testnet_configured": is_configured("testnet"),
         "mainnet_configured": is_configured("mainnet"),
         "openrouter_configured": bool(os.environ.get("OPENROUTER_API_KEY")),
+        "anthropic_configured": bool(os.environ.get("ANTHROPIC_API_KEY")),
+        "openai_configured": bool(os.environ.get("OPENAI_API_KEY")),
         "mainnet_allowed": os.environ.get("ALLOW_MAINNET") == "1",
     }

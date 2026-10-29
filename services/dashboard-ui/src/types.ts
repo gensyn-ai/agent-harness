@@ -82,6 +82,7 @@ export type SaveConfigResponse = S["SaveConfigResponse"];
 export type SidecarStatus = S["SidecarStatus"];
 export type NetworksInfo = S["NetworksInfo"];
 export type CredentialsRequest = S["CredentialsRequest"];
+export type CredentialSetting = S["CredentialSetting"];
 export type CredentialsStatus = S["CredentialsStatus"];
 export type CredentialsSaveResult = S["CredentialsSaveResult"];
 export type GenerateWalletResult = S["GenerateWalletResult"];
