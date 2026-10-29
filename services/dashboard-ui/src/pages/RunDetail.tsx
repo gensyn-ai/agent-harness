@@ -29,10 +29,12 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
   const { runId } = useParams();
   const id = embeddedId ?? runId ?? "";
   const traj = useAsync<Trajectory>(() => api.run(id), [id], undefined, `run:${id}`);
+  // Poll while running so the model-spend counter moves as the run goes.
+  const live = traj.data?.run.status === "running";
   const metrics = useAsync<RunMetrics>(
     () => api.runMetrics(id),
     [id],
-    undefined,
+    live ? 5000 : undefined,
     `run-metrics:${id}`,
   );
   const jobs = useAsync(() => api.jobs(), [], 3000, "jobs");
@@ -224,6 +226,7 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
       ) : null}
       {settleMsg ? <p className="muted" style={{ marginTop: 0 }}>{settleMsg}</p> : null}
       {run.error ? <ErrorBox message={run.error} /> : null}
+      {run.stop_reason ? <p className="muted" style={{ marginTop: 0 }}>{run.stop_reason}</p> : null}
 
       <AgentConfigSummary run={run} />
 
@@ -252,6 +255,17 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
             value={usd(shown.realized_pnl_usdc)}
             tone={shown.realized_pnl_usdc > 0 ? "pos" : shown.realized_pnl_usdc < 0 ? "neg" : ""}
             hint={`${shown.settled_trades} settled / ${shown.trades} filled`}
+          />
+          <StatCard
+            label="Model spend"
+            value={shown.model_spend_usd == null ? "not reported" : usd(shown.model_spend_usd, 4)}
+            hint={
+              shown.model_spend_usd == null
+                ? "provider returned no cost"
+                : shown.model_calls_unreported
+                  ? `${shown.model_calls_unreported} call(s) with no reported cost not counted`
+                  : "as reported by OpenRouter"
+            }
           />
           <StatCard
             label={run.mode === "live" ? "Unrealized" : "Unrealized (paper)"}
@@ -288,6 +302,15 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
       ) : (
         <Loading what="metrics" />
       )}
+      {shown?.model_spend_usd != null ? (
+        <p className="muted">
+          Net after model costs:{" "}
+          <span className={pnlClass(shown.realized_pnl_usdc - shown.model_spend_usd)}>
+            {usd(shown.realized_pnl_usdc - shown.model_spend_usd)}
+          </span>{" "}
+          (realized P&amp;L minus model spend)
+        </p>
+      ) : null}
 
       {shown ? (
         <div className="grid-2">
@@ -1044,6 +1067,9 @@ function StepRow({ step }: { step: TrajStep }) {
           <span className="muted">· {evidence.length} evidence</span>
         ) : null}
         <span className="spacer" />
+        <span className="muted" title="Model cost of this step's decision call, as reported by the provider">
+          {typeof usage.cost === "number" ? usd(usage.cost, 4) : "cost not reported"}
+        </span>
         {step.latency_ms != null ? <span className="muted">{step.latency_ms} ms</span> : null}
         <span className="muted">{open ? "▾" : "▸"}</span>
       </div>

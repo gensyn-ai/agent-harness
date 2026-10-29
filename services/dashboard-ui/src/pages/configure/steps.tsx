@@ -428,6 +428,11 @@ export function ScheduleStep({ f, set }: StepProps) {
 }
 
 // 6. Model & memory
+const SPEND_CAP_TIP =
+  "Counts only the cost the provider reports (OpenRouter does; direct Anthropic/OpenAI keys do not). " +
+  "Hard spending limits can also be set per API key in the OpenRouter dashboard: that limit holds " +
+  "even if this app fails, and one key per agent or per fleet gives a hard ceiling.";
+
 const PROVIDER_LABEL: Record<Provider, string> = {
   openrouter: "OpenRouter",
   anthropic: "Anthropic (direct)",
@@ -550,6 +555,27 @@ export function ModelStep({ f, set }: StepProps) {
             </FieldHint>
           </div>
         ) : null}
+        <div className="field">
+          <label htmlFor="max-spend-usd" title={SPEND_CAP_TIP}>
+            Max model spend per run (USD)
+          </label>
+          <input
+            id="max-spend-usd"
+            type="number"
+            min="0"
+            step="0.5"
+            placeholder="uncapped"
+            title={SPEND_CAP_TIP}
+            value={f.maxSpendUsd ?? ""}
+            onChange={(e) => set("maxSpendUsd", e.target.value === "" ? null : Number(e.target.value))}
+          />
+          <FieldHint>
+            Optional, uncapped by default. The run stops cleanly once its model cost reaches this.
+            Only cost the provider reports counts: OpenRouter reports it, direct Anthropic/OpenAI
+            keys do not, so on those the cap never triggers. For a hard limit that holds even if
+            this app fails, set a credit limit on the API key in the OpenRouter dashboard.
+          </FieldHint>
+        </div>
       </div>
       <MoreOptions summary="temperature, max tokens, web-search result limits">
         <div className="field">
@@ -677,7 +703,8 @@ function summaryFor(id: StepId, f: FormState, archetypeSummary?: string): ReactN
           {f.model.trim() || "server default model"} · web search{" "}
           {f.webSearch ? `on (${f.webSearchMaxResults}/${f.webSearchMaxTotalResults})` : "off"} ·
           memory {f.memory ? (f.memoryShadow ? "on, with comparison" : "on") : "off"} · temperature{" "}
-          {f.temperature}, {f.maxTokens.toLocaleString()} tokens
+          {f.temperature}, {f.maxTokens.toLocaleString()} tokens · spend cap{" "}
+          {f.maxSpendUsd && f.maxSpendUsd > 0 ? `$${f.maxSpendUsd} per run` : "none"}
         </>
       );
     default:

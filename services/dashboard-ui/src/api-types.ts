@@ -1698,6 +1698,13 @@ export interface components {
             equity_curve: components["schemas"]["EquityPoint"][];
             /** Calibration */
             calibration: components["schemas"]["CalibrationBin"][];
+            /** Model Spend Usd */
+            model_spend_usd?: number | null;
+            /**
+             * Model Calls Unreported
+             * @default 0
+             */
+            model_calls_unreported: number;
         };
         /** RunSummary */
         RunSummary: {

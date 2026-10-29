@@ -44,9 +44,46 @@ class RunMetrics(BaseModel):
     n_agent_estimates: int      # of n_scored, how many used the agent's own estimate
     equity_curve: list[EquityPoint]
     calibration: list[CalibrationBin]
+    # Model spend as reported by the provider (OpenRouter's usage `cost`). None = no call
+    # reported a cost (e.g. direct Anthropic/OpenAI keys), which is not the same as $0.
+    model_spend_usd: Optional[float] = None
+    model_calls_unreported: int = 0     # calls that returned no cost; not in model_spend_usd
 
 
 # Pure helpers
+def usage_cost(usage: Optional[dict[str, Any]]) -> Optional[float]:
+    """The dollar cost a provider reported in a call's usage block, or None if it reported
+    none. OpenRouter returns `cost` on every completion; direct providers do not."""
+    v = (usage or {}).get("cost")
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def llm_usages(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One usage dict per model call recorded on run/step rows: the run's out-of-loop calls
+    (reflection), each step's decision, and its no-journal shadow comparisons."""
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        if "action_params_json" not in row:  # a run row: only present when a call was made
+            if row.get("llm_usage_json") is not None:
+                out.append(row["llm_usage_json"])
+            continue
+        out.append(row.get("llm_usage_json") or {})
+        params = row.get("action_params_json") or {}
+        for key in ("shadow_without_journal", "shadow_noise"):
+            shadow = params.get(key)
+            if isinstance(shadow, dict) and isinstance(shadow.get("usage"), dict):
+                out.append(shadow["usage"])
+    return out
+
+
+def model_spend(usages: list[dict[str, Any]]) -> tuple[Optional[float], int]:
+    """(total reported cost, calls with no reported cost). Total is None when no call
+    reported a cost, so a run on a direct key never reads as free."""
+    costs = [usage_cost(u) for u in usages]
+    reported = [c for c in costs if c is not None]
+    return (round(sum(reported), 6) if reported else None), len(costs) - len(reported)
+
+
 def _trade_pnl(trade: dict[str, Any]) -> float:
     """Per-trade realized P&L once settled.
 
@@ -368,7 +405,11 @@ def compute_run_metrics(repo: Repository, run_id: str) -> RunMetrics:
     traj = repo.get_trajectory(run_id)
     run = traj["run"]
     steps_by_id = {s["step_id"]: s for s in traj["steps"] if s.get("step_id") is not None}
-    return metrics_from_trajectory(run, traj["trades"], steps_by_id)
+    rows = [{"llm_usage_json": run.get("llm_usage_json")}] + traj["steps"]
+    spend, unreported = model_spend(llm_usages(rows))
+    return metrics_from_trajectory(run, traj["trades"], steps_by_id).model_copy(
+        update={"model_spend_usd": spend, "model_calls_unreported": unreported}
+    )
 
 
 def metrics_from_trajectory(

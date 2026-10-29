@@ -145,6 +145,8 @@ export interface TrajRun {
   config_json?: Record<string, unknown> | null;
   config_hash: string;
   error?: string | null;
+  /** Why the runner ended the run early, e.g. "stopped: spend cap reached (...)". */
+  stop_reason?: string | null;
   /** Set on every wake of a continuous agent, null on a one-shot run. */
   session_id?: string | null;
 }

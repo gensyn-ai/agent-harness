@@ -100,6 +100,7 @@ class Repository:
         status: str,
         pnl: Optional[float] = None,
         error: Optional[str] = None,
+        stop_reason: Optional[str] = None,
     ) -> None:
         with Session(self.engine) as s:
             run = s.get(Run, run_id)
@@ -111,6 +112,8 @@ class Repository:
                 run.final_pnl_usdc = pnl
             if error is not None:
                 run.error = error
+            if stop_reason is not None:
+                run.stop_reason = stop_reason
             s.add(run)
             s.commit()
 
@@ -230,6 +233,30 @@ class Repository:
                     .order_by(Trade.trade_id)
                 ).all()
             )
+
+    def set_run_llm_usage(self, run_id: str, usage: dict[str, Any]) -> None:
+        with Session(self.engine) as s:
+            run = s.get(Run, run_id)
+            if run is not None:
+                run.llm_usage_json = usage
+                s.add(run)
+                s.commit()
+
+    def llm_usage_rows_for_config(self, config_hash: str) -> list[dict[str, Any]]:
+        """Just the usage-bearing columns of every run and step of one config, for summing
+        model spend across wakes without loading observations."""
+        with Session(self.engine) as s:
+            runs = s.exec(
+                select(Run.llm_usage_json).where(Run.config_hash == config_hash)
+            ).all()
+            steps = s.exec(
+                select(Step.llm_usage_json, Step.action_params_json)
+                .join(Run, Step.run_id == Run.run_id)  # type: ignore[arg-type]
+                .where(Run.config_hash == config_hash)
+            ).all()
+        return [{"llm_usage_json": u} for u in runs] + [
+            {"llm_usage_json": u, "action_params_json": p} for u, p in steps
+        ]
 
     def steps_by_ids(self, step_ids: list[int]) -> list[Step]:
         """Steps by primary key. Used to score settled trades without loading every wake."""

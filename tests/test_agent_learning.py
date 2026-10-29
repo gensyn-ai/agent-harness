@@ -420,6 +420,7 @@ def test_new_memory_settings_at_defaults_keep_old_fingerprints():
     d = cfg.canonical_dict()
     for k in ("reflection_web_search", "shadow_without_journal", "shadow_noise_rate"):
         del d["memory"][k]  # a config from before these settings existed
+    del d["model"]["max_spend_usd"]  # and before the per-run spend cap (#78)
     legacy = hashlib.sha256(json.dumps(d, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     assert before == legacy
     cfg.memory.shadow_noise_rate = 0.5
