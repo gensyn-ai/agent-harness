@@ -198,6 +198,10 @@ export interface paths {
         /**
          * Trajectory
          * @description Full trajectory (run + steps + trades) for the decision drill-down.
+         *
+         *     Store only: no sidecar calls. Asking Delphi about each of the agent's open markets
+         *     here (paced 400ms apart by the sidecar) held the run page for seconds (#40). The
+         *     settle loop and "Refresh settlement" keep settlement current instead.
          */
         get: operations["trajectory_api_runs__run_id__get"];
         put?: never;
@@ -328,6 +332,28 @@ export interface paths {
          * @description Create or update a prompt archetype. Markets, size, and paper/live stay on the launch form.
          */
         post: operations["save_archetype_api_archetypes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Models
+         * @description Model ids for the config-form model picker (OpenRouter by default; Anthropic/OpenAI via
+         *     the configured key, server-side). [] if unreachable or no key, and the form falls back to a
+         *     free-text id.
+         */
+        get: operations["models_api_models_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -495,6 +521,7 @@ export interface paths {
         /**
          * Stop Job
          * @description Stop a running agent job (one-shot, batch, or continuous). Takes effect between steps/wakes.
+         *     With `agent`, a fleet job stops only that agent and the rest keep running.
          */
         post: operations["stop_job_api_jobs__job_id__stop_post"];
         delete?: never;
@@ -819,6 +846,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/credentials/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Credential Settings
+         * @description Every env-level setting for the Credentials page. Secrets come back masked (last 4 chars
+         *     at most) plus set/not set; the full value never leaves the server.
+         */
+        get: operations["credential_settings_api_credentials_settings_get"];
+        put?: never;
+        /**
+         * Save Credential Settings
+         * @description Save any subset of settings. Empty fields leave the existing value alone. Same store and
+         *     precedence as `POST /credentials`; nothing is echoed back except the masked listing.
+         */
+        post: operations["save_credential_settings_api_credentials_settings_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/credentials/generate-testnet-wallet": {
         parameters: {
             query?: never;
@@ -1129,6 +1182,42 @@ export interface components {
             run_ids: string[];
         };
         /**
+         * CredentialSetting
+         * @description One row of the Credentials page. For secrets `value` is masked (last 4 chars at most);
+         *     the full secret is never sent to the browser.
+         */
+        CredentialSetting: {
+            /** Name */
+            name: string;
+            /** Group */
+            group: string;
+            /** Label */
+            label: string;
+            /** Kind */
+            kind: string;
+            /** Secret */
+            secret: boolean;
+            /** Set */
+            set: boolean;
+            /** Value */
+            value?: string | null;
+            /**
+             * Env Override
+             * @default false
+             */
+            env_override: boolean;
+        };
+        /**
+         * CredentialSettingsRequest
+         * @description {ENV_NAME: new value}. Empty or omitted names are left unchanged, never wiped.
+         */
+        CredentialSettingsRequest: {
+            /** Values */
+            values: {
+                [key: string]: string | null;
+            };
+        };
+        /**
          * CredentialsRequest
          * @description Set credentials from the dashboard. All fields optional so the form can save just one
          *     network (or only the LLM key). Empty/omitted fields are left unchanged; secrets are written
@@ -1165,6 +1254,16 @@ export interface components {
             openrouter_configured: boolean;
             /** Mainnet Allowed */
             mainnet_allowed: boolean;
+            /**
+             * Anthropic Configured
+             * @default false
+             */
+            anthropic_configured: boolean;
+            /**
+             * Openai Configured
+             * @default false
+             */
+            openai_configured: boolean;
         };
         /**
          * CredentialsTestRequest
@@ -1311,7 +1410,7 @@ export interface components {
              * Stopped Agents
              * @default []
              */
-            stopped_agents?: string[];
+            stopped_agents: string[];
             /** Error */
             error?: string | null;
             /** Last Wake Error */
@@ -2428,6 +2527,37 @@ export interface operations {
             };
         };
     };
+    models_api_models_get: {
+        parameters: {
+            query?: {
+                provider?: "openrouter" | "anthropic" | "openai";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_archetype_api_archetypes__name__get: {
         parameters: {
             query?: never;
@@ -2747,7 +2877,9 @@ export interface operations {
     };
     stop_job_api_jobs__job_id__stop_post: {
         parameters: {
-            query?: never;
+            query?: {
+                agent?: string | null;
+            };
             header?: {
                 "x-dashboard-token"?: string | null;
             };
@@ -3221,6 +3353,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CredentialsStatus"];
+                };
+            };
+        };
+    };
+    credential_settings_api_credentials_settings_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialSetting"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_credential_settings_api_credentials_settings_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-dashboard-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CredentialSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialSetting"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

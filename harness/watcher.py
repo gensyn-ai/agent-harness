@@ -243,9 +243,9 @@ def watch(
     try:
         # Built inside the try so a construction failure still closes the client.
         if llm is None:
-            from harness.llm.openrouter_client import OpenRouterClient
+            from harness.llm.openrouter_client import client_for
 
-            llm = OpenRouterClient(api_key_env=config.model.api_key_env)
+            llm = client_for(config.model)
         if repo is None:
             repo = Repository.from_sqlite(config.logging.sqlite_path)
 

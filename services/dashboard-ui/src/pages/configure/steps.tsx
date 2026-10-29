@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { api } from "../../api";
 import { Loading } from "../../components/common";
 import { useAsync } from "../../hooks";
@@ -11,6 +11,7 @@ import {
   parseKeywords,
   type FormState,
   type OrderBy,
+  type Provider,
   type SetField,
   type StepId,
 } from "./form";
@@ -427,10 +428,35 @@ export function ScheduleStep({ f, set }: StepProps) {
 }
 
 // 6. Model & memory
+const PROVIDER_LABEL: Record<Provider, string> = {
+  openrouter: "OpenRouter",
+  anthropic: "Anthropic (direct)",
+  openai: "OpenAI (direct)",
+};
+const PROVIDER_PLACEHOLDER: Record<Provider, string> = {
+  openrouter: "",
+  anthropic: "e.g. claude-sonnet-4-5",
+  openai: "e.g. gpt-4o",
+};
+
 export function ModelStep({ f, set }: StepProps) {
   // Suggestions only: the input stays free text, so a failed fetch or an id missing from the
   // list (e.g. a saved config's model) still works.
-  const models = useAsync(() => api.models(), [], undefined, "models");
+  const models = useAsync(() => api.models(f.provider), [f.provider], undefined, `models:${f.provider}`);
+  const creds = useAsync(() => api.credentialsStatus(), [], undefined, "credentials-status");
+  const keySet: Record<Provider, boolean | undefined> = {
+    openrouter: creds.data?.openrouter_configured,
+    anthropic: creds.data?.anthropic_configured,
+    openai: creds.data?.openai_configured,
+  };
+  // A fresh form follows whichever key is configured: OpenRouter if set, else the first direct key.
+  useEffect(() => {
+    if (!creds.data || f.model || keySet.openrouter) return;
+    const direct = (["anthropic", "openai"] as const).find((p) => keySet[p]);
+    if (direct && f.provider === "openrouter") set("provider", direct);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [creds.data]);
+  const direct = f.provider !== "openrouter";
   return (
     <>
       <StepIntro>
@@ -439,21 +465,37 @@ export function ModelStep({ f, set }: StepProps) {
       </StepIntro>
       <div className="form-grid">
         <div className="field">
-          <label>Model (blank → server default)</label>
+          <label>Provider</label>
+          <select value={f.provider} onChange={(e) => set("provider", e.target.value as Provider)}>
+            {(Object.keys(PROVIDER_LABEL) as Provider[]).map((p) => (
+              <option key={p} value={p}>
+                {PROVIDER_LABEL[p]}
+                {creds.data && !keySet[p] ? " (key not set)" : ""}
+              </option>
+            ))}
+          </select>
+          <FieldHint>
+            OpenRouter by default. Anthropic or OpenAI run the agent directly on your own key; set
+            keys on the Credentials page.
+          </FieldHint>
+        </div>
+        <div className="field">
+          <label>{direct ? "Model (required)" : "Model (blank → server default)"}</label>
           <input
-            list="openrouter-models"
+            list="provider-models"
             value={f.model}
-            placeholder="e.g. anthropic/claude-sonnet-5"
+            placeholder={direct ? PROVIDER_PLACEHOLDER[f.provider] : "e.g. anthropic/claude-sonnet-5"}
             onChange={(e) => set("model", e.target.value)}
           />
-          <datalist id="openrouter-models">
+          <datalist id="provider-models">
             {(models.data ?? []).map((m) => (
               <option key={m} value={m} />
             ))}
           </datalist>
           <FieldHint>
-            OpenRouter model id: pick from the list or type any id. Blank uses the server's
-            OPENROUTER_MODEL.
+            {direct
+              ? `${PROVIDER_LABEL[f.provider]} model id: pick from the list or type any id.`
+              : "OpenRouter model id: pick from the list or type any id. Blank uses the server's OPENROUTER_MODEL."}
           </FieldHint>
         </div>
         <div className="field">
@@ -465,7 +507,11 @@ export function ModelStep({ f, set }: StepProps) {
             <option value="on">on — search the web when recent news matters</option>
             <option value="off">off — decide from market data only</option>
           </select>
-          <FieldHint>Looks up recent info via OpenRouter. Costs extra tokens when used.</FieldHint>
+          <FieldHint>
+            {direct
+              ? "Web search runs through OpenRouter, so it is off with a direct provider."
+              : "Looks up recent info via OpenRouter. Costs extra tokens when used."}
+          </FieldHint>
         </div>
         <div className="field">
           <label>

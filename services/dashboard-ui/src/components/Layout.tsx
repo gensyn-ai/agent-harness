@@ -80,6 +80,9 @@ export function Layout() {
           <NavLink to="/history" className={linkClass}>
             History
           </NavLink>
+          <NavLink to="/credentials" className={linkClass}>
+            Credentials
+          </NavLink>
         </nav>
         <RunningIndicator />
         <button

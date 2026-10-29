@@ -343,9 +343,9 @@ def reflect(
             return ReflectionOutcome(len(newly), 0, called_llm=False, journal=None)
 
         if llm is None:  # constructed lazily, only when we actually reflect
-            from harness.llm.openrouter_client import OpenRouterClient
+            from harness.llm.openrouter_client import client_for
 
-            llm = OpenRouterClient(api_key_env=config.model.api_key_env)
+            llm = client_for(config.model)
 
         web = config.memory.reflection_web_search
         old = load_journal(config)

@@ -427,7 +427,7 @@
           "read"
         ],
         "summary": "Trajectory",
-        "description": "Full trajectory (run + steps + trades) for the decision drill-down.",
+        "description": "Full trajectory (run + steps + trades) for the decision drill-down.\n\nStore only: no sidecar calls. Asking Delphi about each of the agent's open markets\nhere (paced 400ms apart by the sidecar) held the run page for seconds (#40). The\nsettle loop and \"Refresh settlement\" keep settlement current instead.",
         "operationId": "trajectory_api_runs__run_id__get",
         "parameters": [
           {
@@ -687,6 +687,59 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PromptArchetypeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/models": {
+      "get": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Models",
+        "description": "Model ids for the config-form model picker (OpenRouter by default; Anthropic/OpenAI via\nthe configured key, server-side). [] if unreachable or no key, and the form falls back to a\nfree-text id.",
+        "operationId": "models_api_models_get",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "openrouter",
+                "anthropic",
+                "openai"
+              ],
+              "type": "string",
+              "default": "openrouter",
+              "title": "Provider"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Response Models Api Models Get"
                 }
               }
             }
@@ -1218,7 +1271,7 @@
           "control"
         ],
         "summary": "Stop Job",
-        "description": "Stop a running agent job (one-shot, batch, or continuous). Takes effect between steps/wakes.",
+        "description": "Stop a running agent job (one-shot, batch, or continuous). Takes effect between steps/wakes.\nWith `agent`, a fleet job stops only that agent and the rest keep running.",
         "operationId": "stop_job_api_jobs__job_id__stop_post",
         "parameters": [
           {
@@ -1228,6 +1281,22 @@
             "schema": {
               "type": "string",
               "title": "Job Id"
+            }
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent"
             }
           },
           {
@@ -1982,6 +2051,122 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CredentialsStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/credentials/settings": {
+      "get": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Credential Settings",
+        "description": "Every env-level setting for the Credentials page. Secrets come back masked (last 4 chars\nat most) plus set/not set; the full value never leaves the server.",
+        "operationId": "credential_settings_api_credentials_settings_get",
+        "parameters": [
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CredentialSetting"
+                  },
+                  "title": "Response Credential Settings Api Credentials Settings Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Save Credential Settings",
+        "description": "Save any subset of settings. Empty fields leave the existing value alone. Same store and\nprecedence as `POST /credentials`; nothing is echoed back except the masked listing.",
+        "operationId": "save_credential_settings_api_credentials_settings_post",
+        "parameters": [
+          {
+            "name": "x-dashboard-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dashboard-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CredentialSettingsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CredentialSetting"
+                  },
+                  "title": "Response Save Credential Settings Api Credentials Settings Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -2827,6 +3012,85 @@
         "title": "ConfigSummary",
         "description": "One row per distinct config (`config_hash`), aggregated across its runs."
       },
+      "CredentialSetting": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "group": {
+            "type": "string",
+            "title": "Group"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "secret": {
+            "type": "boolean",
+            "title": "Secret"
+          },
+          "set": {
+            "type": "boolean",
+            "title": "Set"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "env_override": {
+            "type": "boolean",
+            "title": "Env Override",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "group",
+          "label",
+          "kind",
+          "secret",
+          "set"
+        ],
+        "title": "CredentialSetting",
+        "description": "One row of the Credentials page. For secrets `value` is masked (last 4 chars at most);\nthe full secret is never sent to the browser."
+      },
+      "CredentialSettingsRequest": {
+        "properties": {
+          "values": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Values"
+          }
+        },
+        "type": "object",
+        "required": [
+          "values"
+        ],
+        "title": "CredentialSettingsRequest",
+        "description": "{ENV_NAME: new value}. Empty or omitted names are left unchanged, never wiped."
+      },
       "CredentialsRequest": {
         "properties": {
           "testnet_api_key": {
@@ -2929,6 +3193,16 @@
           "mainnet_allowed": {
             "type": "boolean",
             "title": "Mainnet Allowed"
+          },
+          "anthropic_configured": {
+            "type": "boolean",
+            "title": "Anthropic Configured",
+            "default": false
+          },
+          "openai_configured": {
+            "type": "boolean",
+            "title": "Openai Configured",
+            "default": false
           }
         },
         "type": "object",
@@ -3321,6 +3595,14 @@
             },
             "type": "array",
             "title": "Agent Names",
+            "default": []
+          },
+          "stopped_agents": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Stopped Agents",
             "default": []
           },
           "error": {

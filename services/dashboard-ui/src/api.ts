@@ -8,6 +8,7 @@ import type {
   PromptArchetypeInput,
   ConfigHistory,
   ConfigSummary,
+  CredentialSetting,
   CredentialsRequest,
   CredentialsSaveResult,
   CredentialsStatus,
@@ -148,7 +149,7 @@ export const api = {
       body: JSON.stringify({ market_address: marketAddress, outcome_indices: outcomeIndices }),
     }),
   archetypes: () => http<ArchetypesResponse>("/archetypes"),
-  models: () => http<string[]>("/models"),
+  models: (provider = "openrouter") => http<string[]>(`/models${qs({ provider })}`),
   getArchetype: (name: string) =>
     http<PromptArchetype>(`/archetypes/${encodeURIComponent(name)}`),
   saveArchetype: (body: PromptArchetypeInput) =>
@@ -227,6 +228,13 @@ export const api = {
     http<CredentialsSaveResult>("/credentials", {
       method: "POST",
       body: JSON.stringify(body),
+    }),
+  // Credentials page: every env-level setting. Secrets come back masked (last 4 chars at most).
+  credentialSettings: () => http<CredentialSetting[]>("/credentials/settings"),
+  saveCredentialSettings: (values: Record<string, string>) =>
+    http<CredentialSetting[]>("/credentials/settings", {
+      method: "POST",
+      body: JSON.stringify({ values }),
     }),
   generateTestnetWallet: () =>
     http<GenerateWalletResult>("/credentials/generate-testnet-wallet", { method: "POST" }),
