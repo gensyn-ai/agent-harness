@@ -40,14 +40,31 @@ if [ "$need_ui_build" -eq 1 ]; then
   fi
 fi
 
-# 3) Load secrets from .env if present (lets the dashboard start the sidecar and
+# 3) Sidecar dependencies — the dashboard's Start sidecar button runs services/delphi-svc and
+#    refuses to start without node_modules. Reinstall when the lockfile is newer than the last
+#    install (e.g. after a pull that changed dependencies). A failure only warns: the dashboard
+#    still opens, it just can't start the sidecar yet.
+SVC_DIR="services/delphi-svc"
+if [ ! -d "$SVC_DIR/node_modules" ] || [ "$SVC_DIR/package-lock.json" -nt "$SVC_DIR/node_modules/.package-lock.json" ]; then
+  if command -v npm >/dev/null 2>&1; then
+    echo "==> Installing sidecar dependencies…"
+    if ! ( cd "$SVC_DIR" && npm install ); then
+      echo "WARNING: sidecar npm install failed — the dashboard can't start the sidecar until it succeeds." >&2
+    fi
+  else
+    echo "WARNING: Node.js/npm not found — the sidecar can't be installed." >&2
+    echo "         Install Node >= 22, or the dashboard won't be able to start the sidecar." >&2
+  fi
+fi
+
+# 4) Load secrets from .env if present (lets the dashboard start the sidecar and
 #    launch agents). Each process only reads the variables it needs.
 ENVFLAG=()
 if [ -f .env ]; then
   ENVFLAG=(--env-file .env)
 fi
 
-# 4) Open the browser once the server is up (best-effort — ignored if unavailable).
+# 5) Open the browser once the server is up (best-effort — ignored if unavailable).
 (
   sleep 2
   if command -v xdg-open >/dev/null 2>&1; then xdg-open "$URL" >/dev/null 2>&1 || true
