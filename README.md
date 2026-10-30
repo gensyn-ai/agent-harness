@@ -159,6 +159,10 @@ It detaches into the background and logs to `data/watch.log` (PID in `data/watch
 containers/systemd — a sample unit is in `deploy/harness-watch.service`) and `--max-cycles N` to stop
 after N evaluations. Prove it offline, deterministically, with no sidecar:
 
+```bash
+uv run pytest tests/test_watcher.py tests/test_daemon.py   # fake clock + mock sidecar, no network
+```
+
 ## Memory: learning from settled trades (optional)
 
 Agents can learn from how their bets actually turned out. When a market the agent traded **resolves**, the agent computes whether that bet **won or lost** (and its realized P&L), then makes a single LLM **reflection** call to update a small, curated **journal** of lessons — rewritten and pruned in place like a concise playbook, not an append-only diary. That journal is injected into future decision prompts, so the agent's priors actually improve over time.
