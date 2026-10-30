@@ -176,6 +176,8 @@ def save_credentials(
     mainnet_api_key: Optional[str] = None,
     mainnet_wallet_key: Optional[str] = None,
     openrouter_api_key: Optional[str] = None,
+    anthropic_api_key: Optional[str] = None,
+    openai_api_key: Optional[str] = None,
     allow_mainnet: Optional[bool] = None,
 ) -> None:
     """The setup form's save: `allow_mainnet` is tri-state (True->"1", False->"0",
@@ -186,6 +188,8 @@ def save_credentials(
         "MAINNET_API_KEY": mainnet_api_key,
         "MAINNET_WALLET_PRIVATE_KEY": mainnet_wallet_key,
         "OPENROUTER_API_KEY": openrouter_api_key,
+        "ANTHROPIC_API_KEY": anthropic_api_key,
+        "OPENAI_API_KEY": openai_api_key,
         "ALLOW_MAINNET": None if allow_mainnet is None else ("1" if allow_mainnet else "0"),
     })
 
