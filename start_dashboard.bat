@@ -23,14 +23,19 @@ echo ==^> Installing Python dependencies...
 uv sync --extra dashboard
 if errorlevel 1 exit /b 1
 
-rem 2) Web UI - build it the first time (needs Node.js ^>= 22). Skipped on later runs.
-if not exist "services\dashboard-ui\dist\index.html" (
+rem 2) Web UI - rebuild when missing or when src is newer than the last build (needs
+rem    Node.js ^>= 22). PowerShell compares the timestamps; if it can't, the UI is rebuilt.
+set "NEED_UI_BUILD=0"
+if not exist "services\dashboard-ui\dist\index.html" set "NEED_UI_BUILD=1"
+if "%NEED_UI_BUILD%"=="0" powershell -NoProfile -Command "$built = (Get-Item 'services\dashboard-ui\dist\index.html').LastWriteTime; if (Get-ChildItem 'services\dashboard-ui\src' -Recurse -File | Where-Object { $_.LastWriteTime -gt $built } | Select-Object -First 1) { exit 1 }" >nul 2>nul
+if "%NEED_UI_BUILD%"=="0" if errorlevel 1 set "NEED_UI_BUILD=1"
+if "%NEED_UI_BUILD%"=="1" (
   where npm >nul 2>nul
   if errorlevel 1 (
     echo WARNING: Node.js/npm not found - the visual UI can't be built.>&2
     echo          The API will still run at %URL%/api, but install Node ^>= 22 for the UI.>&2
   ) else (
-    echo ==^> Building the web UI ^(one-time, ~30s^)...
+    echo ==^> Building the web UI ^(~30s^)...
     pushd services\dashboard-ui
     call npm install
     call npm run build
