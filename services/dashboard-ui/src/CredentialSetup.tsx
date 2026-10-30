@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import { ErrorBox } from "./components/common";
+import type { Provider } from "./pages/configure/form";
 import type { CredentialsRequest, CredentialsStatus } from "./types";
 
 /**
  * In-dashboard credential setup. Lets a user enter their Delphi API key + wallet private key
- * (testnet and/or mainnet) and the OpenRouter LLM key without hand-editing `.env`. Secrets are
- * write-only from the UI's perspective: we POST them, the server persists + returns booleans,
- * and the fields render empty on reopen (never pre-filled with a stored secret).
+ * (testnet and/or mainnet) and an LLM key (OpenRouter, Anthropic or OpenAI) without hand-editing
+ * `.env`. Secrets are write-only from the UI's perspective: we POST them, the server persists +
+ * returns booleans, and the fields render empty on reopen (never pre-filled with a stored secret).
  *
  * Each network has a "Test" button that probes the API key against the Delphi REST API (the
  * programmatic form of FUNDING.md's `curl -H X-API-Key .../markets`). Save refuses unless at
@@ -25,11 +26,19 @@ const isWalletKey = (s: string) => WALLET_RE.test(s.trim());
 const PORTAL = {
   testnetApi: "https://delphi-api-access.gensyn.ai/",
   mainnetApi: "https://api-access.delphi.fyi",
-  openrouter: "https://openrouter.ai/",
   sepoliaFaucet: "https://cloud.google.com/application/web3/faucet/ethereum/sepolia",
 };
 
-type Net = "testnet" | "mainnet" | "openrouter";
+// Any one LLM provider is enough to run agents. Configure picks the provider per agent, and the
+// Credentials page holds keys for the others.
+const LLM: Record<Provider, { label: string; portal: string; placeholder: string }> = {
+  openrouter: { label: "OpenRouter", portal: "https://openrouter.ai/", placeholder: "sk-or-…" },
+  anthropic: { label: "Anthropic", portal: "https://console.anthropic.com/", placeholder: "sk-ant-…" },
+  openai: { label: "OpenAI", portal: "https://platform.openai.com/api-keys", placeholder: "sk-…" },
+};
+const PROVIDERS = Object.keys(LLM) as Provider[];
+
+type Net = "testnet" | "mainnet" | Provider;
 type TestState = { ok: boolean; status: string; detail: string };
 
 function TestOutcome({ t }: { t: TestState | null }) {
@@ -51,7 +60,8 @@ export function CredentialSetup({
   onClose?: () => void;
 }) {
   const [status, setStatus] = useState<CredentialsStatus | null>(null);
-  const [openrouterKey, setOpenrouterKey] = useState("");
+  const [provider, setProvider] = useState<Provider>("openrouter");
+  const [llmKey, setLlmKey] = useState("");
   const [testnetApiKey, setTestnetApiKey] = useState("");
   const [testnetWalletKey, setTestnetWalletKey] = useState("");
   const [mainnetOpen, setMainnetOpen] = useState(initialNetwork === "mainnet");
@@ -61,7 +71,7 @@ export function CredentialSetup({
   const [fundingOpen, setFundingOpen] = useState(false);
 
   // Per-target credential-test verdicts (null = untested; cleared when the API key changes).
-  const [openrouterTest, setOpenrouterTest] = useState<TestState | null>(null);
+  const [llmTest, setLlmTest] = useState<TestState | null>(null);
   const [testnetTest, setTestnetTest] = useState<TestState | null>(null);
   const [mainnetTest, setMainnetTest] = useState<TestState | null>(null);
   const [testingNet, setTestingNet] = useState<Net | null>(null);
@@ -73,13 +83,21 @@ export function CredentialSetup({
   const [confirming, setConfirming] = useState(false);
   const [confirmText, setConfirmText] = useState("");
 
-  function reloadStatus() {
+  useEffect(() => {
     api
       .credentialsStatus()
-      .then(setStatus)
+      .then((s) => {
+        setStatus(s);
+        // Open on a provider that already has a key, so a direct-key setup doesn't look unset.
+        if (!s.openrouter_configured) {
+          if (s.anthropic_configured) setProvider("anthropic");
+          else if (s.openai_configured) setProvider("openai");
+        }
+      })
       .catch(() => setStatus(null));
-  }
-  useEffect(reloadStatus, []);
+  }, []);
+
+  const llmConfigured = (p: Provider) => !!status?.[`${p}_configured` as const];
 
   // Client-side format check for instant feedback (the server is authoritative).
   const testnetWalletBad = testnetWalletKey.length > 0 && !isWalletKey(testnetWalletKey);
@@ -90,22 +108,22 @@ export function CredentialSetup({
   const anyBusy = busy || verifying || testingNet !== null;
   // A target can be tested when there's an API key to probe — the one being typed, or the one
   // already configured (the endpoint falls back to the stored key when none is sent).
-  const openrouterTestable = !!openrouterKey.trim() || !!status?.openrouter_configured;
+  const llmTestable = !!llmKey.trim() || llmConfigured(provider);
   const testnetTestable = !!testnetApiKey.trim() || !!status?.testnet_configured;
   const mainnetTestable =
     (mainnetOpen && !!mainnetApiKey.trim()) || !!status?.mainnet_configured;
 
   // The API key to send for a probe: the typed value, else undefined → test the stored one.
   function keyToSend(net: Net): string | undefined {
-    if (net === "openrouter") return openrouterKey.trim() || undefined;
     if (net === "testnet") return testnetApiKey.trim() || undefined;
-    return mainnetOpen && mainnetApiKey.trim() ? mainnetApiKey.trim() : undefined;
+    if (net === "mainnet") return mainnetOpen && mainnetApiKey.trim() ? mainnetApiKey.trim() : undefined;
+    return llmKey.trim() || undefined;
   }
 
   function setTest(net: Net, v: TestState | null) {
-    if (net === "openrouter") setOpenrouterTest(v);
-    else if (net === "testnet") setTestnetTest(v);
-    else setMainnetTest(v);
+    if (net === "testnet") setTestnetTest(v);
+    else if (net === "mainnet") setMainnetTest(v);
+    else setLlmTest(v);
   }
 
   async function runTest(net: Net): Promise<TestState> {
@@ -130,31 +148,30 @@ export function CredentialSetup({
   }
 
   // Reason text for a failed probe set, given the kind of credential.
-  function failReason(results: TestState[], kind: "openrouter" | "network"): string {
+  function failReason(results: TestState[], kind: "llm" | "network"): string {
     const has = (s: string) => results.some((r) => r.status === s);
-    if (kind === "openrouter") {
-      if (has("invalid")) return "OpenRouter rejected your LLM key — double-check it.";
-      if (has("unreachable")) return "Couldn't reach OpenRouter to verify your LLM key — check your connection.";
-      return "Test your OpenRouter key before saving.";
+    if (kind === "llm") {
+      const name = LLM[provider].label;
+      if (has("invalid")) return `${name} rejected your LLM key — double-check it.`;
+      if (has("unreachable")) return `Couldn't reach ${name} to verify your LLM key — check your connection.`;
+      return `Test your ${name} key before saving.`;
     }
     if (has("invalid")) return "The Delphi API rejected those credentials — double-check the API key.";
     if (has("unreachable")) return "Couldn't reach the Delphi API to verify — check your connection and try again.";
     return "Test at least one network's credentials successfully before saving.";
   }
 
-  // Save requires BOTH: a working OpenRouter key (the agent can't reason without it) AND at least
-  // one working Delphi network. Reuse cached passes; otherwise probe what's available in parallel.
-  // A direct Anthropic/OpenAI key (set on the Credentials page) stands in for OpenRouter.
+  // Save requires BOTH: a working LLM key (the agent can't reason without it) AND at least one
+  // working Delphi network. Reuse cached passes; otherwise probe what's available in parallel.
+  // With no key typed or stored for the chosen provider, a key saved for another provider counts.
   async function ensureVerified(): Promise<{ ok: boolean; reason: string }> {
-    const llmDone =
-      !!openrouterTest?.ok ||
-      (!!(status?.anthropic_configured || status?.openai_configured) && !openrouterKey.trim());
+    const llmDone = !!llmTest?.ok || (!llmTestable && PROVIDERS.some(llmConfigured));
     const netCandidates: Net[] = [];
     if (testnetTestable) netCandidates.push("testnet");
     if (mainnetTestable) netCandidates.push("mainnet");
 
-    if (!llmDone && !openrouterTestable) {
-      return { ok: false, reason: "Enter your OpenRouter API key — the agent needs it to run." };
+    if (!llmDone && !llmTestable) {
+      return { ok: false, reason: `Enter your ${LLM[provider].label} API key — the agent needs it to run.` };
     }
     if (!(testnetTest?.ok || mainnetTest?.ok) && netCandidates.length === 0) {
       return { ok: false, reason: "Enter at least one network's API key (testnet or mainnet)." };
@@ -162,18 +179,18 @@ export function CredentialSetup({
 
     setVerifying(true);
     try {
-      let orResults: TestState[] = [];
+      let llmResults: TestState[] = [];
       let netResults: TestState[] = [];
       await Promise.all([
-        llmDone ? Promise.resolve() : runTest("openrouter").then((r) => { orResults = [r]; }),
+        llmDone ? Promise.resolve() : runTest(provider).then((r) => { llmResults = [r]; }),
         testnetTest?.ok || mainnetTest?.ok
           ? Promise.resolve()
           : Promise.all(netCandidates.map((n) => runTest(n))).then((rs) => { netResults = rs; }),
       ]);
-      const orOk = llmDone || orResults.some((r) => r.ok);
+      const llmOk = llmDone || llmResults.some((r) => r.ok);
       const netOk = !!(testnetTest?.ok || mainnetTest?.ok) || netResults.some((r) => r.ok);
-      if (orOk && netOk) return { ok: true, reason: "" };
-      return { ok: false, reason: !orOk ? failReason(orResults, "openrouter") : failReason(netResults, "network") };
+      if (llmOk && netOk) return { ok: true, reason: "" };
+      return { ok: false, reason: !llmOk ? failReason(llmResults, "llm") : failReason(netResults, "network") };
     } finally {
       setVerifying(false);
     }
@@ -181,7 +198,7 @@ export function CredentialSetup({
 
   function buildBody(): CredentialsRequest {
     const body: CredentialsRequest = {};
-    if (openrouterKey.trim()) body.openrouter_api_key = openrouterKey.trim();
+    if (llmKey.trim()) body[`${provider}_api_key` as const] = llmKey.trim();
     if (testnetApiKey.trim()) body.testnet_api_key = testnetApiKey.trim();
     if (testnetWalletKey.trim()) body.testnet_wallet_key = testnetWalletKey.trim();
     if (mainnetOpen) {
@@ -224,7 +241,7 @@ export function CredentialSetup({
       setTestnetWalletKey("");
       setMainnetApiKey("");
       setMainnetWalletKey("");
-      setOpenrouterKey("");
+      setLlmKey("");
       onSaved();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -261,24 +278,46 @@ export function CredentialSetup({
       <p className="subtitle">
         Enter your keys here instead of editing <span className="mono">.env</span>. They're stored
         locally (git-ignored, <span className="mono">data/credentials.json</span>, 0600) and never
-        sent anywhere but this dashboard. Saving needs a working <b>OpenRouter</b> key (or an
-        Anthropic/OpenAI key set on the Credentials page) and at least one <b>network</b> — use the
-        Test buttons.
+        sent anywhere but this dashboard. Saving needs a working <b>LLM</b> key (OpenRouter,
+        Anthropic or OpenAI) and at least one <b>network</b> — use the Test buttons.
       </p>
 
       {/* LLM — required: the agent can't reason without it */}
       <div className="field">
+        <label>LLM provider — the model your agents reason with, required</label>
+        <select
+          value={provider}
+          disabled={anyBusy}
+          onChange={(e) => {
+            setProvider(e.target.value as Provider);
+            setLlmKey(""); // a key typed for one provider is never saved under another
+            setLlmTest(null);
+          }}
+        >
+          {PROVIDERS.map((p) => (
+            <option key={p} value={p}>
+              {LLM[p].label}
+              {llmConfigured(p) ? " (configured)" : ""}
+            </option>
+          ))}
+        </select>
+        <p className="subtitle" style={{ marginTop: 4 }}>
+          OpenRouter is the default, and the only one with web search and spend tracking. Anthropic
+          or OpenAI run agents on your own key; choose the provider per agent in Configure.
+        </p>
+      </div>
+      <div className="field">
         <label>
-          OpenRouter API key {status ? check(status.openrouter_configured) : null} — the LLM the
-          agent reasons with, required (<a href={PORTAL.openrouter} target="_blank" rel="noreferrer">get one</a>)
+          {LLM[provider].label} API key {status ? check(llmConfigured(provider)) : null} (
+          <a href={LLM[provider].portal} target="_blank" rel="noreferrer">get one</a>)
         </label>
         <input
           type="password"
-          value={openrouterKey}
-          placeholder={status?.openrouter_configured ? "•••••• (set — leave blank to keep)" : "sk-or-…"}
+          value={llmKey}
+          placeholder={llmConfigured(provider) ? "•••••• (set — leave blank to keep)" : LLM[provider].placeholder}
           onChange={(e) => {
-            setOpenrouterKey(e.target.value);
-            setOpenrouterTest(null); // a new key invalidates the last verdict
+            setLlmKey(e.target.value);
+            setLlmTest(null); // a new key invalidates the last verdict
           }}
         />
         <div className="toolbar" style={{ marginTop: 6 }}>
@@ -286,14 +325,14 @@ export function CredentialSetup({
           <button
             type="button"
             className="btn"
-            disabled={!openrouterTestable || anyBusy}
-            onClick={() => void runTest("openrouter")}
-            title="Check the key works against OpenRouter (read-only — spends no tokens)"
+            disabled={!llmTestable || anyBusy}
+            onClick={() => void runTest(provider)}
+            title={`Check the key works against ${LLM[provider].label} (read-only — spends no tokens)`}
           >
-            {testingNet === "openrouter" ? "Testing…" : "Test key"}
+            {testingNet === provider ? "Testing…" : "Test key"}
           </button>
         </div>
-        <TestOutcome t={openrouterTest} />
+        <TestOutcome t={llmTest} />
       </div>
 
       {/* Testnet */}
