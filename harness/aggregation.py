@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Any, Optional
 
 from pydantic import BaseModel
 
@@ -75,6 +75,15 @@ def summarize_by_config(repo: Repository) -> list[ConfigSummary]:
     return summaries
 
 
+def with_reasoning(trades: list[dict[str, Any]], steps: Any) -> list[dict[str, Any]]:
+    """Copy the rationale the agent wrote for each trade's decision onto the trade row."""
+    why = {s.get("step_id"): (s.get("action_params_json") or {}).get("reasoning") for s in steps}
+    for t in trades:
+        r = why.get(t.get("step_id"))
+        t["reasoning"] = r if isinstance(r, str) else None
+    return trades
+
+
 def history_for_config(
     repo: Repository,
     config_hash: str,
@@ -113,7 +122,7 @@ def history_for_config(
     )
     spend, unreported = model_spend(llm_usages(repo.llm_usage_rows_for_config(config_hash)))
     metrics = metrics.model_copy(update={"model_spend_usd": spend, "model_calls_unreported": unreported})
-    recent_trades = list(reversed(trades[-trade_limit:])) if trades else []
+    recent_trades = with_reasoning(list(reversed(trades[-trade_limit:])), steps_by_id.values())
     recent_steps = repo.recent_steps_for_config(config_hash, limit=step_limit)
     return {
         "metrics": metrics,

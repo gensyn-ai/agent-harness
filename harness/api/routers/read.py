@@ -7,7 +7,7 @@ from harness import learning, reflection, shadow
 from harness.config import MemoryCfg
 from harness.learning import LearningSummary
 from harness.shadow import ShadowSummary
-from harness.aggregation import ConfigSummary, history_for_config, summarize_by_config
+from harness.aggregation import ConfigSummary, history_for_config, summarize_by_config, with_reasoning
 from harness.api.deps import Settings, get_repo, get_settings
 from harness.api.schemas import (
     ActivityEvent,
@@ -64,7 +64,7 @@ def config_history(
         trades=payload["trades"],
         trade_count=payload["trade_count"],
         decisions=[
-            ActivityEvent.from_step(step, run, trades_by_step.get(step.step_id))
+            ActivityEvent.from_step(step, run, trades_by_step.get(step.step_id), trim=False)
             for step, run in payload["steps"]
         ],
         step_count=payload["step_count"],
@@ -177,9 +177,11 @@ def trajectory(run_id: str, repo: Repository = Depends(get_repo)) -> dict:
     settle loop and "Refresh settlement" keep settlement current instead.
     """
     try:
-        return repo.get_trajectory(run_id)
+        traj = repo.get_trajectory(run_id)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"no such run: {run_id}") from None
+    with_reasoning(traj["trades"], traj["steps"])
+    return traj
 
 
 @router.get("/runs/{run_id}/metrics", response_model=RunMetrics)
