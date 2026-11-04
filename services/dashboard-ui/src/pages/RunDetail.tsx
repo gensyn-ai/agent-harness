@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, errStr, runningJobFor } from "../api";
 import { ActionLine } from "../components/ActivityFeed";
@@ -367,12 +367,13 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
         {recordMetrics ? "This wake" : "Trajectory"} ({traj.data.steps.length}{" "}
         {traj.data.steps.length === 1 ? "step" : "steps"})
       </h2>
-      {recordMetrics ? (
-        <p className="subtitle">
-          Only the run you opened. A continuous agent starts a new run every wake, so this one
-          can be a couple of steps while the record above holds the rest.
-        </p>
-      ) : null}
+      <p className="subtitle">
+        {recordMetrics
+          ? "Only the run you opened. A continuous agent starts a new run every wake, so this one can be a couple of steps while the record above holds the rest. "
+          : null}
+        Each step shows the reasoning the agent wrote when it decided. Click a step for its
+        evidence, sources and raw model output.
+      </p>
       {traj.data.steps.map((s) => (
         <StepRow key={s.step_id ?? s.step_idx} step={s} />
       ))}
@@ -698,6 +699,20 @@ function ShadowSection({ agentName }: { agentName: string }) {
   );
 }
 
+/** The agent's rationale for one decision: three lines, click for the rest. */
+function Why({ text, className = "" }: { text: string; className?: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div
+      className={`why ${className}${open ? "" : " clamped"}`}
+      title={open ? undefined : "Click to read the full reasoning"}
+      onClick={() => setOpen((o) => !o)}
+    >
+      {text}
+    </div>
+  );
+}
+
 function DecisionLine({ ev }: { ev: ActivityEvent }) {
   return (
     <li className="ev">
@@ -709,7 +724,7 @@ function DecisionLine({ ev }: { ev: ActivityEvent }) {
           open →
         </Link>
       </div>
-      {ev.reasoning ? <div className="ev-why">{ev.reasoning}</div> : null}
+      {ev.reasoning ? <Why text={ev.reasoning} className="ev-why" /> : null}
     </li>
   );
 }
@@ -956,7 +971,8 @@ function TradesTable({ trades }: { trades: TrajTrade[] }) {
             realized = t.side === "sell" ? fill - payout : payout - fill;
           }
           return (
-            <tr key={t.trade_id ?? i}>
+            <Fragment key={t.trade_id ?? i}>
+            <tr className={t.reasoning ? "has-why" : undefined}>
               <td title={t.market_address}>{t.market_question || shortAddr(t.market_address)}</td>
               <td>{t.outcome_label ? `${t.outcome_idx} · ${t.outcome_label}` : t.outcome_idx}</td>
               <td className="num">{num(t.shares, 4)}</td>
@@ -993,6 +1009,14 @@ function TradesTable({ trades }: { trades: TrajTrade[] }) {
                 {realized === null ? "—" : usd(realized)}
               </td>
             </tr>
+            {t.reasoning ? (
+              <tr className="trade-why">
+                <td colSpan={7}>
+                  <Why text={t.reasoning} />
+                </td>
+              </tr>
+            ) : null}
+            </Fragment>
           );
         })}
       </tbody>
@@ -1073,15 +1097,10 @@ function StepRow({ step }: { step: TrajStep }) {
         {step.latency_ms != null ? <span className="muted">{step.latency_ms} ms</span> : null}
         <span className="muted">{open ? "▾" : "▸"}</span>
       </div>
+      {reasoning ? <Why text={reasoning} className="step-why" /> : null}
       {open ? (
         <div className="step-body">
           <dl className="kv">
-            {reasoning ? (
-              <>
-                <dt>reasoning</dt>
-                <dd>{reasoning}</dd>
-              </>
-            ) : null}
             {estimates ? (
               <>
                 <dt>estimates</dt>

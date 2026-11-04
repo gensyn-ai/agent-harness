@@ -581,6 +581,29 @@ th.num {
   color: var(--text-muted);
   font-style: italic;
 }
+.why {
+  color: var(--text-muted);
+  font-style: italic;
+  white-space: pre-wrap;
+  word-break: break-word;
+  cursor: pointer;
+}
+.why.clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.step-why {
+  padding: 0 12px 8px 70px;
+}
+tr.has-why td {
+  border-bottom: none;
+}
+tr.trade-why td {
+  padding-top: 0;
+  font-size: 13px;
+}
 .ev-row .badge {
   font-size: 10px;
 }

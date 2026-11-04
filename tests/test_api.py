@@ -110,6 +110,37 @@ def test_read_endpoints(app_ctx):
     assert client.get("/api/runs/nope/metrics").status_code == 404
 
 
+def test_run_page_carries_full_reasoning_per_trade_and_decision(tmp_path):
+    """#46: each trade row carries its decision's rationale, and the run page's
+    decision log gets it in full; only the Live feed keeps the short version."""
+    db = str(tmp_path / "why.db")
+    cfg = load_config(EXAMPLE)
+    cfg.model.model_identifier = "m"
+    cfg.logging.sqlite_path = db
+    repo = Repository.from_sqlite(db)
+    rid = repo.start_run(cfg, "m")
+    why = "Official source shows the threshold already crossed. " * 6  # > 160 chars
+    trade = {"market_address": "0xM", "outcome_idx": 0, "side": "buy", "shares": 2.0,
+             "fill_usdc": 1.0, "mode": "paper", "simulated": True, "status": "filled"}
+    repo.write_step(rid, step_idx=0, observation={}, action_type="buy",
+                    action_params={"market_address": "0xM", "outcome_idx": 0, "reasoning": why},
+                    action_result={"status": "filled"}, trade=trade)
+    repo.write_step(rid, step_idx=1, observation={}, action_type="hold",
+                    action_params={"reasoning": "nothing priced wrong"}, action_result={"status": "hold"})
+    repo.finalize_run(rid, "completed")
+    config_hash = repo.list_runs()[0].config_hash
+    repo.engine.dispose()
+    client = TestClient(create_app(db_path=db, configs_dir=str(tmp_path / "ui"),
+                                   sidecar_base_url=DOWN_SIDECAR, dist_dir=None))
+
+    assert client.get(f"/api/runs/{rid}").json()["trades"][0]["reasoning"] == why
+    hist = client.get(f"/api/configs/{config_hash}/history").json()
+    assert hist["trades"][0]["reasoning"] == why
+    assert {d["reasoning"] for d in hist["decisions"]} == {why, "nothing priced wrong"}
+    feed = client.get("/api/activity").json()
+    assert max(len(e["reasoning"]) for e in feed) == 160  # Live feed stays trimmed
+
+
 def test_activity_feed_returns_recent_steps(app_ctx):
     client, rid, _db, _tmp = app_ctx
     events = client.get("/api/activity").json()
