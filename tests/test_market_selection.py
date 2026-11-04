@@ -374,6 +374,25 @@ def test_http_null_markets_and_rows_missing_fields():
     assert [m.id for m in out] == ["0xsoon", "0xbare"]
 
 
+def test_http_malformed_row_on_a_full_page_does_not_end_pagination():
+    skips: list[str | None] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        skip = req.url.params.get("skip")
+        skips.append(skip)
+        if skip == "0":
+            rows = ["garbage"] + [_raw(f"0xa{i}", _in(hours=i + 1)) for i in range(49)]
+        else:
+            rows = [_raw("0xlast", _in(days=2))]
+        return httpx.Response(200, json={"markets": rows})
+
+    out = select_filter_markets(
+        _http_client(handler), MarketSelectionCfg(order_by="closes_soon", limit=60)
+    )
+    assert skips == ["0", "50"]
+    assert "0xlast" in [m.id for m in out]
+
+
 def test_order_by_validation():
     for ok in ("mixed", "liquidity", "created", "closes_soon"):
         assert MarketSelectionCfg(order_by=ok).order_by == ok

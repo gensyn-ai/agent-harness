@@ -96,8 +96,9 @@ def _fetch(
             errors.append(e)
             break
         out.extend(m for m in batch if keep(m))
-        skip += len(batch)
-        if len(batch) < PAGE_SIZE:
+        raw = getattr(batch, "raw_count", len(batch))  # rows the API sent, parsed or not
+        skip += raw
+        if raw < PAGE_SIZE:
             break
     return out
 

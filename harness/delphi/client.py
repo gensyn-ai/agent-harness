@@ -216,6 +216,13 @@ def default_base_url() -> str:
     return f"http://127.0.0.1:{port}"
 
 
+class _Page(list):
+    """Parsed markets plus `raw_count`, the rows the API sent (skipped ones included),
+    so callers paginate on what the API returned rather than what parsed."""
+
+    raw_count = 0
+
+
 class HttpDelphiClient:
     """httpx client to the long-running sidecar."""
 
@@ -299,8 +306,10 @@ class HttpDelphiClient:
             raise DelphiError("bad_response", f"/markets returned {type(data).__name__}, not an object")
         # The SDK types `markets` as nullable. A malformed row is skipped rather than
         # failing the whole page.
-        out: list[Market] = []
-        for row in data.get("markets") or []:
+        out = _Page()
+        rows = data.get("markets") or []
+        out.raw_count = len(rows)
+        for row in rows:
             try:
                 out.append(Market.from_raw(row))
             except (KeyError, TypeError, ValueError, AttributeError) as e:
