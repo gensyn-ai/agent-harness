@@ -775,6 +775,7 @@ function strList(v: unknown): string[] {
 }
 
 function fmtOrderBy(v: unknown): string {
+  if (v === "mixed") return "mix of liquidity and closing soon";
   if (v === "created") return "most recent";
   if (v === "closes_soon") return "closing soon";
   if (v === "liquidity") return "high liquidity";

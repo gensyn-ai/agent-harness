@@ -285,13 +285,16 @@ class HttpDelphiClient:
             params["limit"] = limit
         if skip is not None:
             params["skip"] = skip
-        # SDK accepts liquidity | created. closes_soon is harness-side only.
-        if order_by in ("liquidity", "created"):
+        # SDK ListMarketsParams.orderBy: liquidity | created | settles_at.
+        if order_by in ("liquidity", "created", "settles_at"):
             params["orderBy"] = order_by
         if with_prices:
             params["prices"] = "1"
         data = self._get("/markets", params)
-        return [Market.from_raw(m) for m in data.get("markets", [])]
+        # The SDK types `markets` as nullable; skip rows without an id rather than
+        # failing the whole page.
+        rows = (data.get("markets") if isinstance(data, dict) else None) or []
+        return [Market.from_raw(m) for m in rows if isinstance(m, dict) and m.get("id")]
 
     def get_market(self, market_id: str, *, with_prices: bool = True) -> Market:
         params = {"prices": "1"} if with_prices else None

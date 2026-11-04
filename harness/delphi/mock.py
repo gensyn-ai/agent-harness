@@ -107,11 +107,14 @@ class MockDelphiClient:
             out = [m for m in out if m.verifiable == verifiable]
         if order_by == "created":
             out = sorted(out, key=lambda m: m.created_at or "", reverse=True)
-        elif order_by == "closes_soon":
-            # Prefer soonest resolve; missing timestamps last (match harness ranking).
+        elif order_by == "settles_at":
+            # Earliest settlement first; missing timestamps last.
             out = sorted(
                 out,
-                key=lambda m: (m.resolves_at is None, m.resolves_at or ""),
+                key=lambda m: (
+                    (m.settles_at or m.resolves_at) is None,
+                    m.settles_at or m.resolves_at or "",
+                ),
             )
         # liquidity (default): keep insertion / dict order as a stable proxy
         start = skip or 0

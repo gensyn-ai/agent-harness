@@ -1,5 +1,7 @@
 """Market selection ranking / filter tests."""
 
+from datetime import datetime, timedelta, timezone
+
 from harness.config import MarketSelectionCfg
 from harness.delphi.client import Market
 from harness.delphi.mock import MockDelphiClient
@@ -31,6 +33,10 @@ def _m(
         created_at=created_at,
         verifiable=verifiable,
     )
+
+
+def _in(**delta) -> str:
+    return (datetime.now(timezone.utc) + timedelta(**delta)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def test_keyword_match_is_case_insensitive_substring():
@@ -127,9 +133,9 @@ def test_select_includes_verifiable_when_unfiltered():
 def test_select_closes_soon_ordering():
     client = MockDelphiClient(
         [
-            _m("0xlater", question="A", resolves_at="2027-06-01T00:00:00Z"),
-            _m("0xsoon", question="B", resolves_at="2026-04-01T00:00:00Z"),
-            _m("0xmid", question="C", resolves_at="2026-09-01T00:00:00Z"),
+            _m("0xlater", question="A", resolves_at=_in(hours=900)),
+            _m("0xsoon", question="B", resolves_at=_in(hours=2)),
+            _m("0xmid", question="C", resolves_at=_in(hours=40)),
         ]
     )
     ms = MarketSelectionCfg(order_by="closes_soon", limit=3)
@@ -138,3 +144,239 @@ def test_select_closes_soon_ordering():
         "0xmid",
         "0xlater",
     ]
+
+
+# --- Strategies, pool, eligibility, errors (issue #26) ---------------------------------
+
+import httpx  # noqa: E402
+import pytest  # noqa: E402
+from pydantic import ValidationError  # noqa: E402
+
+from harness.delphi.client import DelphiError, HttpDelphiClient  # noqa: E402
+from harness.market_selection import FETCH_CAP, PAGE_SIZE  # noqa: E402
+
+
+class SpyClient(MockDelphiClient):
+    """Mock that records list_markets calls and can fail chosen ones."""
+
+    def __init__(self, markets, fail=None):
+        super().__init__(markets)
+        self.calls: list[dict] = []
+        self._fail = fail or (lambda call: None)
+
+    def list_markets(self, **kw):
+        self.calls.append(kw)
+        err = self._fail(kw)
+        if err is not None:
+            raise err
+        return super().list_markets(**kw)
+
+
+def _book(n_long: int = 60, n_short: int = 3) -> list[Market]:
+    """`n_long` liquid long-dated markets first (liquidity order), then short day-markets."""
+    longs = [_m(f"0xlong{i:03d}", question=f"Long {i}", resolves_at=_in(days=60 + i)) for i in range(n_long)]
+    shorts = [
+        _m(f"0xshort{i}", category="finance", question=f"Gold today {i}", resolves_at=_in(hours=3 + i))
+        for i in range(n_short)
+    ]
+    return longs + shorts
+
+
+def test_liquidity_strategy_keeps_old_behaviour_and_misses_short_markets():
+    client = SpyClient(_book())
+    out = select_filter_markets(client, MarketSelectionCfg(order_by="liquidity", limit=10))
+    assert [m.id for m in out] == [f"0xlong{i:03d}" for i in range(10)]
+    assert {c["order_by"] for c in client.calls} == {"liquidity"}
+
+
+def test_mixed_is_default_and_surfaces_short_dated_markets():
+    ms = MarketSelectionCfg(limit=10)
+    assert ms.order_by == "mixed"
+    client = SpyClient(_book())
+    out = [m.id for m in select_filter_markets(client, ms)]
+    assert len(out) == 10
+    # Alternates most-liquid and soonest-closing, deduped.
+    assert out[:6] == ["0xlong000", "0xshort0", "0xlong001", "0xshort1", "0xlong002", "0xshort2"]
+    assert {c["order_by"] for c in client.calls} == {"liquidity", "settles_at"}
+
+
+def test_closes_soon_reads_api_settles_at_order():
+    client = SpyClient(_book())
+    out = select_filter_markets(client, MarketSelectionCfg(order_by="closes_soon", limit=3))
+    assert [m.id for m in out] == ["0xshort0", "0xshort1", "0xshort2"]
+    assert {c["order_by"] for c in client.calls} == {"settles_at"}
+
+
+def test_created_strategy_newest_first():
+    client = SpyClient(
+        [
+            _m("0xold", created_at="2026-01-01T00:00:00Z", resolves_at=_in(days=5)),
+            _m("0xnew", created_at="2026-10-01T00:00:00Z", resolves_at=_in(days=5)),
+            _m("0xnone", resolves_at=_in(days=5)),
+        ]
+    )
+    out = select_filter_markets(client, MarketSelectionCfg(order_by="created", limit=3))
+    assert [m.id for m in out] == ["0xnew", "0xold", "0xnone"]
+    assert {c["order_by"] for c in client.calls} == {"created"}
+
+
+def test_excludes_closed_past_and_too_close_to_close():
+    client = SpyClient(
+        [
+            _m("0xok", resolves_at=_in(hours=2)),
+            _m("0xnotime"),  # unknown close time: kept, ranked last by closes_soon
+            _m("0xpast", resolves_at=_in(hours=-1)),
+            _m("0xsoon", resolves_at=_in(minutes=5)),
+            _m("0xsettles_past").model_copy(update={"settles_at": _in(hours=-2)}),
+            _m("0xclosed", resolves_at=_in(hours=5)).model_copy(update={"status": "awaiting_settlement"}),
+        ]
+    )
+    for order_by in ("mixed", "liquidity", "created", "closes_soon"):
+        out = select_filter_markets(client, MarketSelectionCfg(order_by=order_by, limit=10))
+        assert {m.id for m in out} == {"0xok", "0xnotime"}, order_by
+    out = select_filter_markets(client, MarketSelectionCfg(order_by="closes_soon", limit=10))
+    assert [m.id for m in out] == ["0xok", "0xnotime"]
+
+
+def test_categories_are_queried_per_category_for_every_api_sort():
+    client = SpyClient(_book(n_long=5))
+    out = select_filter_markets(client, MarketSelectionCfg(categories=["finance"], limit=10))
+    assert {m.category for m in out} == {"finance"}
+    assert {(c["category"], c["order_by"]) for c in client.calls} == {
+        ("finance", "liquidity"),
+        ("finance", "settles_at"),
+    }
+
+
+def test_pagination_stops_on_short_page_and_uses_skip():
+    client = SpyClient(_book(n_long=60, n_short=0))
+    out = select_filter_markets(client, MarketSelectionCfg(order_by="liquidity", limit=55))
+    assert len(out) == 55
+    assert [(c["skip"], c["limit"]) for c in client.calls] == [(0, PAGE_SIZE), (PAGE_SIZE, PAGE_SIZE)]
+
+
+def test_pagination_pages_past_stale_markets_but_stops_at_fetch_cap():
+    # The API's settles_at order puts stale "open" markets (past close) first.
+    stale = [_m(f"0xstale{i:03d}", resolves_at=_in(hours=-1 - i)) for i in range(120)]
+    fresh = [_m("0xfresh", resolves_at=_in(hours=6))]
+    client = SpyClient(stale + fresh)
+    out = select_filter_markets(client, MarketSelectionCfg(order_by="closes_soon", limit=5))
+    assert [m.id for m in out] == ["0xfresh"]
+    assert [c["skip"] for c in client.calls] == [0, 50, 100]
+
+    client = SpyClient([_m(f"0xstale{i:03d}", resolves_at=_in(hours=-1)) for i in range(FETCH_CAP + 100)])
+    assert select_filter_markets(client, MarketSelectionCfg(order_by="closes_soon", limit=5)) == []
+    assert len(client.calls) == FETCH_CAP // PAGE_SIZE
+
+
+def test_dedupes_across_pages_sorts_and_id_case():
+    class Dupes(SpyClient):
+        def list_markets(self, **kw):
+            self.calls.append(kw)
+            if kw["skip"]:
+                return []
+            same = _m("0xAbC", resolves_at=_in(hours=4))
+            # Same market twice in one page and again (lower-cased id) in the other sort.
+            if kw["order_by"] == "liquidity":
+                return [same, same, _m("0xliq", resolves_at=_in(days=50))]
+            return [same.model_copy(update={"id": "0xabc"}), _m("0xsoon", resolves_at=_in(hours=2))]
+
+    out = select_filter_markets(Dupes([]), MarketSelectionCfg(limit=10))
+    assert sorted(m.id.lower() for m in out) == ["0xabc", "0xliq", "0xsoon"]
+
+
+def test_keywords_scan_outside_categories_in_every_sort():
+    client = SpyClient(_book(n_long=5))
+    ms = MarketSelectionCfg(categories=["crypto"], keywords=["gold"], limit=10)
+    out = select_filter_markets(client, ms)
+    assert {m.id for m in out} == {"0xshort0", "0xshort1", "0xshort2"}
+    assert {(c["category"], c["order_by"]) for c in client.calls} == {
+        ("crypto", "liquidity"), (None, "liquidity"), ("crypto", "settles_at"), (None, "settles_at"),
+    }
+
+
+def test_empty_market_list_returns_empty_without_error():
+    client = SpyClient([])
+    client._markets = {}  # MockDelphiClient([]) falls back to its default markets
+    assert select_filter_markets(client, MarketSelectionCfg()) == []
+    assert len(client.calls) == 2  # one page per sort, no error
+
+
+def test_partial_failure_keeps_other_sources():
+    def fail(call):
+        if call["category"] == "crypto":
+            return DelphiError("sdk_error", "upstream 502", 502)
+
+    client = SpyClient(_book(n_long=5), fail=fail)
+    out = select_filter_markets(client, MarketSelectionCfg(categories=["crypto", "finance"], limit=10))
+    assert {m.category for m in out} == {"finance"}
+
+
+def test_failure_mid_pagination_keeps_earlier_pages():
+    def fail(call):
+        if call["skip"] >= PAGE_SIZE:
+            return DelphiError("rate_limited", "429", 429)
+
+    client = SpyClient(_book(n_long=80, n_short=0), fail=fail)
+    out = select_filter_markets(client, MarketSelectionCfg(order_by="liquidity", limit=60))
+    assert len(out) == PAGE_SIZE
+
+
+def test_total_failure_raises():
+    client = SpyClient(_book(), fail=lambda call: DelphiError("transport_error", "refused"))
+    with pytest.raises(DelphiError) as ei:
+        select_filter_markets(client, MarketSelectionCfg())
+    assert ei.value.code == "transport_error"
+
+
+def _http_client(handler) -> HttpDelphiClient:
+    client = HttpDelphiClient(base_url="http://sidecar")
+    client._client = httpx.Client(base_url="http://sidecar", transport=httpx.MockTransport(handler))
+    return client
+
+
+def _raw(mid: str, resolves_at: str | None, **extra) -> dict:
+    d = {"id": mid, "status": "open", "category": "crypto", "verifiable": True,
+         "metadata": {"question": mid, "outcomes": ["Yes", "No"]}, "resolvesAt": resolves_at}
+    d.update(extra)
+    return d
+
+
+def test_http_rate_limit_on_one_sort_falls_back_to_the_other():
+    """End to end through the real HTTP client: sidecar 429 on settles_at, liquidity still served."""
+    seen: list[str | None] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        order = req.url.params.get("orderBy")
+        seen.append(order)
+        if order == "settles_at":
+            return httpx.Response(429, json={"error": {"code": "rate_limited", "message": "slow down"}})
+        return httpx.Response(200, json={"markets": [_raw("0xliq", _in(days=30))]})
+
+    out = select_filter_markets(_http_client(handler), MarketSelectionCfg(limit=5))
+    assert [m.id for m in out] == ["0xliq"]
+    assert seen == ["liquidity", "settles_at"]
+
+
+def test_http_null_markets_and_rows_missing_fields():
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.params.get("orderBy") == "liquidity":
+            return httpx.Response(200, json={"markets": None})
+        return httpx.Response(200, json={"markets": [
+            {"status": "open"},  # no id: skipped
+            "garbage",
+            _raw("0xbare", None, metadata=None),  # no question/outcomes/close time
+            _raw("0xsoon", _in(hours=3)),
+        ]})
+
+    out = select_filter_markets(_http_client(handler), MarketSelectionCfg(limit=5))
+    assert [m.id for m in out] == ["0xsoon", "0xbare"]
+
+
+def test_order_by_validation():
+    for ok in ("mixed", "liquidity", "created", "closes_soon"):
+        assert MarketSelectionCfg(order_by=ok).order_by == ok
+    with pytest.raises(ValidationError):
+        MarketSelectionCfg(order_by="volume")
+    with pytest.raises(ValidationError):
+        MarketSelectionCfg(limit=0)
