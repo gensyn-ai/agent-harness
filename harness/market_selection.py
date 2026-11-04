@@ -72,6 +72,9 @@ def _fetch(
     A failed page ends this source but keeps what earlier pages returned; the error
     is collected so the caller can tell "nothing open" from "nothing reachable".
     """
+    # ponytail: stale "open" markets past their close sort first under settles_at and
+    # each costs a raw row; past FETCH_CAP of them closes_soon comes back empty and mixed
+    # falls back to liquidity. Raise the cap if Delphi's status lag ever gets that long.
     out: list[Market] = []
     skip = 0
     while len(out) < ms.limit and skip < FETCH_CAP:
@@ -117,7 +120,7 @@ def rank_and_truncate(
         return 0 if (keywords and market_matches_keywords(m, keywords)) else 1
 
     def by_liquidity(m: Market) -> tuple:
-        return (hit(m), sdk_ranks.get(m.id.lower(), FETCH_CAP), m.id.lower())
+        return (hit(m), sdk_ranks.get(m.id.lower(), 2 * FETCH_CAP), m.id.lower())
 
     def by_close(m: Market) -> tuple:
         closes = market_closes_at(m)
@@ -180,7 +183,9 @@ def select_filter_markets(
             batch = _fetch(
                 client, category=category, api_sort=api_sort, ms=ms, keep=keep, errors=errors
             )
-            for i, m in enumerate(batch):
+            # Keyword hits from outside the selected categories rank behind in-category ones.
+            base = FETCH_CAP if category is None and ms.categories else 0
+            for i, m in enumerate(batch, start=base):
                 mid = m.id.lower()
                 by_id.setdefault(mid, m)
                 if api_sort == "liquidity":

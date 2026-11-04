@@ -225,7 +225,7 @@ export function formFromConfig(c: any): FormState {
     : [];
   const orderRaw = ms?.order_by;
   const orderBy: OrderBy =
-    typeof orderRaw === "string" && orderRaw in ORDER_LABEL
+    typeof orderRaw === "string" && Object.prototype.hasOwnProperty.call(ORDER_LABEL, orderRaw)
       ? (orderRaw as OrderBy)
       : DEFAULTS.orderBy;
   return {

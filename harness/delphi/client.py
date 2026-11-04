@@ -1,3 +1,4 @@
+import logging
 import os
 from typing import Any, Protocol
 
@@ -10,6 +11,9 @@ The Python boundary to the TS sidecar.
 The rest of the harness reaches the chain ONLY through this module's
 `DelphiClientProtocol`. 
 """
+
+logger = logging.getLogger(__name__)
+
 
 # Errors
 class DelphiError(Exception):
@@ -291,10 +295,17 @@ class HttpDelphiClient:
         if with_prices:
             params["prices"] = "1"
         data = self._get("/markets", params)
-        # The SDK types `markets` as nullable; skip rows without an id rather than
+        if not isinstance(data, dict):
+            raise DelphiError("bad_response", f"/markets returned {type(data).__name__}, not an object")
+        # The SDK types `markets` as nullable. A malformed row is skipped rather than
         # failing the whole page.
-        rows = (data.get("markets") if isinstance(data, dict) else None) or []
-        return [Market.from_raw(m) for m in rows if isinstance(m, dict) and m.get("id")]
+        out: list[Market] = []
+        for row in data.get("markets") or []:
+            try:
+                out.append(Market.from_raw(row))
+            except (KeyError, TypeError, ValueError, AttributeError) as e:
+                logger.warning("skipping malformed /markets row: %s", e)
+        return out
 
     def get_market(self, market_id: str, *, with_prices: bool = True) -> Market:
         params = {"prices": "1"} if with_prices else None

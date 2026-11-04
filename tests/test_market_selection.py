@@ -366,6 +366,7 @@ def test_http_null_markets_and_rows_missing_fields():
             {"status": "open"},  # no id: skipped
             "garbage",
             _raw("0xbare", None, metadata=None),  # no question/outcomes/close time
+            _raw("0xbadidx", _in(hours=1), winningOutcomeIdx="x"),  # unparseable: skipped
             _raw("0xsoon", _in(hours=3)),
         ]})
 
@@ -380,3 +381,40 @@ def test_order_by_validation():
         MarketSelectionCfg(order_by="volume")
     with pytest.raises(ValidationError):
         MarketSelectionCfg(limit=0)
+
+
+def test_http_non_object_payload_is_an_error_not_an_empty_list():
+    client = _http_client(lambda req: httpx.Response(200, json=["not", "an", "object"]))
+    with pytest.raises(DelphiError) as ei:
+        select_filter_markets(client, MarketSelectionCfg())
+    assert ei.value.code == "bad_response"
+
+
+def test_out_of_category_keyword_hits_rank_behind_in_category():
+    client = SpyClient(
+        [
+            _m("0xaafin", category="finance", question="BTC miners stock", resolves_at=_in(days=9)),
+            _m("0xcry", category="crypto", question="BTC above 100k", resolves_at=_in(days=9)),
+        ]
+    )
+    ms = MarketSelectionCfg(categories=["crypto"], keywords=["btc"], order_by="liquidity", limit=1)
+    assert [m.id for m in select_filter_markets(client, ms)] == ["0xcry"]
+
+
+def test_explicit_mode_also_drops_markets_about_to_close():
+    from harness.config import HarnessConfig
+    from harness.scaffolds.base import get_scaffold
+
+    client = MockDelphiClient(
+        [_m("0xok", resolves_at=_in(hours=3)), _m("0xlate", resolves_at=_in(minutes=5))]
+    )
+    cfg = HarnessConfig.model_validate(
+        {
+            "agent": {"name": "t"},
+            "model": {"provider": "openrouter"},
+            "scaffold": {"archetype": "single_market_analyst"},
+            "risk": {"max_trade_usdc": 5, "max_position_per_market_usdc": 20},
+            "market_selection": {"mode": "explicit", "market_ids": ["0xok", "0xlate"]},
+        }
+    )
+    assert [m.id for m in get_scaffold(cfg).select_markets(client)] == ["0xok"]
