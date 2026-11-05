@@ -28,7 +28,7 @@ market_selection:
   categories: []               # empty = all; crypto|culture|economics|finance|miscellaneous|politics|sports|tech
                                # (UI labels: Crypto/Web3, Culture, Economics, Finance, Miscellaneous, Politics, Sports, Tech)
   keywords: []
-  order_by: "liquidity"
+  order_by: "mixed"
   limit: 20
   market_ids: []
 

@@ -129,7 +129,9 @@ class MarketSelectionCfg(_Strict):
     # Case-insensitive substrings of market question. When non-empty, ONLY matching
     # markets are kept (still allowed from outside selected categories via a scan).
     keywords: list[str] = Field(default_factory=list)
-    order_by: Literal["liquidity", "created", "closes_soon"] = "liquidity"
+    # mixed (default) alternates most-liquid and soonest-closing markets so short-dated
+    # markets surface; liquidity / created / closes_soon rank by that one order only.
+    order_by: Literal["mixed", "liquidity", "created", "closes_soon"] = "mixed"
     # None = do not filter. True (default) = verifiable settlement only — daily
     # gold/BTC/price markets are verifiable; legacy non-verifiable markets are excluded.
     verifiable: bool | None = True

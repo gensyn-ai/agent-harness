@@ -1,5 +1,6 @@
 import re
 from abc import ABC, abstractmethod
+from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
 from pydantic import BaseModel
@@ -226,15 +227,16 @@ class Scaffold(ABC):
         self.params: dict[str, Any] = dict(config.scaffold.params)
 
     def select_markets(self, client: DelphiClientProtocol) -> list[Market]:
-        """Watchlist: explicit ids, or filtered/ranked open markets."""
-        from harness.market_selection import select_filter_markets
+        """Watchlist: explicit ids, or filtered/ranked open markets, minus any closing soon."""
+        from harness.market_selection import is_tradeable, select_filter_markets
 
         ms = self.config.market_selection
         if ms.mode == "explicit":
             markets = [client.get_market(mid, with_prices=True) for mid in ms.market_ids]
         else:
             markets = select_filter_markets(client, ms)
-        return [m for m in markets if (m.status or "open").lower() == "open"]
+        now = datetime.now(timezone.utc)
+        return [m for m in markets if is_tradeable(m, now)]
 
     @abstractmethod
     def build_prompt(self, observation: dict[str, Any]) -> Prompt: ...

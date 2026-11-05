@@ -27,7 +27,7 @@ market_selection:
   categories: []                           # empty = all; crypto|culture|economics|finance|miscellaneous|politics|sports|tech
                                            # (UI: Crypto/Web3, Culture, Economics, Finance, Miscellaneous, Politics, Sports, Tech)
   keywords: []                             # if set, ONLY question matches are shown (hard filter)
-  order_by: "liquidity"                    # liquidity | created | closes_soon
+  order_by: "mixed"                        # mixed | liquidity | created | closes_soon
   limit: 20                                # max markets shown to the agent per step
   market_ids: []                           # required non-empty when mode == "explicit"
 

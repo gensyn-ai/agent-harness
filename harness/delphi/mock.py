@@ -107,12 +107,15 @@ class MockDelphiClient:
             out = [m for m in out if m.verifiable == verifiable]
         if order_by == "created":
             out = sorted(out, key=lambda m: m.created_at or "", reverse=True)
-        elif order_by == "closes_soon":
-            # Prefer soonest resolve; missing timestamps last (match harness ranking).
-            out = sorted(
-                out,
-                key=lambda m: (m.resolves_at is None, m.resolves_at or ""),
-            )
+        elif order_by == "settles_at":
+            # Earliest close first (same clock the harness ranks by); missing last.
+            from harness.settlement import market_closes_at
+
+            def _close_key(m: Market) -> tuple:
+                closes = market_closes_at(m)
+                return (closes is None, closes.timestamp() if closes else 0.0)
+
+            out = sorted(out, key=_close_key)
         # liquidity (default): keep insertion / dict order as a stable proxy
         start = skip or 0
         if start:
