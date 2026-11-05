@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from harness.config import HarnessConfig
 from harness.delphi.client import DelphiClientProtocol, Market
 from harness.llm.base import Decision, parse_decision
+from harness.reference_prices import describe
 
 """
 Scaffold ABC + archetype registry.
@@ -58,7 +59,7 @@ def sanitize_rules(text: Optional[str]) -> str:
 
 
 DATA_FRESHNESS_GUIDANCE = (
-    "Current time: {now} UTC. The prices below were fetched just now; each market says when. "
+    "Market data below was fetched at {as_of} UTC; treat that as the current time. "
     "Prices you remember from training are out of date: never estimate a current price, "
     "rate, or score from memory. Each market shows reference_price, the latest value of the "
     "instrument that decides the outcome, when the harness could read one. If it is missing, failed, or "
@@ -74,10 +75,7 @@ def _reference_line(ref: Optional[dict[str, Any]]) -> str:
     if status in ("ok", "stale"):
         age_min = int(ref.get("age_s") or 0) // 60
         flag = f"STALE, {age_min} min old; do not treat as current" if status == "stale" else f"{age_min} min old"
-        return (
-            f"  reference_price: {ref['symbol']} = {ref['price']:g} {ref.get('currency') or ''}".rstrip()
-            + f" (as_of {ref.get('as_of')}, {flag}; source {ref.get('source')})"
-        )
+        return f"  reference_price: {describe(ref)} (as_of {ref.get('as_of')}, {flag}; source {ref.get('source')})"
     if status == "error":
         return (
             f"  reference_price: UNAVAILABLE, fetching {ref.get('source')} failed "
@@ -95,9 +93,9 @@ def render_market_lines(markets: list[dict[str, Any]]) -> str:
     lines: list[str] = []
     if any(m.get("resolution_rules") or m.get("data_sources") for m in markets):
         lines.append(SETTLEMENT_GUIDANCE.rstrip())
-    if markets:
-        now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-        lines.append(DATA_FRESHNESS_GUIDANCE.format(now=now))
+    as_of = next((m["prices_as_of"] for m in markets if m.get("prices_as_of")), None)
+    if as_of:
+        lines.append(DATA_FRESHNESS_GUIDANCE.format(as_of=as_of))
     for m in markets:
         lines.append(f"- market_address: {m['id']}")
         if m.get("question"):

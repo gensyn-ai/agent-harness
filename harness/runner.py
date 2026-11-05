@@ -27,7 +27,7 @@ from harness.executor import (
     spot_price,
 )
 from harness.llm.base import Decision, LLMAuthError, LLMClient, LLMError, LLMRateLimitError
-from harness.reference_prices import reference_price
+from harness.reference_prices import describe, reference_price
 from harness.metrics import (
     mark_to_market,
     open_positions_from_trades,
@@ -67,8 +67,9 @@ MAINNET_WARN_USDC = 5.0
 # not spin for a whole evaluation. A fill clears the counter.
 MAX_CONSECUTIVE_REJECTIONS = 3
 
-# A buy/sell decided on market data older than this is rejected, not placed: the next step
+# A buy decided on market data older than this is rejected, not placed: the next step
 # re-observes fresh prices. Long web-search reasoning is the usual way to get here (#27).
+# Sells are exempt: exiting must not be blocked by a slow model.
 MAX_DECISION_DATA_AGE_S = 900
 
 
@@ -463,10 +464,11 @@ def run(
                     portfolio.cash if config.mode == "paper" else health.token
                 )
                 # The settlement instrument's current price, read fresh every step (#27).
+                # Markets with the same sources (e.g. many ZEC strikes) share one fetch.
+                by_sources = {tuple(m.data_sources): m for m in markets}
                 with ThreadPoolExecutor(max_workers=8) as pool:
-                    references = dict(
-                        zip((m.id.lower() for m in markets), pool.map(reference_price, markets))
-                    )
+                    fetched = dict(zip(by_sources, pool.map(reference_price, by_sources.values())))
+                references = {m.id.lower(): fetched[tuple(m.data_sources)] for m in markets}
                 observation = _build_observation(
                     config,
                     markets,
@@ -617,7 +619,7 @@ def run(
                         "status": "rejected",
                         "reason": "model chose a market not in the observed set",
                     }
-                elif data_age_s > MAX_DECISION_DATA_AGE_S:
+                elif decision.action == "buy" and data_age_s > MAX_DECISION_DATA_AGE_S:
                     action_type = "hold"
                     action_result = {
                         "status": "rejected",
@@ -1232,10 +1234,10 @@ def _data_used(observation: dict[str, Any], market_address: Optional[str]) -> Op
     ref = view.get("reference_price") or {"status": "missing"}
     status = ref.get("status")
     if status in ("ok", "stale"):
-        value = f"{ref['price']:g} {ref.get('currency') or ''}".rstrip()
+        stale = f" (STALE, {int(ref.get('age_s') or 0) // 60} min old)" if status == "stale" else ""
         items.append({
-            "claim": f"{ref['symbol']} reference price" + (" (STALE)" if status == "stale" else ""),
-            "value": value,
+            "claim": "reference price" + stale,
+            "value": describe(ref),
             "source_url": ref.get("source"),
             "as_of": ref.get("as_of"),
         })
