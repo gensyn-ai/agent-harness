@@ -93,6 +93,9 @@ def test_fetch_error_is_stated():
     assert "reference_price: UNAVAILABLE" in _line(ref) and "You do not know the current value" in _line(ref)
     bad_payload = reference_price(ZEC, get=lambda url, **kw: {"chart": {"result": []}})
     assert bad_payload["status"] == "error"
+    # a millisecond timestamp is out of range for fromtimestamp: reported, not raised
+    ms_get = lambda url, **kw: {"chart": {"result": [{"meta": {"regularMarketPrice": 1, "regularMarketTime": int(NOW.timestamp()) * 1000}}]}}
+    assert reference_price(ZEC, get=ms_get)["status"] == "error"
 
 
 BUY = json.dumps({"action": "buy", "market_address": MARKET, "outcome_idx": 0, "size_usdc": 1,

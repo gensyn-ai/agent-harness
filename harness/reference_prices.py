@@ -80,10 +80,10 @@ def reference_price(
         out: dict[str, Any] = {"source": url, "provider": provider, "symbol": symbol}
         try:
             price, currency, ts = (_yahoo if provider == "yahoo" else _coingecko)(symbol, get)
-        except Exception as e:  # network, HTTP status, or unexpected payload
+            as_of = datetime.fromtimestamp(ts, timezone.utc)
+        except Exception as e:  # network, HTTP status, bad payload or out-of-range timestamp
             failed = {**out, "status": "error", "error": f"{type(e).__name__}: {e}"[:200]}
             continue
-        as_of = datetime.fromtimestamp(ts, timezone.utc)
         age_s = max(0, int((now - as_of).total_seconds()))
         return {
             **out,
