@@ -19,3 +19,15 @@ def _isolate_credentials_store(tmp_path, monkeypatch):
     monkeypatch.setattr(credentials, "store_path", lambda: tmp_path / "credentials.json")
     # Keep TestClient lifespan from starting the dashboard settle daemon (hits sidecar).
     monkeypatch.setenv("DASHBOARD_SETTLE_LOOP", "0")
+
+
+@pytest.fixture(autouse=True)
+def _no_reference_price_network(monkeypatch):
+    # Runner tests must not call Yahoo/CoinGecko; a test that wants a price passes `get=`
+    # or patches this itself.
+    from harness import reference_prices
+
+    def offline(url, **kw):
+        raise RuntimeError("network disabled in tests")
+
+    monkeypatch.setattr(reference_prices, "_get", offline)
