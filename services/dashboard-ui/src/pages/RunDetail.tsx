@@ -8,7 +8,7 @@ import { Markdown } from "../components/Markdown";
 import { ErrorBox, Loading, StatCard, modeBadge, statusBadge } from "../components/common";
 import { DuplicateLaunchModal, MainnetConfirmModal, launchFlash } from "../components/LaunchModals";
 import { DELPHI_CATEGORIES, STEPS, runIsContinuous } from "./configure/form";
-import { clock, endsAt, num, pct, pnlClass, shortAddr, ts, usd } from "../fmt";
+import { clock, endsAt, num, pct, pnlClass, shortAddr, stopReason, ts, usd } from "../fmt";
 import { useAsync } from "../hooks";
 import type {
   ActivityEvent,
@@ -78,6 +78,12 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
         (run.status === "running" && j.label === run.agent_name)),
   );
   const canStop = run.status === "running" || Boolean(job);
+  // A per-agent stop leaves a fleet job running, so its status alone never says "stopping".
+  const agentStopping =
+    job?.status === "stopping" || Boolean(job?.stopped_agents?.includes(run.agent_name));
+  const stopNote = run.stop_reason
+    ? (stopReason(run.stop_reason) ?? run.stop_reason)
+    : stopReason(run.error);
 
   async function stopAgent() {
     setStopErr(null);
@@ -187,7 +193,7 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
           {canStop ? (
             <button
               className="btn btn-danger"
-              disabled={stopping || job?.status === "stopping"}
+              disabled={stopping || agentStopping}
               title={
                 job
                   ? "Stop this agent after the current step finishes"
@@ -195,7 +201,7 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
               }
               onClick={() => void stopAgent()}
             >
-              {stopping || job?.status === "stopping" ? "Stopping…" : "Stop agent"}
+              {stopping || agentStopping ? "Stopping…" : "Stop agent"}
             </button>
           ) : null}
         </div>
@@ -224,8 +230,8 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
         />
       ) : null}
       {settleMsg ? <p className="muted" style={{ marginTop: 0 }}>{settleMsg}</p> : null}
-      {run.error ? <ErrorBox message={run.error} /> : null}
-      {run.stop_reason ? <p className="muted" style={{ marginTop: 0 }}>{run.stop_reason}</p> : null}
+      {run.error && !stopReason(run.error) ? <ErrorBox message={run.error} /> : null}
+      {stopNote ? <p className="muted" style={{ marginTop: 0 }}>{stopNote}</p> : null}
 
       <AgentConfigSummary run={run} />
 
@@ -953,6 +959,7 @@ function TradesTable({ trades }: { trades: TrajTrade[] }) {
     <table>
       <thead>
         <tr>
+          <th>Time</th>
           <th>Market</th>
           <th>Outcome</th>
           <th className="num">Shares</th>
@@ -974,6 +981,7 @@ function TradesTable({ trades }: { trades: TrajTrade[] }) {
           return (
             <Fragment key={t.trade_id ?? i}>
             <tr className={t.reasoning ? "has-why" : undefined}>
+              <td className="muted">{ts(t.created_at)}</td>
               <td title={t.market_address}>{t.market_question || shortAddr(t.market_address)}</td>
               <td>{t.outcome_label ? `${t.outcome_idx} · ${t.outcome_label}` : t.outcome_idx}</td>
               <td className="num">{num(t.shares, 4)}</td>
@@ -1012,7 +1020,7 @@ function TradesTable({ trades }: { trades: TrajTrade[] }) {
             </tr>
             {t.reasoning ? (
               <tr className="trade-why">
-                <td colSpan={7}>
+                <td colSpan={8}>
                   <Why text={t.reasoning} />
                 </td>
               </tr>

@@ -38,6 +38,13 @@ export function ts(s: string | null | undefined): string {
   return Number.isNaN(d.getTime()) ? s : d.toLocaleString();
 }
 
+// "stopped: user requested stop" → "User requested stop". The prefix repeats the status
+// badge the reason sits beside (#36). Null when the text is not a stop reason.
+export function stopReason(text: string | null | undefined): string | null {
+  const m = text?.match(/^stopped:\s*(.+)/s);
+  return m ? m[1][0].toUpperCase() + m[1].slice(1) : null;
+}
+
 // Compact wall-clock time (HH:MM:SS) for the live activity feed.
 export function clock(s: string | null | undefined): string {
   if (!s) return "";
