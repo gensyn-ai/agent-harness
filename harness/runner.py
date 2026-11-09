@@ -27,6 +27,7 @@ from harness.executor import (
     spot_price,
 )
 from harness.llm.base import Decision, LLMAuthError, LLMClient, LLMError, LLMRateLimitError
+from harness.reference_prices import describe, reference_price
 from harness.metrics import (
     mark_to_market,
     open_positions_from_trades,
@@ -65,6 +66,11 @@ MAINNET_WARN_USDC = 5.0
 # proposing blocked trades (e.g. re-buying a market already at its position cap) must
 # not spin for a whole evaluation. A fill clears the counter.
 MAX_CONSECUTIVE_REJECTIONS = 3
+
+# A buy decided on market data older than this is rejected, not placed: the next step
+# re-observes fresh prices. Long web-search reasoning is the usual way to get here (#27).
+# Sells are exempt: exiting must not be blocked by a slow model.
+MAX_DECISION_DATA_AGE_S = 900
 
 
 @dataclass
@@ -431,6 +437,7 @@ def run(
                 buys_exhausted = (
                     config.risk.max_buys >= 0 and buys_done >= config.risk.max_buys
                 )
+                observed_at = datetime.now(timezone.utc)
                 markets = [] if buys_exhausted else scaffold.select_markets(client)
                 markets = [m for m in markets if _market_is_open(m)]
                 # Always observe markets the agent already holds, even if they fall outside
@@ -456,6 +463,12 @@ def run(
                 available_usdc = (
                     portfolio.cash if config.mode == "paper" else health.token
                 )
+                # The settlement instrument's current price, read fresh every step (#27).
+                # Markets with the same sources (e.g. many ZEC strikes) share one fetch.
+                by_sources = {tuple(m.data_sources): m for m in markets}
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    fetched = dict(zip(by_sources, pool.map(reference_price, by_sources.values())))
+                references = {m.id.lower(): fetched[tuple(m.data_sources)] for m in markets}
                 observation = _build_observation(
                     config,
                     markets,
@@ -465,6 +478,8 @@ def run(
                     journal_text,
                     buys_done=buys_done,
                     sells_done=sells_done,
+                    observed_at=observed_at,
+                    references=references,
                 )
 
                 # THINK
@@ -535,6 +550,8 @@ def run(
                         [e.model_dump() for e in decision.evidence] if decision.evidence else None
                     ),
                     "official_source_checked": decision.official_source_checked,
+                    # What the harness actually showed the model for the chosen market.
+                    "data_used": _data_used(observation, decision.market_address),
                     "retried_parse": retried,
                     "first_parse_attempt_raw": first_parse_raw,
                 }
@@ -595,11 +612,22 @@ def run(
                     continue
 
                 market = _market_by_id(markets, decision.market_address or "")
+                data_age_s = (datetime.now(timezone.utc) - observed_at).total_seconds()
                 if market is None:
                     action_type = "hold"
                     action_result = {
                         "status": "rejected",
                         "reason": "model chose a market not in the observed set",
+                    }
+                elif decision.action == "buy" and data_age_s > MAX_DECISION_DATA_AGE_S:
+                    action_type = "hold"
+                    action_result = {
+                        "status": "rejected",
+                        "reason": (
+                            f"decision used market data fetched {int(data_age_s)}s ago "
+                            f"(limit {MAX_DECISION_DATA_AGE_S}s); not placed, re-observing"
+                        ),
+                        "policy_code": "stale_data",
                     }
                 elif decision.action == "sell":
                     held_shares = portfolio.position_shares(
@@ -1080,8 +1108,12 @@ def _build_observation(
     *,
     buys_done: int = 0,
     sells_done: int = 0,
+    observed_at: Optional[datetime] = None,
+    references: Optional[dict[str, dict[str, Any]]] = None,
 ) -> dict[str, Any]:
     risk_cfg = config.risk
+    observed_at = observed_at or datetime.now(timezone.utc)
+    references = references or {}
     open_market_ids = portfolio.open_market_ids()
     buys_remaining = (
         None if risk_cfg.max_buys < 0 else max(0, risk_cfg.max_buys - buys_done)
@@ -1144,10 +1176,13 @@ def _build_observation(
                 "buy_allowed": buy_allowed,
                 "buy_block_reason": buy_block_reason,
                 "position_room_usdc": round(position_room, 6),
+                "prices_as_of": observed_at.isoformat(timespec="seconds"),
+                "reference_price": references.get(market_id, {"status": "missing"}),
             }
         )
     return {
         "mode": config.mode,
+        "observed_at": observed_at.isoformat(timespec="seconds"),
         "markets": market_views,
         "portfolio": portfolio.to_dict(),
         "budget_usdc": round(available_usdc, 6),
@@ -1175,6 +1210,46 @@ def _build_observation(
             "edge_threshold": float(config.scaffold.params.get("edge_threshold", 0.08)),
         },
     }
+
+
+def _data_used(observation: dict[str, Any], market_address: Optional[str]) -> Optional[list[dict[str, Any]]]:
+    """The prices the harness fed the model for the chosen market, as evidence-shaped
+    items (claim / value / source_url / as_of), saved next to the model's own evidence."""
+    view = next(
+        (m for m in observation.get("markets", []) if m["id"].lower() == (market_address or "").lower()),
+        None,
+    )
+    if view is None:
+        return None
+    items: list[dict[str, Any]] = []
+    spot = view.get("spot_prices") or []
+    for i, name in enumerate(view.get("outcomes") or []):
+        if i < len(spot) and isinstance(spot[i], (int, float)):
+            items.append({
+                "claim": f'Delphi price, outcome {i} "{name}"',
+                "value": f"{spot[i]:.4f} USDC/share",
+                "source_url": view.get("market_url"),
+                "as_of": view.get("prices_as_of"),
+            })
+    ref = view.get("reference_price") or {"status": "missing"}
+    status = ref.get("status")
+    if status in ("ok", "stale"):
+        stale = f" (STALE, {int(ref.get('age_s') or 0) // 60} min old)" if status == "stale" else ""
+        items.append({
+            "claim": "reference price" + stale,
+            "value": describe(ref),
+            "source_url": ref.get("source"),
+            "as_of": ref.get("as_of"),
+        })
+    else:
+        why = ref.get("error") if status == "error" else "no priceable data source"
+        items.append({
+            "claim": "reference price",
+            "value": f"not available ({why})",
+            "source_url": ref.get("source"),
+            "as_of": None,
+        })
+    return items
 
 
 def _fill_caps_stop_reason(

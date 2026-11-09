@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from harness.config import HarnessConfig
 from harness.delphi.client import DelphiClientProtocol, Market
 from harness.llm.base import Decision, parse_decision
+from harness.reference_prices import describe
 
 """
 Scaffold ABC + archetype registry.
@@ -57,12 +58,44 @@ def sanitize_rules(text: Optional[str]) -> str:
     return out if len(out) <= _MAX_RULES_CHARS else out[:_MAX_RULES_CHARS].rstrip() + "…"
 
 
+DATA_FRESHNESS_GUIDANCE = (
+    "Market data below was fetched at {as_of} UTC; treat that as the current time. "
+    "Prices you remember from training are out of date: never estimate a current price, "
+    "rate, or score from memory. Each market shows reference_price, the latest value of the "
+    "instrument that decides the outcome, when the harness could read one. If it is missing, failed, or "
+    "STALE and the outcome depends on that figure, look it up with web search if you have it "
+    "(cite value, source, and as_of in evidence) or choose hold."
+)
+
+
+def _reference_line(ref: Optional[dict[str, Any]]) -> str:
+    """The market's reference_price line: value with source and age, or why there is none."""
+    ref = ref or {"status": "missing"}
+    status = ref.get("status")
+    if status in ("ok", "stale"):
+        age_min = int(ref.get("age_s") or 0) // 60
+        flag = f"STALE, {age_min} min old; do not treat as current" if status == "stale" else f"{age_min} min old"
+        return f"  reference_price: {describe(ref)} (as_of {ref.get('as_of')}, {flag}; source {ref.get('source')})"
+    if status == "error":
+        return (
+            f"  reference_price: UNAVAILABLE, fetching {ref.get('source')} failed "
+            f"({ref.get('error')}). You do not know the current value."
+        )
+    return (
+        "  reference_price: NONE. No data source the harness can price; if this market "
+        "depends on a current price, you do not know it."
+    )
+
+
 def render_market_lines(markets: list[dict[str, Any]]) -> str:
     """Human-readable market list: settlement terms, per-outcome implied/spot prices,
-    positions, and buy permissions."""
+    the settlement instrument's current reference price, positions, and buy permissions."""
     lines: list[str] = []
     if any(m.get("resolution_rules") or m.get("data_sources") for m in markets):
         lines.append(SETTLEMENT_GUIDANCE.rstrip())
+    as_of = next((m["prices_as_of"] for m in markets if m.get("prices_as_of")), None)
+    if as_of:
+        lines.append(DATA_FRESHNESS_GUIDANCE.format(as_of=as_of))
     for m in markets:
         lines.append(f"- market_address: {m['id']}")
         if m.get("question"):
@@ -88,6 +121,10 @@ def render_market_lines(markets: list[dict[str, Any]]) -> str:
             lines.append(
                 f'    outcome {i}: "{name}" — implied_prob={imp_s}, spot_price={sp_s} USDC/share'
             )
+        if m.get("prices_as_of"):
+            lines.append(f"  prices_as_of: {m['prices_as_of']} (Delphi)")
+        if "reference_price" in m:
+            lines.append(_reference_line(m["reference_price"]))
         pos = m.get("position")
         if pos:
             lines.append(f"  your_position_shares: {pos}")
@@ -193,7 +230,8 @@ DECISION_JSON_CONTRACT = '''Respond with ONLY a single JSON object, no prose and
 
 Always include "estimates" for EACH outcome of the market you decide on, keyed by index.
 List up to 8 "evidence" items: the facts your estimate rests on, each with its source and
-time, so the call can be checked once the market settles. Use [] if you relied on none.'''
+time, so the call can be checked once the market settles. Include every price you used,
+including the market's reference_price and its as_of. Use [] if you relied on none.'''
 
 
 def render_web_search_block(observation: dict[str, Any]) -> str:

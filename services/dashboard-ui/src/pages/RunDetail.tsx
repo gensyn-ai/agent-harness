@@ -1051,6 +1051,36 @@ function marketSourceHosts(step: TrajStep, market: unknown): Set<string> {
   return new Set((m?.data_sources ?? []).map(hostOf).filter(Boolean));
 }
 
+function EvidenceList({ items, officialHosts }: { items: EvidenceItem[]; officialHosts: Set<string> }) {
+  return (
+    <ul style={{ margin: 0, paddingLeft: "1.2em" }}>
+      {items.map((e, i) => {
+        const host = hostOf(e.source_url);
+        return (
+          <li key={i}>
+            {e.claim}
+            {e.value ? <b> — {e.value}</b> : null}
+            {e.source_url ? (
+              <>
+                {" · "}
+                <a href={e.source_url} target="_blank" rel="noreferrer">
+                  {host || e.source_url}
+                </a>
+              </>
+            ) : null}
+            {e.as_of ? <span className="muted"> · as of {e.as_of}</span> : null}
+            {host && officialHosts.has(host) ? (
+              <span className="badge badge-ok" style={{ marginLeft: 6 }}>
+                official source
+              </span>
+            ) : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function StepRow({ step }: { step: TrajStep }) {
   const [open, setOpen] = useState(false);
   const params: Record<string, unknown> = step.action_params_json ?? {};
@@ -1070,6 +1100,7 @@ function StepRow({ step }: { step: TrajStep }) {
     : [];
   const searchUnsupported = usage.web_search_unsupported === true;
   const evidence = Array.isArray(params.evidence) ? (params.evidence as EvidenceItem[]) : [];
+  const dataUsed = Array.isArray(params.data_used) ? (params.data_used as EvidenceItem[]) : [];
   const officialHosts = marketSourceHosts(step, params.market_address);
   const checked = params.official_source_checked;
   const searches = Number(
@@ -1138,35 +1169,19 @@ function StepRow({ step }: { step: TrajStep }) {
                 <dd>retried after unparseable output</dd>
               </>
             ) : null}
+            {dataUsed.length > 0 ? (
+              <>
+                <dt title="Prices the harness fetched and put in the prompt for this market">data given</dt>
+                <dd>
+                  <EvidenceList items={dataUsed} officialHosts={officialHosts} />
+                </dd>
+              </>
+            ) : null}
             {evidence.length > 0 ? (
               <>
                 <dt>evidence</dt>
                 <dd>
-                  <ul style={{ margin: 0, paddingLeft: "1.2em" }}>
-                    {evidence.map((e, i) => {
-                      const host = hostOf(e.source_url);
-                      return (
-                        <li key={i}>
-                          {e.claim}
-                          {e.value ? <b> — {e.value}</b> : null}
-                          {e.source_url ? (
-                            <>
-                              {" · "}
-                              <a href={e.source_url} target="_blank" rel="noreferrer">
-                                {host || e.source_url}
-                              </a>
-                            </>
-                          ) : null}
-                          {e.as_of ? <span className="muted"> · as of {e.as_of}</span> : null}
-                          {host && officialHosts.has(host) ? (
-                            <span className="badge badge-ok" style={{ marginLeft: 6 }}>
-                              official source
-                            </span>
-                          ) : null}
-                        </li>
-                      );
-                    })}
-                  </ul>
+                  <EvidenceList items={evidence} officialHosts={officialHosts} />
                 </dd>
               </>
             ) : null}
