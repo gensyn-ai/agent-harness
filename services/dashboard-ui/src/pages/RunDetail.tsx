@@ -8,7 +8,7 @@ import { Markdown } from "../components/Markdown";
 import { ErrorBox, Loading, StatCard, modeBadge, statusBadge } from "../components/common";
 import { DuplicateLaunchModal, MainnetConfirmModal, launchFlash } from "../components/LaunchModals";
 import { DELPHI_CATEGORIES, STEPS, runIsContinuous } from "./configure/form";
-import { clock, endsAt, num, pct, pnlClass, shortAddr, stopReason, ts, usd } from "../fmt";
+import { clock, endsAt, num, pct, pnlClass, isUserStop, shortAddr, stopReason, ts, usd } from "../fmt";
 import { useAsync } from "../hooks";
 import type {
   ActivityEvent,
@@ -80,10 +80,13 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
   const canStop = run.status === "running" || Boolean(job);
   // A per-agent stop leaves a fleet job running, so its status alone never says "stopping".
   const agentStopping =
-    job?.status === "stopping" || Boolean(job?.stopped_agents?.includes(run.agent_name));
-  const stopNote = run.stop_reason
-    ? (stopReason(run.stop_reason) ?? run.stop_reason)
-    : stopReason(run.error);
+    job?.status === "stopping" ||
+    (run.status === "running" && Boolean(job?.stopped_agents?.includes(run.agent_name)));
+  const userStop = isUserStop(run.error);
+  const stopNote = [run.stop_reason, userStop ? run.error : null]
+    .filter((t): t is string => Boolean(t))
+    .map((t) => stopReason(t) ?? t)
+    .join(" · ");
 
   async function stopAgent() {
     setStopErr(null);
@@ -230,7 +233,7 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
         />
       ) : null}
       {settleMsg ? <p className="muted" style={{ marginTop: 0 }}>{settleMsg}</p> : null}
-      {run.error && !stopReason(run.error) ? <ErrorBox message={run.error} /> : null}
+      {run.error && !userStop ? <ErrorBox message={run.error} /> : null}
       {stopNote ? <p className="muted" style={{ marginTop: 0 }}>{stopNote}</p> : null}
 
       <AgentConfigSummary run={run} />
