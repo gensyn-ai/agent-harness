@@ -1,7 +1,7 @@
 // Run with a non-UTC TZ (see `npm test`) so a naive string parsed as local would fail.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { byPnlDesc, parseTs } from "./fmt.ts";
+import { byPnlDesc, isUserStop, parseTs, stopReason } from "./fmt.ts";
 
 test("offset-less timestamps are read as UTC", () => {
   const utc = Date.UTC(2026, 9, 23, 17, 0, 0);
@@ -18,4 +18,14 @@ test("byPnlDesc ranks high to low with no-P&L rows last", () => {
     byPnlDesc(rows, (r) => r.p).map((r) => r.p),
     [5, 0, -2, null, undefined],
   );
+});
+
+test("stopReason drops the prefix that repeats the stopped badge", () => {
+  assert.equal(stopReason("stopped: user requested stop"), "user requested stop");
+  assert.equal(stopReason("stopped: max_buys (3) reached"), "max_buys (3) reached");
+  assert.equal(stopReason("stopped: "), null);
+  assert.equal(stopReason("sidecar unreachable"), null);
+  assert.equal(stopReason(null), null);
+  assert.ok(isUserStop("stopped: user requested stop-all (orphaned after restart)"));
+  assert.ok(!isUserStop("stopped: no cooperative stop handler on this job (marked stopped)"));
 });
