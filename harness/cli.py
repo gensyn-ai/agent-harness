@@ -69,8 +69,38 @@ def _cmd_reflect(args: argparse.Namespace) -> int:
         print(f"config error:\n{e}", file=sys.stderr)
         return EXIT_CONFIG
 
+    from harness.delphi.client import HttpDelphiClient
+    from harness.metrics import usage_cost
+    from harness.store.repository import Repository
+
+    if args.max_passes < 1:
+        print("error: --max-passes must be at least 1", file=sys.stderr)
+        return EXIT_CONFIG
+
+    # One pass reviews at most memory.max_trades_per_reflection markets; --max-passes keeps
+    # going while trades stay queued (e.g. before seeding a new agent from this one), and
+    # stops at model.max_spend_usd when set.
+    cap = config.model.max_spend_usd
+    settled = reflected = 0
+    cost = 0.0
+    out = None
+    seeded = capped = False
+    client = HttpDelphiClient()
+    repo = Repository.from_sqlite(config.logging.sqlite_path)
     try:
-        out = reflection.reflect(config)
+        for _ in range(args.max_passes):
+            out = reflection.reflect(config, client=client, repo=repo)
+            settled += out.settled
+            reflected += out.reflected
+            cost += usage_cost(out.usage) or 0.0
+            if out.seed_note:
+                print(out.seed_note)
+                seeded = seeded or out.seed_note.startswith("memory: started from")
+            if not out.reflected:
+                break
+            if cap is not None and cost >= cap:
+                capped = True
+                break
     except runner.FundingError as e:
         print(f"funding required: {e}", file=sys.stderr)
         return EXIT_RUNTIME
@@ -92,12 +122,78 @@ def _cmd_reflect(args: argparse.Namespace) -> int:
         print(f"error: {e}", file=sys.stderr)
         return EXIT_RUNTIME
 
-    print(f"settled: {out.settled} trade(s) newly resolved")
-    if out.reflected:
-        print(f"reflected: {out.reflected} significant trade(s) -> journal updated")
-        print(f"journal: {out.journal}")
-    else:
+    finally:
+        client.close()
+        repo.engine.dispose()
+
+    print(f"settled: {settled} trade(s) newly resolved")
+    if reflected:
+        print(f"reflected: {reflected} significant trade(s) -> journal updated")
+    elif out is not None and out.called_llm:
+        print("reflection returned nothing usable (journal unchanged; trades stay queued)")
+    elif not seeded:
         print("nothing new to learn from (journal unchanged)")
+    if reflected or seeded:
+        print(f"journal: {reflection.journal_path(config)}")
+    if cost:
+        print(f"reflection cost: ${cost:.4f}")
+    repo = Repository.from_sqlite(config.logging.sqlite_path)
+    _, waiting = repo.count_reflection_queue(
+        config.agent.name, min_fill_usdc=config.memory.min_trade_usdc
+    )
+    repo.engine.dispose()
+    if waiting:
+        why = (
+            f" (stopped at model.max_spend_usd ${cap:.2f})" if capped
+            else " (raise --max-passes to drain more per call)" if out is not None and out.reflected
+            else ""
+        )
+        print(f"still queued: {waiting} settled trade(s){why}")
+    return EXIT_OK
+
+
+# shadow (with-journal vs without-journal comparison, read-only)
+def _cmd_shadow(args: argparse.Namespace) -> int:
+    from harness import shadow
+    from harness.store.repository import Repository
+
+    try:
+        repo = Repository.from_sqlite(args.db, must_exist=True)
+    except FileNotFoundError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_RUNTIME
+    s = shadow.summarize(repo, args.agent)
+    repo.engine.dispose()
+    if args.json:
+        print(s.model_dump_json(indent=2))
+        return EXIT_OK
+    if not s.compared:
+        print(
+            f"no compared decisions for {args.agent!r} — run it with memory.enabled and "
+            "memory.shadow_without_journal, with a non-empty journal"
+        )
+        return EXIT_OK
+    pct = lambda x: "n/a" if x is None else f"{x:.0%}"  # noqa: E731
+    print(f"agent: {s.agent_name}")
+    print(
+        f"decisions compared: {s.compared} (failed shadow calls: {s.errors}); "
+        f"same {s.same}, different trade {s.different_trade}, "
+        f"only with journal {s.memory_only_traded}, only without {s.shadow_only_traded}"
+    )
+    print(
+        f"disagreement: {pct(s.disagree_rate)}; noise floor: {pct(s.noise_disagree_rate)} "
+        f"(n={s.noise_compared}); journal effect: {pct(s.net_effect_rate)}"
+    )
+    print(
+        f"P&L at the observed quote, {s.scored} resolved decision(s): "
+        f"with journal {s.with_pnl_usdc:+.2f} USDC, without {s.without_pnl_usdc:+.2f} USDC"
+    )
+    if s.paired_brier_n:
+        print(
+            f"Brier on {s.paired_brier_n} paired estimate(s) (lower is better): "
+            f"with {s.with_brier:.3f}, without {s.without_brier:.3f}"
+        )
+    print(f"extra tokens spent on the comparison: {s.shadow_tokens:,}")
     return EXIT_OK
 
 
@@ -933,7 +1029,19 @@ def build_parser() -> argparse.ArgumentParser:
         "reflect", help="settle past trades (won/lost) and curate the agent's learning journal"
     )
     prf.add_argument("--config", required=True, help="path to a YAML config")
+    prf.add_argument(
+        "--max-passes", type=int, default=1, dest="max_passes",
+        help="reflection passes to run while settled trades are still queued (default 1)",
+    )
     prf.set_defaults(func=_cmd_reflect)
+
+    psh = sub.add_parser(
+        "shadow", help="compare an agent's decisions with vs without its journal (read-only)"
+    )
+    psh.add_argument("--agent", required=True, help="agent name")
+    psh.add_argument("--db", default="./data/batch.db", help="trajectory DB (default data/batch.db)")
+    psh.add_argument("--json", action="store_true", help="print the full summary as JSON")
+    psh.set_defaults(func=_cmd_shadow)
 
     pst = sub.add_parser(
         "settle",

@@ -331,6 +331,8 @@ def run(
 
             try:
                 out = reflection.reflect(config, client=client, llm=llm, repo=repo)
+                if out.seed_note:
+                    notes.append(out.seed_note)
                 if out.usage is not None:
                     repo.set_run_llm_usage(run_id, out.usage)
                     spent_usd += usage_cost(out.usage) or 0.0

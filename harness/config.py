@@ -242,12 +242,15 @@ class MemoryCfg(_Strict):
     # Share of compared decisions that get a SECOND no-journal answer, measuring how often
     # two answers disagree from sampling randomness alone (the comparison's noise floor).
     shadow_noise_rate: float = Field(0.2, ge=0.0, le=1.0)
+    # Start this agent from another agent's journal (by agent name, default journal
+    # location under the same db dir). Copied once, only while this agent has no journal.
+    seed_from: str | None = None
 
 
 # Settings added after configs were already fingerprinted. Left out of the hash while at
 # their default so existing configs keep their identity (and their fleet history).
 _HASH_OMIT_IF_DEFAULT: dict[str, tuple[str, ...]] = {
-    "memory": ("reflection_web_search", "shadow_without_journal", "shadow_noise_rate"),
+    "memory": ("reflection_web_search", "shadow_without_journal", "shadow_noise_rate", "seed_from"),
     "model": ("max_spend_usd",),
     "watch": ("position_review_seconds",),
 }
