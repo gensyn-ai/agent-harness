@@ -423,3 +423,24 @@ def test_no_review_wake_without_a_position():
     with pytest.raises(StopWatch):
         _watch(cfg, MockDelphiClient(), records, sleeper, clock)
     assert records == [0]  # only the startup evaluation
+
+
+def test_failed_run_keeps_position_review_armed():
+    # A transient failure (e.g. a 429) between holding runs must not clear the
+    # held-position flag, or the next wake falls back to the 12h timer.
+    cfg = _cfg(evaluate_on_start=True, position_review_seconds=100, max_cycles=3)
+    clock = Clock()
+    sleeper = Sleeper(clock, advance=60.0)
+    records: list[int] = []
+
+    def run_fn(config, **_kw):
+        records.append(len(records))
+        if len(records) == 2:
+            return RunResult(f"run-{len(records)}", "failed", config.mode, 0, None, error="429")
+        return RunResult(f"run-{len(records)}", "completed", config.mode, 1, None, holds_positions=True)
+
+    watcher.watch(
+        cfg, client=MockDelphiClient(), llm=object(), repo=object(),
+        run_fn=run_fn, sleep=sleeper, monotonic=clock, max_cycles=3,
+    )
+    assert len(records) == 3 and sleeper.calls == 4

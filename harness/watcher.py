@@ -234,7 +234,10 @@ def watch(
             cycle_idx=cycle_idx,
         )
         results.append(result)
-        state["holds_positions"] = getattr(result, "holds_positions", False)
+        # A failed run (429, auth, crash) never computed holdings — keep the last
+        # known value so one transient error doesn't switch position reviews off.
+        if result.status != "failed":
+            state["holds_positions"] = getattr(result, "holds_positions", False)
         suffix = f" — {result.error}" if result.status != "completed" and result.error else ""
         _log(
             f"run {result.run_id} {result.status} "
