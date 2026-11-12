@@ -865,7 +865,9 @@ button.btn,
   border: 1px solid color-mix(in srgb, var(--neg, #b44) 35%, transparent);
   background: color-mix(in srgb, var(--neg, #b44) 8%, var(--surface));
 }
-.btn-primary {
+/* .btn.btn-primary, not .btn-primary: it has to outrank `button.btn` or a <button> keeps
+   the light --text and shows near-white text on the pink hover in dark mode (#89). */
+.btn.btn-primary {
   color: var(--btn-text);
   background: var(--btn-bg);
 }
