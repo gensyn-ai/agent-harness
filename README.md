@@ -128,7 +128,8 @@ Mainnet is **fail-closed** — a real-money trade needs *all* of: the mainnet cr
 | `harness run-batch --configs-dir <dir>` | run a **fleet in parallel** (see Parallel agents below); `--all-paper`, `--watch`/`--stop`/`--status` |
 | `harness report --by-config [--db <path>]` | summarize stored runs grouped by config (trades, win-rate, P&L) |
 | `harness watch --config <yaml>` | run **continuously** as a background daemon (see below); `--stop` / `--status` to manage it |
-| `harness reflect --config <yaml>` | settle past trades (won/lost) and curate the agent's learning journal (see Memory below) |
+| `harness reflect --config <yaml> [--max-passes N]` | settle past trades (won/lost) and curate the agent's learning journal (see Memory below) |
+| `harness shadow --agent <name> [--db <path>] [--json]` | with-journal vs without-journal decisions for one agent (see Memory below) |
 | `harness trajectory <run_id> [--json] [--db <path>]` | print/emit the reassembled trajectory |
 | `harness export --run-id <id> --out <file> [--db <path>]` | write a JSONL export (one record per step) |
 | `harness doctor [--config <yaml>]` | check env presence + sidecar `/health` + funding |
@@ -169,6 +170,21 @@ uv run --env-file .env harness run     --config configs/example.testnet.yaml   #
 uv run --env-file .env harness reflect --config configs/example.testnet.yaml   # settle + curate journal
 cat data/journal/analyst-001.journal.md                                        # the curated lessons
 ```
+
+Memory follows the agent **name**. Every run of the same name reads and updates that journal. Each reflection pass reviews at most `memory.max_trades_per_reflection` resolved markets (default 20), so one pass costs about the same however long the history is. A backlog drains one pass per wake, or all at once with `harness reflect --config <yaml> --max-passes 50`. The journal is a rolling summary capped at `memory.max_chars`. It is not a searchable store of every past trade.
+
+To start a **new** agent (same archetype and settings, new name) from what another agent learned, set `memory.seed_from: <other agent name>`. On its first run, the harness copies that agent's journal (from the default `journal/` folder next to the DB) into the new agent's own journal. After that, the new agent curates its own copy, and the source journal is never changed. If the new agent already has a journal, or the source has none, nothing happens.
+
+### Experiment: does memory improve decisions? (#51)
+
+The fair test asks the **same moment** twice: once with the journal (executed) and once without it (`memory.shadow_without_journal: true`, recorded, never executed). Some steps also get a second no-journal answer (`shadow_noise_rate`), which measures how often answers differ by chance. Comparing a fresh agent's later markets with the old agent's earlier ones would mix the journal's effect with the markets changing.
+
+1. Run agent A (`memory.enabled: true`) across about 10 markets that close soon. Wait for them to resolve.
+2. `harness reflect --config a.yaml --max-passes 50` to settle them and fold every resolved market into A's journal.
+3. Launch agent B with the same config but a new `agent.name`, and set `memory.enabled: true`, `memory.seed_from: <A's name>`, and `memory.shadow_without_journal: true`. Let it trade until its markets resolve.
+4. `harness shadow --agent <B's name> --db <db>` (or the run page's comparison panel) shows the results. **Journal effect** is the disagreement rate minus the noise floor. **P&L** prices both choices at the quote both sides saw. **Brier** compares paired probability estimates (lower is better). With about 10 markets this is a smoke test, not proof; run more markets before you read anything into the P&L.
+
+Shadow calls double decision spend while the journal is non-empty.
 
 ## Parallel agents
 

@@ -418,7 +418,7 @@ def test_new_memory_settings_at_defaults_keep_old_fingerprints():
     cfg = load_config(EXAMPLE)
     before = cfg.config_hash()
     d = cfg.canonical_dict()
-    for k in ("reflection_web_search", "shadow_without_journal", "shadow_noise_rate"):
+    for k in ("reflection_web_search", "shadow_without_journal", "shadow_noise_rate", "seed_from"):
         del d["memory"][k]  # a config from before these settings existed
     del d["model"]["max_spend_usd"]  # and before the per-run spend cap (#78)
     del d["watch"]["position_review_seconds"]  # and before position reviews (#50)

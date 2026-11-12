@@ -1,4 +1,5 @@
 import json
+import os
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -30,6 +31,7 @@ class ReflectionOutcome:
     called_llm: bool      # whether an LLM reflection call was made
     journal: Optional[str]  # path to the journal file (None if untouched)
     usage: Optional[dict[str, Any]] = None  # the reflection call's LLM usage (incl. reported cost)
+    seed_note: Optional[str] = None  # memory.seed_from result: seeded, or why not
 
 
 # Journal file
@@ -61,10 +63,35 @@ def load_journal(config: HarnessConfig) -> str:
         return ""
 
 
+def seed_journal(config: HarnessConfig) -> Optional[str]:
+    """Start a new agent from another agent's lessons (#51): copy `memory.seed_from`'s
+    journal (default location under the same db dir) into this agent's journal, once,
+    while this agent has none. A copy, so the source stays untouched. Returns a note
+    for the run (seeded, or why not), or None when there is nothing to say."""
+    src_name = config.memory.seed_from
+    if not src_name or src_name == config.agent.name or load_journal(config).strip():
+        return None
+    src = journal_path_for(src_name, None, config.logging.sqlite_path)
+    try:
+        text = src.read_text()
+    except FileNotFoundError:
+        return f"memory: seed_from {src_name!r} has no journal at {src} yet; starting empty"
+    except (OSError, UnicodeDecodeError) as e:  # best-effort: never block settlement
+        return f"memory: seed_from {src_name!r} unreadable ({type(e).__name__}); starting empty"
+    if not text.strip():
+        return f"memory: seed_from {src_name!r} journal is empty; starting empty"
+    _write_journal(config, text)
+    return f"memory: started from journal {src}"
+
+
 def _write_journal(config: HarnessConfig, text: str) -> Path:
     p = journal_path(config)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(text)
+    # Atomic replace: a reader (another agent seeding from this one, the dashboard) never
+    # sees a half-written journal.
+    tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")
+    tmp.write_text(text)
+    os.replace(tmp, p)
     return p
 
 
@@ -330,6 +357,7 @@ def reflect(
         if repo is None:
             repo = Repository.from_sqlite(config.logging.sqlite_path)
 
+        seed_note = seed_journal(config)
         newly = settle_trades(repo, client, config.agent.name)
 
         cases = build_case_files(
@@ -341,7 +369,9 @@ def reflect(
         )
         if not cases:
             # Nothing new to learn from — cheap reads only, no LLM/API key needed.
-            return ReflectionOutcome(len(newly), 0, called_llm=False, journal=None)
+            return ReflectionOutcome(
+                len(newly), 0, called_llm=False, journal=None, seed_note=seed_note
+            )
 
         if llm is None:  # constructed lazily, only when we actually reflect
             from harness.llm.openrouter_client import client_for
@@ -390,6 +420,7 @@ def reflect(
             called_llm=True,
             journal=journal,
             usage=result.usage,
+            seed_note=seed_note,
         )
     finally:
         if owns_client:
