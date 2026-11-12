@@ -143,7 +143,7 @@ Mainnet is **fail-closed** — a real-money trade needs *all* of: the mainnet cr
   prices are 0–1 probabilities, so that's a 10-percentage-point swing), for markets on its watchlist
   (`market_selection`) or markets it currently holds, **or**
 - the **`watch.timer_seconds`** heartbeat elapses (default 12h), to re-evaluate regardless, **or**
-- the agent still holds a position and **`watch.position_review_seconds`** has passed (default 30 min, `null` turns it off), so it re-checks why it bought and can sell if that no longer holds.
+- the agent still holds a position and **`watch.position_review_seconds`** has passed (default 30 min, `null` turns it off), so it re-checks why it bought and can sell if that no longer holds. The watcher learns this from its own last evaluation, so after a restart with `evaluate_on_start: false` the review stays off until a price move or the timer wakes the first evaluation.
 
 All knobs live in the config's `watch:` block (see `configs/example.testnet.yaml`); a one-shot `run`
 ignores them. A continuous live launch is refused unless at least one session stop is finite
