@@ -707,3 +707,25 @@ def test_closed_buy_message_is_human_readable():
     assert msg.startswith("Buy order failed at ")
     assert msg.endswith("this market closed at 2026-01-02 03:04 UTC")
     assert "no longer open" in runner._closed_buy_message(m.model_copy(update={"resolves_at": None}))
+
+
+def test_agent_sees_its_own_trade_and_reasoning_in_the_next_step_and_wake():
+    # #49: a buy's reasoning reaches the next decision, in the same wake and the next one.
+    # #50: the held position shows its entry price and the thesis to re-check, and the run
+    # reports that it still holds something so the watcher can schedule a review.
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+    buy = example_buy_decision(MOCK_MARKET, 0, 5.0)
+    llm = MockLLMClient(responses=[buy, '{"action": "hold", "reasoning": "done"}'])
+    r1 = runner.run(_paper_config(), client=client, repo=repo, llm=llm)
+    assert r1.trades == 1 and r1.holds_positions
+
+    first, second = llm.calls[0][1], llm.calls[1][1]
+    assert "Your most recent trades" not in first
+    assert "Your most recent trades" in second and "estimated edge above threshold" in second
+    assert "your reasoning when you bought: estimated edge above threshold" in second
+    assert "avg entry price" in second
+
+    llm2 = MockLLMClient(responses=['{"action": "hold", "reasoning": "holding"}'])
+    runner.run(_paper_config(), client=client, repo=repo, llm=llm2)
+    assert "your reasoning when you bought: estimated edge above threshold" in llm2.calls[0][1]

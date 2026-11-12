@@ -83,6 +83,7 @@ class RunResult:
     export_path: Optional[str] = None
     notes: list[str] = field(default_factory=list)
     error: Optional[str] = None
+    holds_positions: bool = False  # the watcher wakes a position review while this is true
 
 
 def _market_by_id(markets: list[Market], market_id: str) -> Optional[Market]:
@@ -469,6 +470,8 @@ def run(
                 with ThreadPoolExecutor(max_workers=8) as pool:
                     fetched = dict(zip(by_sources, pool.map(reference_price, by_sources.values())))
                 references = {m.id.lower(): fetched[tuple(m.data_sources)] for m in markets}
+                # Re-read every step so a fill earlier in this wake is in the next prompt.
+                entries, recent_trades = _trade_memory(repo, config, health.wallet_address)
                 observation = _build_observation(
                     config,
                     markets,
@@ -480,6 +483,8 @@ def run(
                     sells_done=sells_done,
                     observed_at=observed_at,
                     references=references,
+                    entries=entries,
+                    recent_trades=recent_trades,
                 )
 
                 # THINK
@@ -953,7 +958,10 @@ def run(
             out = Path(config.logging.sqlite_path).parent / "exports" / f"{run_id}.jsonl"
             export_path = str(repo.export_jsonl(run_id, out))
 
-        return RunResult(run_id, status, config.mode, fills_done, final_pnl, export_path, notes)
+        return RunResult(
+            run_id, status, config.mode, fills_done, final_pnl, export_path, notes,
+            holds_positions=bool(portfolio.open_market_ids()),
+        )
     finally:
         if owns_client:
             client.close()
@@ -1038,6 +1046,64 @@ def _seed_live_portfolio(
         )
 
 
+RECENT_TRADES_SHOWN = 5
+_REASONING_CHARS = 400
+
+
+def _trade_memory(
+    repo: Repository, config: HarnessConfig, wallet_address: str
+) -> tuple[dict[tuple[str, int], dict[str, Any]], list[dict[str, Any]]]:
+    """The agent's own fills, fed back into the prompt (#49): its last few trades with
+    the reasoning it gave, and per held (market, outcome) when it last bought and why,
+    so a later step or wake can revisit that thesis (#50). Same scoping as the portfolio
+    seed. Best-effort: memory must never block a run."""
+    try:
+        trades = repo.get_agent_trades(
+            config.agent.name,
+            status="filled",
+            mode=config.mode,
+            network=config.network,
+            wallet_address=wallet_address if config.mode == "live" else None,
+        )
+        last_buy = {
+            (t.market_address.lower(), t.outcome_idx): t for t in trades if t.side == "buy"
+        }
+        recent = trades[-RECENT_TRADES_SHOWN:]
+        steps = repo.get_steps_by_ids(
+            [t.step_id for t in [*last_buy.values(), *recent] if t.step_id is not None]
+        )
+
+        def why(t: Any) -> Optional[str]:
+            step = steps.get(t.step_id) if t.step_id is not None else None
+            r = ((step.action_params_json or {}).get("reasoning") if step else None) or ""
+            return r[:_REASONING_CHARS] or None
+
+        entries = {
+            key: {
+                "last_bought_at": t.created_at.isoformat(timespec="seconds"),
+                "entry_reasoning": why(t),
+            }
+            for key, t in last_buy.items()
+        }
+        recent_rows = [
+            {
+                "at": t.created_at.isoformat(timespec="seconds"),
+                "side": t.side,
+                "market_address": t.market_address,
+                "question": t.market_question,
+                "outcome_idx": t.outcome_idx,
+                "usdc": round(t.fill_usdc or 0.0, 6),
+                "price": round(t.fill_usdc / t.shares, 4) if t.fill_usdc and t.shares else None,
+                "reasoning": why(t),
+            }
+            for t in recent
+        ]
+        return entries, recent_rows
+    except Exception as e:  # noqa: BLE001 — memory is auxiliary, never fatal
+        logger.warning("trade memory skipped for %s: %s: %s", config.agent.name, type(e).__name__, e)
+        return {}, []
+
+
 def _include_held_markets(
     client: DelphiClientProtocol,
     markets: list[Market],
@@ -1110,8 +1176,11 @@ def _build_observation(
     sells_done: int = 0,
     observed_at: Optional[datetime] = None,
     references: Optional[dict[str, dict[str, Any]]] = None,
+    entries: Optional[dict[tuple[str, int], dict[str, Any]]] = None,
+    recent_trades: Optional[list[dict[str, Any]]] = None,
 ) -> dict[str, Any]:
     risk_cfg = config.risk
+    entries = entries or {}
     observed_at = observed_at or datetime.now(timezone.utc)
     references = references or {}
     open_market_ids = portfolio.open_market_ids()
@@ -1156,11 +1225,21 @@ def _build_observation(
             buy_block_reason = "max_position_per_market_usdc reached"
         elif available_usdc < risk.MIN_TRADE_USDC:
             buy_block_reason = "insufficient available USDC"
-        positions = [
-            {"outcome_idx": o, "shares": round(portfolio.position_shares(m.id, o), 8)}
-            for o in range(len(m.outcomes))
-            if portfolio.position_shares(m.id, o) > 0
-        ]
+        positions = []
+        for o in range(len(m.outcomes)):
+            shares = portfolio.position_shares(m.id, o)
+            if shares <= 0:
+                continue
+            cost = portfolio.position_cost(m.id, o)
+            positions.append(
+                {
+                    "outcome_idx": o,
+                    "shares": round(shares, 8),
+                    "cost_usdc": round(cost, 6),
+                    "avg_entry_price": round(cost / shares, 4),
+                    **entries.get((market_id, o), {}),
+                }
+            )
         market_views.append(
             {
                 "id": m.id,
@@ -1187,6 +1266,7 @@ def _build_observation(
         "portfolio": portfolio.to_dict(),
         "budget_usdc": round(available_usdc, 6),
         "journal": journal,
+        "recent_trades": recent_trades or [],
         "web_search": config.model.web_search,  # gates the scaffold's web-search prompt block
         "trade_permissions": {
             "buys_done": buys_done,

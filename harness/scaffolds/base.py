@@ -125,9 +125,17 @@ def render_market_lines(markets: list[dict[str, Any]]) -> str:
             lines.append(f"  prices_as_of: {m['prices_as_of']} (Delphi)")
         if "reference_price" in m:
             lines.append(_reference_line(m["reference_price"]))
-        pos = m.get("position")
-        if pos:
-            lines.append(f"  your_position_shares: {pos}")
+        for pos in m.get("position") or []:
+            o = pos.get("outcome_idx")
+            name = outcomes[o] if isinstance(o, int) and o < len(outcomes) else o
+            line = f'  you hold: {pos.get("shares")} shares of outcome {o} ("{name}")'
+            if pos.get("avg_entry_price") is not None:
+                line += f', cost {pos.get("cost_usdc")} USDC, avg entry price {pos["avg_entry_price"]}'
+            if pos.get("last_bought_at"):
+                line += f', last bought {pos["last_bought_at"]}'
+            lines.append(line)
+            if pos.get("entry_reasoning"):
+                lines.append(f"    your reasoning when you bought: {pos['entry_reasoning']}")
         if m.get("buy_allowed") is False:
             lines.append(f"  BUY DISABLED: {m.get('buy_block_reason') or 'risk policy'}")
         elif m.get("position_room_usdc") is not None:
@@ -143,26 +151,45 @@ def render_journal_block(observation: dict[str, Any]) -> str:
     return f"Your trading journal (lessons from past settled bets — weigh these):\n{journal}\n\n"
 
 
+def render_recent_trades_block(observation: dict[str, Any]) -> str:
+    """The agent's own latest fills and why it made them, or '' when it has none (#49)."""
+    recent = observation.get("recent_trades") or []
+    if not recent:
+        return ""
+    lines = [
+        f"  - {t['at']} {t['side']} {t['usdc']} USDC of outcome {t['outcome_idx']} in "
+        f"{t.get('question') or t['market_address']} ({t['market_address']}) "
+        f"at price {t.get('price')}" + (f" — you said: {t['reasoning']}" if t.get("reasoning") else "")
+        for t in recent
+    ]
+    return (
+        "Your most recent trades (oldest first). These already happened; do not repeat "
+        "one unless something has changed since:\n" + "\n".join(lines) + "\n\n"
+    )
+
+
 def render_held_review_block(observation: dict[str, Any]) -> str:
     """Ask the model to give a one-line verdict on EACH currently-held position.
 
     The scaffolds emit a single decision per step — so without this the agent's other
     positions go uncommented even though they're in the prompt. Enumerating the held
     markets and requiring a short keep/exit note per position surfaces the agent's view
-    of the whole book. When exiting, the model should emit action=sell. Returns '' when
-    nothing is held.
+    of the whole book. When exiting, the model should emit action=sell. Leads with the
+    agent's recent trades; returns '' when it has neither trades nor holdings.
     """
+    recent = render_recent_trades_block(observation)
     held = [m for m in (observation.get("markets") or []) if m.get("position")]
     if not held:
-        return ""
+        return recent
     lines = [f"  - {m.get('question') or m['id']} ({m['id']})" for m in held]
-    return (
+    return recent + (
         "You currently hold these positions:\n"
         + "\n".join(lines)
         + "\n\nIn your \"reasoning\", give a one-line verdict on EACH held position above "
-        "(keep or exit, and why) before stating your single action. If odds have moved "
-        "against a held position (edge gone / thesis broken), prefer action=\"sell\" with "
-        "size_usdc covering the notional you want to exit (use a large size to exit fully). "
+        "(keep or exit, and why) before stating your single action. Check the reasoning you "
+        "gave when you bought (shown under each market) against what you see now. If that "
+        "thesis no longer holds, or odds have moved against a held position (edge gone), "
+        "prefer action=\"sell\" with size_usdc covering the notional you want to exit (use a large size to exit fully). "
         "Keep every note inside the reasoning string — still respond with ONLY the JSON "
         "object described above.\n\n"
     )

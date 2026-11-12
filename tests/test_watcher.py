@@ -391,3 +391,56 @@ def test_runtime_cap_stops_the_session():
         max_cycles=99,
     )
     assert len(results) == 1
+
+
+def _holding_run_fn(records):
+    def run_fn(config, **_kw):
+        records.append(len(records))
+        return RunResult(f"run-{len(records)}", "completed", config.mode, 1, None, holds_positions=True)
+
+    return run_fn
+
+
+def test_open_position_wakes_a_review_before_the_timer():
+    # #50: while the last evaluation left a position open, re-check it after
+    # position_review_seconds even though prices and the long timer have not moved.
+    cfg = _cfg(evaluate_on_start=True, position_review_seconds=100, max_cycles=2)
+    clock = Clock()
+    sleeper = Sleeper(clock, advance=60.0)
+    records: list[int] = []
+    watcher.watch(
+        cfg, client=MockDelphiClient(), llm=object(), repo=object(),
+        run_fn=_holding_run_fn(records), sleep=sleeper, monotonic=clock, max_cycles=2,
+    )
+    assert len(records) == 2 and sleeper.calls == 2
+
+
+def test_no_review_wake_without_a_position():
+    cfg = _cfg(evaluate_on_start=True, position_review_seconds=100)
+    clock = Clock()
+    sleeper = Sleeper(clock, advance=60.0, stop_after=5)
+    records: list[int] = []
+    with pytest.raises(StopWatch):
+        _watch(cfg, MockDelphiClient(), records, sleeper, clock)
+    assert records == [0]  # only the startup evaluation
+
+
+def test_failed_run_keeps_position_review_armed():
+    # A transient failure (e.g. a 429) between holding runs must not clear the
+    # held-position flag, or the next wake falls back to the 12h timer.
+    cfg = _cfg(evaluate_on_start=True, position_review_seconds=100, max_cycles=3)
+    clock = Clock()
+    sleeper = Sleeper(clock, advance=60.0)
+    records: list[int] = []
+
+    def run_fn(config, **_kw):
+        records.append(len(records))
+        if len(records) == 2:
+            return RunResult(f"run-{len(records)}", "failed", config.mode, 0, None, error="429")
+        return RunResult(f"run-{len(records)}", "completed", config.mode, 1, None, holds_positions=True)
+
+    watcher.watch(
+        cfg, client=MockDelphiClient(), llm=object(), repo=object(),
+        run_fn=run_fn, sleep=sleeper, monotonic=clock, max_cycles=3,
+    )
+    assert len(records) == 3 and sleeper.calls == 4

@@ -249,6 +249,7 @@ class MemoryCfg(_Strict):
 _HASH_OMIT_IF_DEFAULT: dict[str, tuple[str, ...]] = {
     "memory": ("reflection_web_search", "shadow_without_journal", "shadow_noise_rate"),
     "model": ("max_spend_usd",),
+    "watch": ("position_review_seconds",),
 }
 
 
@@ -261,6 +262,8 @@ class WatchCfg(_Strict):
     poll_interval_seconds: int = Field(60, ge=1)         # how often to re-check prices
     price_move_points: float = Field(0.10, gt=0, le=1)   # absolute prob-point swing that wakes a run
     timer_seconds: int = Field(43200, ge=1)              # heartbeat re-eval (default 12h)
+    # While the agent holds a position, re-check it this often (null = off; #50).
+    position_review_seconds: int | None = Field(1800, ge=1)
     evaluate_on_start: bool = True                       # run once immediately on launch
     max_cycles: int | None = Field(24, ge=1)             # stop after N evaluations (None = forever)
     max_runtime_seconds: int | None = Field(43200, ge=1)  # wall-clock cap for the session

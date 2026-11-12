@@ -137,12 +137,13 @@ Mainnet is **fail-closed** — a real-money trade needs *all* of: the mainnet cr
 
 ## Continuous mode (optional)
 
-`harness run` is one-shot: it evaluates once and exits. `harness watch` instead keeps a long-running agent up and **wakes an evaluation** (one normal `run`) when either trigger fires:
+`harness run` is one-shot: it evaluates once and exits. `harness watch` instead keeps a long-running agent up and **wakes an evaluation** (one normal `run`) when any of these triggers fires:
 
 - a watched market's spot price **moves by ≥ `watch.price_move_points`** (absolute, default `0.10` —
   prices are 0–1 probabilities, so that's a 10-percentage-point swing), for markets on its watchlist
   (`market_selection`) or markets it currently holds, **or**
-- the **`watch.timer_seconds`** heartbeat elapses (default 12h), to re-evaluate regardless.
+- the **`watch.timer_seconds`** heartbeat elapses (default 12h), to re-evaluate regardless, **or**
+- the agent still holds a position and **`watch.position_review_seconds`** has passed (default 30 min, `null` turns it off), so it re-checks why it bought and can sell if that no longer holds. The watcher learns this from its own last evaluation, so after a restart with `evaluate_on_start: false` the review stays off until a price move or the timer wakes the first evaluation.
 
 All knobs live in the config's `watch:` block (see `configs/example.testnet.yaml`); a one-shot `run`
 ignores them. A continuous live launch is refused unless at least one session stop is finite
