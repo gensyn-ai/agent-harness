@@ -1191,21 +1191,20 @@ label {
   font-size: 12px;
   opacity: 0.85;
 }
-/* Full error text: keeps the original line breaks, wraps anything longer than the
-   box (base64 blobs, RPC URLs), and scrolls vertically past ~14 lines. */
+/* Full error text: the preview's own style, so opening it reads as the same message
+   continuing. Keeps the original line breaks, wraps anything longer than the box
+   (base64 blobs, RPC URLs), and scrolls vertically past ~14 lines. */
 .errorbox-full {
-  margin: 8px 0 0;
-  padding: 8px 10px;
+  margin-bottom: 0;
   max-height: 280px;
   overflow-y: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
-  font-family: var(--font-body);
-  font-size: 12px;
-  line-height: 1.5;
-  border: 1px dashed var(--neg);
-  background: var(--surface);
+  font-family: inherit;
+}
+.errorbox-action {
+  margin-top: 8px;
 }
 .okbox {
   color: var(--pos);

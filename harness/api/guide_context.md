@@ -215,8 +215,9 @@ Paper-on-mainnet is safe — it reads real market data but never places an order
    individual runs for drawdown, Sharpe, Brier and the calibration plot.
 8. **"Launch was blocked because the sidecar isn't running."** An agent can't reach the
    markets without the **sidecar** (chain connection) up, so launching is blocked until it
-   is. Go to **Live**, find **Sidecar (chain access)**, click **Start sidecar** (wait for the
-   status to read healthy), then return to **Configure & Launch** and launch again.
+   is. Click **Go to Start sidecar** in the error (or go to **Live** and find **Sidecar
+   (chain access)**), click **Start sidecar** (wait for the status to read healthy), then
+   return to **Configure & Launch** and launch again.
 
 ## What the assistant can and cannot do
 

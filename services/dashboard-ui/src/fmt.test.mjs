@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   agoLabel,
   byPnlDesc,
+  errorCollapses,
   isUserStop,
   parseTs,
   stopReason,
@@ -43,4 +44,20 @@ test("agoLabel counts back from now", () => {
   assert.equal(agoLabel("2026-11-12T10:00:00", now), "2h ago"); // offset-less = UTC
   assert.equal(agoLabel("2026-11-09T12:00:00Z", now), "3d ago");
   assert.equal(agoLabel(null, now), "—");
+});
+
+test("a sentence from the server is shown whole; raw output collapses", () => {
+  // The launch-blocked message from `_require_sidecar_up` (#90): about 190 characters.
+  const sidecarDown =
+    "The sidecar (chain connection) isn't running, so the agent can't reach the markets. " +
+    'Start it first on the Live page — "Start sidecar" under Sidecar (chain access) — then launch.';
+  assert.ok(sidecarDown.length > 140);
+  assert.ok(!errorCollapses(sidecarDown));
+  assert.ok(!errorCollapses("missing run id"));
+  assert.ok(errorCollapses(`DelphiError: 502 ${JSON.stringify({ error: { message: "x".repeat(150) } })}`));
+  assert.ok(errorCollapses("line one\nline two"));
+  assert.ok(errorCollapses("word ".repeat(100))); // 500 characters of prose still collapses
+  assert.ok(
+    errorCollapses(`${"TypeError: fetch failed ".repeat(6)} at connect (node:internal/net:12:34)`),
+  );
 });

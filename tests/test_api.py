@@ -303,6 +303,8 @@ def test_launch_rejected_when_sidecar_down(app_ctx):
     assert r.status_code == 409
     detail = r.json()["detail"].lower()
     assert "sidecar" in detail and "live page" in detail
+    # A stable code, so the UI can link to Start sidecar without matching the message.
+    assert r.headers["x-error-code"] == "sidecar_down"
     # No job/run was created — only the seeded run remains.
     assert len(client.get("/api/runs").json()) == 1
 

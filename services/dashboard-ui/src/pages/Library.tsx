@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ApiError, api } from "../api";
+import { ApiError, api, errCode } from "../api";
 import { ErrorBox, Loading, modeBadge, networkBadge } from "../components/common";
 import { agoLabel, shortHash, ts } from "../fmt";
 import { useAsync } from "../hooks";
@@ -33,6 +33,7 @@ export function Library() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null); // of `err`, when the server names it
   // Typed-MAINNET confirmation before launching a real-money (mainnet) live fleet.
   const [confirm, setConfirm] = useState<{ label: string; go: () => void } | null>(null);
   const [confirmText, setConfirmText] = useState("");
@@ -96,6 +97,7 @@ export function Library() {
       after?.(await fn());
     } catch (e) {
       setErr(errStr(e));
+      setErrorCode(errCode(e));
     } finally {
       setBusy(false);
     }
@@ -355,7 +357,7 @@ export function Library() {
       ) : null}
 
       {msg ? <div className="okbox">{msg}</div> : null}
-      {err ? <ErrorBox message={err} /> : null}
+      {err ? <ErrorBox message={err} code={errorCode} /> : null}
 
       {confirm ? (
         <div className="modal-backdrop" onClick={() => setConfirm(null)}>

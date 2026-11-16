@@ -89,3 +89,18 @@ export function pnlClass(n: number | null | undefined): string {
 export function byPnlDesc<T>(rows: T[], pnl: (r: T) => number | null | undefined): T[] {
   return [...rows].sort((a, b) => (pnl(b) ?? -Infinity) - (pnl(a) ?? -Infinity));
 }
+
+export const ERROR_PREVIEW_CHARS = 140; // raw output longer than this collapses to a preview
+const ERROR_SENTENCE_LIMIT = 400; // nothing longer than this is shown whole
+const RAW_ERROR = /[{}]|Traceback \(most recent|\bat \S.*:\d+:\d+/; // JSON, Python or JS stack trace
+
+/**
+ * Whether an error collapses behind "show details". A sentence written for the user is
+ * shown whole; raw output (several lines, JSON, a stack trace) and very long text collapse.
+ */
+export function errorCollapses(message: string): boolean {
+  const msg = message.trim();
+  const oneLine = msg.replace(/\s+/g, " ");
+  if (msg.includes("\n") || oneLine.length > ERROR_SENTENCE_LIMIT) return true;
+  return oneLine.length > ERROR_PREVIEW_CHARS && RAW_ERROR.test(oneLine);
+}

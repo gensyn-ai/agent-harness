@@ -151,14 +151,20 @@ def _reject_unacked_mainnet(cfg: HarnessConfig) -> None:
         )
 
 
+# Sent as `X-Error-Code` so the UI can recognise this failure without parsing the message.
+SIDECAR_DOWN = "sidecar_down"
+
+
 def _require_sidecar_up(settings: Settings) -> None:
     """Fail fast if the sidecar (chain connection) isn't reachable. Every run probes the
     chain at start (runner.run -> client.health()), so without the sidecar up a launch
     would spawn a job that immediately errors with a Connection-refused DelphiError. Catch
-    it here and return an actionable message instead of a silent background failure."""
+    it here and return an actionable message instead of a silent background failure. The
+    `X-Error-Code` header lets the UI offer a link to Start sidecar without matching text."""
     if not sidecar.is_healthy(settings.sidecar_base_url):
         raise HTTPException(
             status_code=409,
+            headers={"X-Error-Code": SIDECAR_DOWN},
             detail="The sidecar (chain connection) isn't running, so the agent can't reach "
             "the markets. Start it first on the Live page — \"Start sidecar\" under "
             "Sidecar (chain access) — then launch.",

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { CredentialSetup } from "../CredentialSetup";
@@ -874,6 +874,14 @@ export function LivePanel() {
     navigate("/live", { replace: true, state: null });
   }, [location.state, navigate]);
 
+  // A blocked launch links here with `focus: "sidecar"`: land on the Start sidecar card.
+  const sidecarRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if ((location.state as { focus?: string } | null)?.focus !== "sidecar") return;
+    sidecarRef.current?.scrollIntoView({ block: "start" });
+    navigate("/live", { replace: true, state: null });
+  }, [location.state, navigate]);
+
   const [booksNet, setBooksNet] = useState<"mainnet" | "testnet">(() => {
     try {
       const v = localStorage.getItem(BOOKS_NET_KEY);
@@ -1088,7 +1096,7 @@ export function LivePanel() {
         agentsLoading={jobs.loading || live.loading}
       />
 
-      <h2>Sidecar</h2>
+      <h2 ref={sidecarRef}>Sidecar</h2>
       <SidecarControl onChange={reloadBooks} />
 
       <h2>Positions</h2>

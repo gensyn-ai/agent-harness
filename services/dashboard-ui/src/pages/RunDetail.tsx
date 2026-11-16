@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { api, errStr, runningJobFor } from "../api";
+import { api, errCode, errStr, runningJobFor } from "../api";
 import { ActionLine } from "../components/ActivityFeed";
 import { CalibrationChart } from "../components/CalibrationChart";
 import { EquityChart } from "../components/EquityChart";
@@ -56,6 +56,7 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
   const [rerunAsk, setRerunAsk] = useState<"duplicate" | "mainnet" | null>(null);
   const [rerunning, setRerunning] = useState(false);
   const [rerunErr, setRerunErr] = useState<string | null>(null);
+  const [rerunErrCode, setRerunErrCode] = useState<string | null>(null);
 
   if (!id) return <ErrorBox message="missing run id" />;
   if (traj.error) return <ErrorBox message={traj.error} />;
@@ -130,6 +131,7 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
       navigate("/live", { state: { flash: launchFlash(run.agent_name, continuous, r.job_id) } });
     } catch (e) {
       setRerunErr(errStr(e));
+      setRerunErrCode(errCode(e));
     } finally {
       setRerunning(false);
     }
@@ -211,7 +213,7 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
       </div>
       {stopErr ? <ErrorBox message={stopErr} /> : null}
       {settleErr ? <ErrorBox message={settleErr} /> : null}
-      {rerunErr ? <ErrorBox message={rerunErr} /> : null}
+      {rerunErr ? <ErrorBox message={rerunErr} code={rerunErrCode} /> : null}
       {rerunAsk === "duplicate" ? (
         <DuplicateLaunchModal
           name={run.agent_name}

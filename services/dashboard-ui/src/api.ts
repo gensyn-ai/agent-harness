@@ -58,11 +58,19 @@ export function setToken(t: string): void {
 export class ApiError extends Error {
   status: number;
   detail: unknown;
-  constructor(status: number, detail: unknown) {
+  /** The server's `X-Error-Code`, when it names the failure (e.g. "sidecar_down"). */
+  code: string | null;
+  constructor(status: number, detail: unknown, code: string | null = null) {
     super(typeof detail === "string" ? detail : `request failed (${status})`);
     this.status = status;
     this.detail = detail;
+    this.code = code;
   }
+}
+
+/** The stable code of a failed call, for errors the UI can offer a way out of. */
+export function errCode(e: unknown): string | null {
+  return e instanceof ApiError ? e.code : null;
 }
 
 /** A readable message for a failed call, including FastAPI field errors. */
@@ -99,7 +107,7 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       detail = res.statusText;
     }
-    throw new ApiError(res.status, detail);
+    throw new ApiError(res.status, detail, res.headers.get("X-Error-Code"));
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
