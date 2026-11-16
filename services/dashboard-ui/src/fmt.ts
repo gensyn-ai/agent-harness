@@ -6,6 +6,18 @@ export function usd(n: number | null | undefined, dp = 2): string {
   return `${sign}$${Math.abs(n).toFixed(dp)}`;
 }
 
+// A model cost. Costs under a cent keep two significant digits ($0.000012), because a
+// fixed four decimals shows a cheap call as $0.0000, which reads as free (#93). An exact
+// zero is "$0": the provider reported no charge.
+export function usdCost(n: number | null | undefined): string {
+  if (n === null || n === undefined) return "—";
+  const abs = Math.abs(n);
+  if (abs === 0) return "$0";
+  if (abs >= 0.01) return usd(n, 4);
+  const dp = Math.min(12, 1 - Math.floor(Math.log10(abs)));
+  return usd(n, dp);
+}
+
 export function pct(n: number | null | undefined, dp = 0): string {
   if (n === null || n === undefined) return "—";
   return `${(n * 100).toFixed(dp)}%`;
@@ -49,6 +61,21 @@ export function isUserStop(text: string | null | undefined): boolean {
   return /^stopped: user requested/.test(text ?? "");
 }
 
+// "2h ago" for a past time; "—" when there is none.
+export function agoLabel(iso: string | undefined | null, nowMs: number): string {
+  if (!iso) return "—";
+  const t = parseTs(iso).getTime();
+  if (Number.isNaN(t)) return "—";
+  const s = Math.max(0, Math.floor((nowMs - t) / 1000));
+  if (s < 5) return "just now";
+  if (s < 60) return `${s}s ago`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return `${h}h ago`;
+  return `${Math.floor(h / 24)}d ago`;
+}
+
 // Compact wall-clock time (HH:MM:SS) for the live activity feed.
 export function clock(s: string | null | undefined): string {
   if (!s) return "";
@@ -73,4 +100,70 @@ export function pnlClass(n: number | null | undefined): string {
 /** Highest P&L first; rows with no P&L yet (nothing settled) go last. */
 export function byPnlDesc<T>(rows: T[], pnl: (r: T) => number | null | undefined): T[] {
   return [...rows].sort((a, b) => (pnl(b) ?? -Infinity) - (pnl(a) ?? -Infinity));
+}
+
+const EXPLORERS: Record<string, string> = {
+  testnet: "https://gensyn-testnet.explorer.alchemy.com",
+  mainnet: "https://gensyn-mainnet.explorer.alchemy.com",
+};
+
+/** Block-explorer page for a contract or wallet address; null when either part is unknown. */
+export function explorerAddressUrl(
+  network: string | null | undefined,
+  address: string | null | undefined,
+): string | null {
+  const base = EXPLORERS[network ?? ""];
+  return base && /^0x[0-9a-fA-F]{40}$/.test(address ?? "") ? `${base}/address/${address}` : null;
+}
+
+/** The Delphi page for a market: the link the API gave, else the app's URL for the address. */
+export function delphiMarketUrl(
+  network: string | null | undefined,
+  address: string | null | undefined,
+  known?: string | null,
+): string | null {
+  if (known) return known;
+  if (!address || (network !== "testnet" && network !== "mainnet")) return null;
+  return `${network === "testnet" ? "https://testnet.delphi.fyi" : "https://delphi.fyi"}/markets/${address}`;
+}
+
+export interface EstimateRow {
+  label: string;
+  estimate: number;
+  market: number | null; // the market's implied probability when the agent decided
+}
+
+/**
+ * The agent's `estimates` ({"0": 0.7, "1": 0.3}: its own probability per outcome index) as
+ * rows with the outcome's name and the market price beside it. Entries that are not a
+ * number are dropped; an outcome with no known name is "outcome N".
+ */
+export function estimateRows(estimates: unknown, outcomes?: unknown, implied?: unknown): EstimateRow[] {
+  if (!estimates || typeof estimates !== "object") return [];
+  const names = Array.isArray(outcomes) ? outcomes : [];
+  const prices = Array.isArray(implied) ? implied : [];
+  return Object.entries(estimates as Record<string, unknown>)
+    .map(([k, v]) => ({ idx: Number(k), v }))
+    .filter((e): e is { idx: number; v: number } => Number.isInteger(e.idx) && typeof e.v === "number")
+    .sort((a, b) => a.idx - b.idx)
+    .map(({ idx, v }) => ({
+      label: typeof names[idx] === "string" && names[idx] ? names[idx] : `outcome ${idx}`,
+      estimate: v,
+      market: typeof prices[idx] === "number" ? prices[idx] : null,
+    }));
+}
+
+export const ERROR_PREVIEW_CHARS = 140; // raw output longer than this collapses to a preview
+const ERROR_SENTENCE_LIMIT = 400; // nothing longer than this is shown whole
+const RAW_ERROR = /[{}]|Traceback \(most recent|\bat \S.*:\d+:\d+/; // JSON, Python or JS stack trace
+
+/**
+ * Whether an error collapses behind "show details". A sentence written for the user is
+ * shown whole; raw output (several lines, JSON, a stack trace) and very long text collapse.
+ */
+export function errorCollapses(message: string): boolean {
+  const msg = message.trim();
+  const oneLine = msg.replace(/\s+/g, " ");
+  if (msg.includes("\n") || oneLine.length > ERROR_SENTENCE_LIMIT) return true;
+  return oneLine.length > ERROR_PREVIEW_CHARS && RAW_ERROR.test(oneLine);
 }

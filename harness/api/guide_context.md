@@ -50,12 +50,19 @@ trading knobs, **validate** the config, optionally **save** it to your Library, 
 **launch** it — either as a one-shot **run** or as a **continuous** (watch) agent.
 
 ### Library ("/library")
-Your saved configurations. Open one to review it, relaunch it, or delete it.
+Your saved configurations. Open one to review it, relaunch it, or delete it. The list is
+ordered by **Last run**, most recent first; configs that never ran come last, by name.
+Editing a config makes it a new config, so it shows "never" until it runs again.
 
 ### Run detail ("/runs/:id")
 Everything about a single run: the step-by-step **trajectory** (what the agent saw, what it
 decided, and why), the trades it placed, the performance **metrics**, and the **equity** and
-**calibration** charts.
+**calibration** charts. Open a trajectory step to see the market (its title links to the
+Delphi market, its address to the block explorer) and **agent's odds**: the probability the
+agent gave each outcome, next to the market's price at that moment and the gap between them.
+Each step also shows the model cost the provider reported. Very small costs are shown in
+full (for example $0.000012), "$0" means the provider reported no charge, and "cost not
+reported" means the provider sent no cost (direct Anthropic or OpenAI keys).
 
 ## Glossary (the words on screen)
 
@@ -213,8 +220,9 @@ Paper-on-mainnet is safe — it reads real market data but never places an order
    individual runs for drawdown, Sharpe, Brier and the calibration plot.
 8. **"Launch was blocked because the sidecar isn't running."** An agent can't reach the
    markets without the **sidecar** (chain connection) up, so launching is blocked until it
-   is. Go to **Live**, find **Sidecar (chain access)**, click **Start sidecar** (wait for the
-   status to read healthy), then return to **Configure & Launch** and launch again.
+   is. Click **Go to Start sidecar** in the error (or go to **Live** and find **Sidecar
+   (chain access)**), click **Start sidecar** (wait for the status to read healthy), then
+   return to **Configure & Launch** and launch again.
 
 ## What the assistant can and cannot do
 

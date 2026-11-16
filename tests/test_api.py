@@ -1,12 +1,15 @@
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlmodel import Session
 
 from harness.api.app import create_app
-from harness.config import load_config
+from harness.config import HarnessConfig, load_config
 from harness.runner import RunResult
+from harness.store.models import Run
 from harness.store.repository import Repository
 
 EXAMPLE = "configs/example.testnet.yaml"
@@ -300,6 +303,8 @@ def test_launch_rejected_when_sidecar_down(app_ctx):
     assert r.status_code == 409
     detail = r.json()["detail"].lower()
     assert "sidecar" in detail and "live page" in detail
+    # A stable code, so the UI can link to Start sidecar without matching the message.
+    assert r.headers["x-error-code"] == "sidecar_down"
     # No job/run was created — only the seeded run remains.
     assert len(client.get("/api/runs").json()) == 1
 
@@ -840,6 +845,56 @@ def test_memory_toggle_round_trips_through_validation(app_ctx):
     cfg["memory"] = {"enabled": False}
     r = client.post("/api/configs/validate", json={"config": cfg})
     assert r.json()["valid"] is True
+
+
+def test_library_lists_most_recently_run_first(app_ctx):
+    client, _rid, db, _tmp = app_ctx
+    base = load_config(EXAMPLE).canonical_dict()
+
+    def save(name: str) -> HarnessConfig:
+        cfg = {**base, "agent": {**base["agent"], "name": f"agent-{name}"}}  # one hash per config
+        assert client.post("/api/configs", json={"name": name, "config": cfg}).status_code == 200
+        return HarnessConfig.model_validate(cfg)
+
+    configs = {name: save(name) for name in ("Zulu", "alpha", "bravo", "Charlie", "delta")}
+    never_run = [c["name"] for c in client.get("/api/configs/library").json()["configs"]]
+    # Nothing has run: by name, ignoring case (a plain sort would put Charlie and Zulu first).
+    assert never_run == ["alpha", "bravo", "Charlie", "delta", "Zulu"]
+
+    repo = Repository.from_sqlite(db)
+    older = datetime(2026, 11, 1, 9, 0, tzinfo=timezone.utc)
+    newer = datetime(2026, 11, 3, 9, 0, tzinfo=timezone.utc)
+    # delta ran twice; its latest run is the newest of all.
+    starts = (("delta", older), ("Zulu", older + timedelta(hours=1)), ("delta", newer))
+    run_ids = [repo.start_run(configs[name], "mock-model") for name, _ in starts]
+    with Session(repo.engine) as s:
+        for run_id, (_, started) in zip(run_ids, starts):
+            run = s.get(Run, run_id)
+            run.started_at = started
+            s.add(run)
+        s.commit()
+    repo.engine.dispose()
+
+    rows = client.get("/api/configs/library").json()["configs"]
+    assert [c["name"] for c in rows] == ["delta", "Zulu", "alpha", "bravo", "Charlie"]
+    assert rows[0]["last_run_at"] == "2026-11-03T09:00:00+00:00"
+    assert rows[1]["last_run_at"] == "2026-11-01T10:00:00+00:00"
+    assert all(c["last_run_at"] is None for c in rows[2:])
+
+
+def test_library_lists_without_a_database(tmp_path):
+    client = TestClient(
+        create_app(
+            db_path=str(tmp_path / "missing.db"),
+            configs_dir=str(tmp_path / "ui"),
+            sidecar_base_url=DOWN_SIDECAR,
+            dist_dir=None,
+        )
+    )
+    cfg = load_config(EXAMPLE).canonical_dict()
+    assert client.post("/api/configs", json={"name": "solo", "config": cfg}).status_code == 200
+    rows = client.get("/api/configs/library").json()["configs"]
+    assert [(c["name"], c["last_run_at"]) for c in rows] == [("solo", None)]
 
 
 def test_library_crud_and_traversal_guard(app_ctx):

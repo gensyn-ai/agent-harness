@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ApiError, api } from "../api";
+import { ApiError, api, errCode } from "../api";
 import { ErrorBox, Loading, modeBadge, networkBadge } from "../components/common";
-import { shortHash } from "../fmt";
+import { agoLabel, shortHash, ts } from "../fmt";
 import { useAsync } from "../hooks";
 import type { LibraryListResponse, WatchStatus } from "../types";
 
@@ -33,6 +33,7 @@ export function Library() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null); // of `err`, when the server names it
   // Typed-MAINNET confirmation before launching a real-money (mainnet) live fleet.
   const [confirm, setConfirm] = useState<{ label: string; go: () => void } | null>(null);
   const [confirmText, setConfirmText] = useState("");
@@ -96,6 +97,7 @@ export function Library() {
       after?.(await fn());
     } catch (e) {
       setErr(errStr(e));
+      setErrorCode(errCode(e));
     } finally {
       setBusy(false);
     }
@@ -105,9 +107,9 @@ export function Library() {
     <div>
       <h1>Library</h1>
       <p className="subtitle">
-        Saved agent configs. Select some to launch as a fleet — once in-process (Launch Fleet) or as
-        a detached background daemon (one-shot, or continuous with the checkbox). Edit them back in
-        the builder, or delete them.
+        Saved agent configs, most recently run first. Select some to launch as a fleet — once
+        in-process (Launch Fleet) or as a detached background daemon (one-shot, or continuous with
+        the checkbox). Edit them back in the builder, or delete them.
       </p>
 
       <div className="toolbar">
@@ -154,6 +156,9 @@ export function Library() {
               <th>Archetype</th>
               <th>Network</th>
               <th>Mode</th>
+              <th title="When a run last started with exactly this config. Editing a config resets it.">
+                Last run
+              </th>
               <th>Config</th>
               <th />
             </tr>
@@ -184,6 +189,9 @@ export function Library() {
                 <td className="muted">{c.archetype ?? "—"}</td>
                 <td>{c.network ? networkBadge(c.network) : "—"}</td>
                 <td>{c.mode ? modeBadge(c.mode) : "—"}</td>
+                <td className="muted" title={c.last_run_at ? ts(c.last_run_at) : undefined}>
+                  {c.last_run_at ? agoLabel(c.last_run_at, Date.now()) : "never"}
+                </td>
                 <td className="muted mono">{shortHash(c.config_hash, 10)}</td>
                 <td>
                   {c.valid ? (
@@ -349,7 +357,7 @@ export function Library() {
       ) : null}
 
       {msg ? <div className="okbox">{msg}</div> : null}
-      {err ? <ErrorBox message={err} /> : null}
+      {err ? <ErrorBox message={err} code={errorCode} /> : null}
 
       {confirm ? (
         <div className="modal-backdrop" onClick={() => setConfirm(null)}>

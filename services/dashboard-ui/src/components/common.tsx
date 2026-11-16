@@ -1,4 +1,6 @@
 import { useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
+import { ERROR_PREVIEW_CHARS, errorCollapses } from "../fmt";
 
 export function Loading({ what }: { what?: string }) {
   return <div className="muted pad">Loading{what ? ` ${what}` : ""}…</div>;
@@ -27,18 +29,38 @@ function categorize(message: string): string {
   return "Error";
 }
 
-// Errors can be one line ("missing run id") or a wall of provider JSON. Short ones render
-// as before; long ones collapse to a category + snippet with a toggle, and the expanded
-// text lives in a wrapping, scroll-capped box so it never stretches the page sideways.
-const EXPAND_THRESHOLD = 140;
+// Errors can be a sentence the server wrote for the user or a wall of provider JSON. A
+// sentence is shown whole, because cutting it hides what to do next (#90). Raw output
+// collapses to a category + snippet with a toggle (see `errorCollapses`), and the expanded
+// text is scroll-capped so it never stretches the page.
 
-export function ErrorBox({ message }: { message: string }) {
+/** A way out of an error the server named with a code, or nothing. */
+function errorAction(code: string | null | undefined): ReactNode {
+  if (code === "sidecar_down") {
+    return (
+      <Link className="btn" to="/live" state={{ focus: "sidecar" }}>
+        Go to Start sidecar →
+      </Link>
+    );
+  }
+  return null;
+}
+
+export function ErrorBox({ message, code }: { message: string; code?: string | null }) {
   const [open, setOpen] = useState(false);
   const msg = (message ?? "").trim();
   const oneLine = msg.replace(/\s+/g, " ");
-  const expandable = oneLine.length > EXPAND_THRESHOLD || msg.includes("\n");
+  const action = errorAction(code);
+  const actionRow = action ? <div className="errorbox-action">{action}</div> : null;
 
-  if (!expandable) return <div className="errorbox">⚠ {msg}</div>;
+  if (!errorCollapses(msg)) {
+    return (
+      <div className="errorbox">
+        ⚠ {msg}
+        {actionRow}
+      </div>
+    );
+  }
 
   return (
     <div className="errorbox">
@@ -57,10 +79,11 @@ export function ErrorBox({ message }: { message: string }) {
         </button>
       </div>
       {open ? (
-        <pre className="errorbox-full">{msg}</pre>
+        <pre className="errorbox-preview errorbox-full">{msg}</pre>
       ) : (
-        <div className="errorbox-preview">{oneLine.slice(0, EXPAND_THRESHOLD)}…</div>
+        <div className="errorbox-preview">{oneLine.slice(0, ERROR_PREVIEW_CHARS)}…</div>
       )}
+      {actionRow}
     </div>
   );
 }

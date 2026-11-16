@@ -407,7 +407,8 @@ export interface paths {
         };
         /**
          * List Library
-         * @description List saved configs in a directory (default: the UI library) with metadata.
+         * @description List saved configs in a directory (default: the UI library) with metadata, most
+         *     recently run first. Configs that never ran follow, by name.
          *
          *     Invalid files are still listed (valid=False) so they can be deleted/fixed.
          */
@@ -1515,6 +1516,8 @@ export interface components {
             model_identifier?: string | null;
             /** Config Hash */
             config_hash?: string | null;
+            /** Last Run At */
+            last_run_at?: string | null;
             /**
              * Valid
              * @default true

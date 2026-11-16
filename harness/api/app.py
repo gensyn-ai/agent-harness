@@ -100,6 +100,7 @@ def create_app(
         allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["X-Error-Code"],  # a cross-origin UI may read the error code
     )
 
     app.include_router(read.router, prefix="/api")

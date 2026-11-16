@@ -60,6 +60,7 @@ from harness.delphi import preflight
 from harness.delphi.client import DelphiError, HttpDelphiClient
 from harness.llm.openrouter_client import PROVIDER_KEY_ENVS, PROVIDER_LABELS, list_provider_models
 from harness.scaffolds import REGISTRY
+from harness.store.models import iso_utc
 from harness.store.repository import Repository
 
 """
@@ -150,18 +151,35 @@ def _reject_unacked_mainnet(cfg: HarnessConfig) -> None:
         )
 
 
+# Sent as `X-Error-Code` so the UI can recognise this failure without parsing the message.
+SIDECAR_DOWN = "sidecar_down"
+
+
 def _require_sidecar_up(settings: Settings) -> None:
     """Fail fast if the sidecar (chain connection) isn't reachable. Every run probes the
     chain at start (runner.run -> client.health()), so without the sidecar up a launch
     would spawn a job that immediately errors with a Connection-refused DelphiError. Catch
-    it here and return an actionable message instead of a silent background failure."""
+    it here and return an actionable message instead of a silent background failure. The
+    `X-Error-Code` header lets the UI offer a link to Start sidecar without matching text."""
     if not sidecar.is_healthy(settings.sidecar_base_url):
         raise HTTPException(
             status_code=409,
+            headers={"X-Error-Code": SIDECAR_DOWN},
             detail="The sidecar (chain connection) isn't running, so the agent can't reach "
             "the markets. Start it first on the Live page — \"Start sidecar\" under "
             "Sidecar (chain access) — then launch.",
         )
+
+
+def _last_runs(db_path: str) -> dict[str, datetime]:
+    """config_hash -> start of its latest run. Empty when the dashboard DB doesn't exist yet."""
+    if not Path(db_path).exists():
+        return {}
+    repo = Repository.from_sqlite(db_path)
+    try:
+        return repo.last_run_by_config()
+    finally:
+        repo.engine.dispose()
 
 
 def _active_agents(db_path: str) -> set[str]:
@@ -325,12 +343,14 @@ def save_config(
 def list_library(
     settings: Settings = Depends(get_settings), dir: str | None = None
 ) -> LibraryListResponse:
-    """List saved configs in a directory (default: the UI library) with metadata.
+    """List saved configs in a directory (default: the UI library) with metadata, most
+    recently run first. Configs that never ran follow, by name.
 
     Invalid files are still listed (valid=False) so they can be deleted/fixed.
     """
     d = Path(dir or settings.configs_dir)
     out: list[LibraryConfig] = []
+    last_runs = _last_runs(settings.db_path)
     if d.is_dir():
         for p in sorted(d.iterdir()):
             if p.suffix not in (".yaml", ".yml"):
@@ -345,11 +365,16 @@ def list_library(
                 item.mainnet_ack = cfg.mainnet_ack
                 item.model_identifier = cfg.model.model_identifier
                 item.config_hash = cfg.config_hash()
+                item.last_run_at = iso_utc(last_runs.get(item.config_hash))
             except Exception as e:  # noqa: BLE001 — a broken file should still be visible
                 item.valid = False
                 item.error = f"{type(e).__name__}: {e}"
             out.append(item)
-    return LibraryListResponse(dir=str(d), configs=out)
+    ran = sorted(
+        (c for c in out if c.last_run_at), key=lambda c: last_runs[c.config_hash], reverse=True
+    )
+    never = sorted((c for c in out if not c.last_run_at), key=lambda c: (c.name.casefold(), c.name))
+    return LibraryListResponse(dir=str(d), configs=ran + never)
 
 
 @router.get("/configs/library/item", response_model=LibraryConfigDetail)

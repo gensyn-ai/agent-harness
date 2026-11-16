@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { api, errStr, getToken, runningJobFor, setToken } from "../api";
+import { api, errCode, errStr, getToken, runningJobFor, setToken } from "../api";
 import { ErrorBox } from "../components/common";
 import { DuplicateLaunchModal, MainnetConfirmModal, launchFlash } from "../components/LaunchModals";
 import { useArchetypeEditor } from "./ArchetypeForm";
@@ -42,6 +42,7 @@ export function ConfigureLaunch() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null); // of `err`, when the server names it
   const [token, setTok] = useState(getToken());
   const networks = useAsync(() => api.sidecarNetworks(), [], undefined, "sidecar:networks");
   const mainnetConfigured = networks.data?.mainnet_configured ?? false;
@@ -88,7 +89,7 @@ export function ConfigureLaunch() {
         setLoaded(true);
         setMsg(`Loaded "${loadName}" for editing — change and Save to library to overwrite.`);
       },
-      (e) => setErr(errStr(e)),
+      showError,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadName, loadDir]);
@@ -108,7 +109,7 @@ export function ConfigureLaunch() {
         setLoaded(true);
         setMsg(`Loaded the config of run ${loadRun.slice(0, 8)}… — change it and launch.`);
       },
-      (e) => setErr(errStr(e)),
+      showError,
     );
   }, [loadRun]);
 
@@ -144,8 +145,12 @@ export function ConfigureLaunch() {
     setMsg(m);
     setErr(null);
   }
-  function fail(e: unknown) {
+  function showError(e: unknown) {
     setErr(errStr(e));
+    setErrorCode(errCode(e));
+  }
+  function fail(e: unknown) {
+    showError(e);
     setMsg(null);
   }
 
@@ -368,14 +373,14 @@ export function ConfigureLaunch() {
             ) : null}
           </div>
         ) : null}
-        {err ? <ErrorBox message={err} /> : null}
+        {err ? <ErrorBox message={err} code={errorCode} /> : null}
         {isMainnetLive && !mainnetAllowed ? (
           <div className="errorbox" style={{ marginTop: 8 }}>
             ⚠ The sidecar must run with <span className="mono">ALLOW_MAINNET=1</span> or this run's
             trades will be rejected. Start it from the Live page with the network set to mainnet.
           </div>
         ) : null}
-        {validation?.valid ? (
+        {validation?.valid && !err ? (
           <div className="okbox">
             Valid. config_hash <span className="mono">{validation.config_hash?.slice(0, 16)}…</span>
           </div>

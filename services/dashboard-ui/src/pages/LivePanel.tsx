@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { CredentialSetup } from "../CredentialSetup";
@@ -13,7 +13,7 @@ import {
   networkBadge,
   statusBadge,
 } from "../components/common";
-import { endsAt, num, parseTs, pnlClass, shortAddr, isUserStop, stopReason, ts, usd } from "../fmt";
+import { agoLabel, endsAt, num, pnlClass, shortAddr, isUserStop, stopReason, ts, usd } from "../fmt";
 import { useAsync, type AsyncState } from "../hooks";
 import type {
   ActivityEvent,
@@ -581,20 +581,6 @@ function AgentsTable({
   );
 }
 
-function agoLabel(iso: string | undefined | null, nowMs: number): string {
-  if (!iso) return "—";
-  const t = parseTs(iso).getTime();
-  if (Number.isNaN(t)) return "—";
-  const s = Math.max(0, Math.floor((nowMs - t) / 1000));
-  if (s < 5) return "just now";
-  if (s < 60) return `${s}s ago`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 48) return `${h}h ago`;
-  return `${Math.floor(h / 24)}d ago`;
-}
-
 function filterPositions(rows: BookPosition[], agentFilter: string): BookPosition[] {
   if (agentFilter === "all") return rows;
   if (agentFilter === "__unattributed__") return rows.filter((r) => !r.agent_name);
@@ -888,6 +874,14 @@ export function LivePanel() {
     navigate("/live", { replace: true, state: null });
   }, [location.state, navigate]);
 
+  // A blocked launch links here with `focus: "sidecar"`: land on the Start sidecar card.
+  const sidecarRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if ((location.state as { focus?: string } | null)?.focus !== "sidecar") return;
+    sidecarRef.current?.scrollIntoView({ block: "start" });
+    navigate("/live", { replace: true, state: null });
+  }, [location.state, navigate]);
+
   const [booksNet, setBooksNet] = useState<"mainnet" | "testnet">(() => {
     try {
       const v = localStorage.getItem(BOOKS_NET_KEY);
@@ -1102,7 +1096,7 @@ export function LivePanel() {
         agentsLoading={jobs.loading || live.loading}
       />
 
-      <h2>Sidecar</h2>
+      <h2 ref={sidecarRef}>Sidecar</h2>
       <SidecarControl onChange={reloadBooks} />
 
       <h2>Positions</h2>

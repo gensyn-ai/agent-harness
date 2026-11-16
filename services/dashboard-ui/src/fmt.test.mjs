@@ -1,7 +1,18 @@
 // Run with a non-UTC TZ (see `npm test`) so a naive string parsed as local would fail.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { byPnlDesc, isUserStop, parseTs, stopReason } from "./fmt.ts";
+import {
+  agoLabel,
+  byPnlDesc,
+  delphiMarketUrl,
+  errorCollapses,
+  estimateRows,
+  explorerAddressUrl,
+  isUserStop,
+  parseTs,
+  stopReason,
+  usdCost,
+} from "./fmt.ts";
 
 test("offset-less timestamps are read as UTC", () => {
   const utc = Date.UTC(2026, 9, 23, 17, 0, 0);
@@ -28,4 +39,75 @@ test("stopReason drops the prefix that repeats the stopped badge", () => {
   assert.equal(stopReason(null), null);
   assert.ok(isUserStop("stopped: user requested stop-all (orphaned after restart)"));
   assert.ok(!isUserStop("stopped: no cooperative stop handler on this job (marked stopped)"));
+});
+
+test("usdCost never shows a non-zero cost as zero", () => {
+  assert.equal(usdCost(0.000012), "$0.000012"); // usd(x, 4) gave "$0.0000" (#93)
+  assert.equal(usdCost(0.00004999), "$0.000050");
+  assert.equal(usdCost(0.00123), "$0.0012");
+  assert.equal(usdCost(0.0099), "$0.0099");
+  assert.equal(usdCost(0.01), "$0.0100");
+  assert.equal(usdCost(1.23456), "$1.2346");
+  assert.equal(usdCost(1e-15), "$0.000000000000"); // capped at 12 places
+  assert.equal(usdCost(0), "$0");
+  assert.equal(usdCost(null), "—");
+  assert.equal(usdCost(undefined), "—");
+});
+
+test("agoLabel counts back from now", () => {
+  const now = Date.UTC(2026, 10, 12, 12, 0, 0);
+  assert.equal(agoLabel("2026-11-12T11:59:58Z", now), "just now");
+  assert.equal(agoLabel("2026-11-12T11:40:00Z", now), "20m ago");
+  assert.equal(agoLabel("2026-11-12T10:00:00", now), "2h ago"); // offset-less = UTC
+  assert.equal(agoLabel("2026-11-09T12:00:00Z", now), "3d ago");
+  assert.equal(agoLabel(null, now), "—");
+});
+
+test("estimateRows names each outcome and pairs it with the market price", () => {
+  assert.deepEqual(estimateRows({ 1: 0.3, 0: 0.7 }, ["Yes", "No"], [0.62, 0.38]), [
+    { label: "Yes", estimate: 0.7, market: 0.62 },
+    { label: "No", estimate: 0.3, market: 0.38 },
+  ]);
+  // No snapshot for the market: fall back to the index, and no market price.
+  assert.deepEqual(estimateRows({ 0: 0.7, 2: 0.1 }), [
+    { label: "outcome 0", estimate: 0.7, market: null },
+    { label: "outcome 2", estimate: 0.1, market: null },
+  ]);
+  assert.deepEqual(estimateRows({ 0: "high", x: 0.5 }, ["Yes"]), []);
+  assert.deepEqual(estimateRows(null), []);
+  assert.deepEqual(estimateRows("0.7"), []);
+});
+
+test("market and explorer links follow the run's network", () => {
+  const addr = "0x" + "ab".repeat(20);
+  assert.equal(
+    explorerAddressUrl("testnet", addr),
+    `https://gensyn-testnet.explorer.alchemy.com/address/${addr}`,
+  );
+  assert.equal(
+    explorerAddressUrl("mainnet", addr),
+    `https://gensyn-mainnet.explorer.alchemy.com/address/${addr}`,
+  );
+  assert.equal(explorerAddressUrl("testnet", "0x1111"), null); // not an address
+  assert.equal(explorerAddressUrl(null, addr), null);
+  assert.equal(delphiMarketUrl("testnet", addr), `https://testnet.delphi.fyi/markets/${addr}`);
+  assert.equal(delphiMarketUrl("mainnet", addr), `https://delphi.fyi/markets/${addr}`);
+  assert.equal(delphiMarketUrl("testnet", addr, "https://x.test/m"), "https://x.test/m");
+  assert.equal(delphiMarketUrl(undefined, addr), null);
+});
+
+test("a sentence from the server is shown whole; raw output collapses", () => {
+  // The launch-blocked message from `_require_sidecar_up` (#90): about 190 characters.
+  const sidecarDown =
+    "The sidecar (chain connection) isn't running, so the agent can't reach the markets. " +
+    'Start it first on the Live page — "Start sidecar" under Sidecar (chain access) — then launch.';
+  assert.ok(sidecarDown.length > 140);
+  assert.ok(!errorCollapses(sidecarDown));
+  assert.ok(!errorCollapses("missing run id"));
+  assert.ok(errorCollapses(`DelphiError: 502 ${JSON.stringify({ error: { message: "x".repeat(150) } })}`));
+  assert.ok(errorCollapses("line one\nline two"));
+  assert.ok(errorCollapses("word ".repeat(100))); // 500 characters of prose still collapses
+  assert.ok(
+    errorCollapses(`${"TypeError: fetch failed ".repeat(6)} at connect (node:internal/net:12:34)`),
+  );
 });

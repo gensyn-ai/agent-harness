@@ -905,7 +905,7 @@
           "control"
         ],
         "summary": "List Library",
-        "description": "List saved configs in a directory (default: the UI library) with metadata.\n\nInvalid files are still listed (valid=False) so they can be deleted/fixed.",
+        "description": "List saved configs in a directory (default: the UI library) with metadata, most\nrecently run first. Configs that never ran follow, by name.\n\nInvalid files are still listed (valid=False) so they can be deleted/fixed.",
         "operationId": "list_library_api_configs_library_get",
         "parameters": [
           {
@@ -3972,6 +3972,17 @@
               }
             ],
             "title": "Config Hash"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
           },
           "valid": {
             "type": "boolean",
