@@ -102,6 +102,31 @@ export function byPnlDesc<T>(rows: T[], pnl: (r: T) => number | null | undefined
   return [...rows].sort((a, b) => (pnl(b) ?? -Infinity) - (pnl(a) ?? -Infinity));
 }
 
+const EXPLORERS: Record<string, string> = {
+  testnet: "https://gensyn-testnet.explorer.alchemy.com",
+  mainnet: "https://gensyn-mainnet.explorer.alchemy.com",
+};
+
+/** Block-explorer page for a contract or wallet address; null when either part is unknown. */
+export function explorerAddressUrl(
+  network: string | null | undefined,
+  address: string | null | undefined,
+): string | null {
+  const base = EXPLORERS[network ?? ""];
+  return base && /^0x[0-9a-fA-F]{40}$/.test(address ?? "") ? `${base}/address/${address}` : null;
+}
+
+/** The Delphi page for a market: the link the API gave, else the app's URL for the address. */
+export function delphiMarketUrl(
+  network: string | null | undefined,
+  address: string | null | undefined,
+  known?: string | null,
+): string | null {
+  if (known) return known;
+  if (!address || (network !== "testnet" && network !== "mainnet")) return null;
+  return `${network === "testnet" ? "https://testnet.delphi.fyi" : "https://delphi.fyi"}/markets/${address}`;
+}
+
 export const ERROR_PREVIEW_CHARS = 140; // raw output longer than this collapses to a preview
 const ERROR_SENTENCE_LIMIT = 400; // nothing longer than this is shown whole
 const RAW_ERROR = /[{}]|Traceback \(most recent|\bat \S.*:\d+:\d+/; // JSON, Python or JS stack trace

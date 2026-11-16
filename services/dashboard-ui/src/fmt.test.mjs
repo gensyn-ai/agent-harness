@@ -4,7 +4,9 @@ import { test } from "node:test";
 import {
   agoLabel,
   byPnlDesc,
+  delphiMarketUrl,
   errorCollapses,
+  explorerAddressUrl,
   isUserStop,
   parseTs,
   stopReason,
@@ -58,6 +60,24 @@ test("agoLabel counts back from now", () => {
   assert.equal(agoLabel("2026-11-12T10:00:00", now), "2h ago"); // offset-less = UTC
   assert.equal(agoLabel("2026-11-09T12:00:00Z", now), "3d ago");
   assert.equal(agoLabel(null, now), "—");
+});
+
+test("market and explorer links follow the run's network", () => {
+  const addr = "0x" + "ab".repeat(20);
+  assert.equal(
+    explorerAddressUrl("testnet", addr),
+    `https://gensyn-testnet.explorer.alchemy.com/address/${addr}`,
+  );
+  assert.equal(
+    explorerAddressUrl("mainnet", addr),
+    `https://gensyn-mainnet.explorer.alchemy.com/address/${addr}`,
+  );
+  assert.equal(explorerAddressUrl("testnet", "0x1111"), null); // not an address
+  assert.equal(explorerAddressUrl(null, addr), null);
+  assert.equal(delphiMarketUrl("testnet", addr), `https://testnet.delphi.fyi/markets/${addr}`);
+  assert.equal(delphiMarketUrl("mainnet", addr), `https://delphi.fyi/markets/${addr}`);
+  assert.equal(delphiMarketUrl("testnet", addr, "https://x.test/m"), "https://x.test/m");
+  assert.equal(delphiMarketUrl(undefined, addr), null);
 });
 
 test("a sentence from the server is shown whole; raw output collapses", () => {

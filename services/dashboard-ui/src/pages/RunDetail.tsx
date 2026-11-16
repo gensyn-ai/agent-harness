@@ -10,7 +10,9 @@ import { DuplicateLaunchModal, MainnetConfirmModal, launchFlash } from "../compo
 import { DELPHI_CATEGORIES, STEPS, runIsContinuous } from "./configure/form";
 import {
   clock,
+  delphiMarketUrl,
   endsAt,
+  explorerAddressUrl,
   num,
   pct,
   pnlClass,
@@ -398,7 +400,11 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
         evidence, sources and raw model output.
       </p>
       {traj.data.steps.map((s) => (
-        <StepRow key={s.step_id ?? s.step_idx} step={s} />
+        <StepRow
+          key={s.step_id ?? s.step_idx}
+          step={s}
+          network={typeof cfg?.network === "string" ? cfg.network : null}
+        />
       ))}
     </div>
   );
@@ -1066,14 +1072,24 @@ function hostOf(url: string | null | undefined): string {
   }
 }
 
-/** Hosts of the decided market's settlement data sources, from the step's own snapshot. */
-function marketSourceHosts(step: TrajStep, market: unknown): Set<string> {
-  const markets = (step.observation_json?.markets ?? []) as {
-    id?: string;
-    data_sources?: string[];
-  }[];
-  const m = markets.find((x) => String(x.id ?? "").toLowerCase() === String(market ?? "").toLowerCase());
-  return new Set((m?.data_sources ?? []).map(hostOf).filter(Boolean));
+interface MarketView {
+  id?: string;
+  question?: string;
+  market_url?: string | null;
+  outcomes?: string[];
+  implied_probabilities?: number[];
+  data_sources?: string[];
+}
+
+/** The decided market as the agent saw it, from the step's own snapshot. */
+function stepMarket(step: TrajStep, market: unknown): MarketView | undefined {
+  const markets = (step.observation_json?.markets ?? []) as MarketView[];
+  return markets.find((x) => String(x.id ?? "").toLowerCase() === String(market ?? "").toLowerCase());
+}
+
+/** Hosts of the decided market's settlement data sources. */
+function marketSourceHosts(view: MarketView | undefined): Set<string> {
+  return new Set((view?.data_sources ?? []).map(hostOf).filter(Boolean));
 }
 
 function EvidenceList({ items, officialHosts }: { items: EvidenceItem[]; officialHosts: Set<string> }) {
@@ -1106,7 +1122,7 @@ function EvidenceList({ items, officialHosts }: { items: EvidenceItem[]; officia
   );
 }
 
-function StepRow({ step }: { step: TrajStep }) {
+function StepRow({ step, network }: { step: TrajStep; network?: string | null }) {
   const [open, setOpen] = useState(false);
   const params: Record<string, unknown> = step.action_params_json ?? {};
   const result: Record<string, unknown> = step.action_result_json ?? {};
@@ -1126,7 +1142,11 @@ function StepRow({ step }: { step: TrajStep }) {
   const searchUnsupported = usage.web_search_unsupported === true;
   const evidence = Array.isArray(params.evidence) ? (params.evidence as EvidenceItem[]) : [];
   const dataUsed = Array.isArray(params.data_used) ? (params.data_used as EvidenceItem[]) : [];
-  const officialHosts = marketSourceHosts(step, params.market_address);
+  const view = stepMarket(step, params.market_address);
+  const officialHosts = marketSourceHosts(view);
+  const address = params.market_address ? String(params.market_address) : "";
+  const marketUrl = delphiMarketUrl(network, address, view?.market_url);
+  const explorerUrl = explorerAddressUrl(network, address);
   const checked = params.official_source_checked;
   const searches = Number(
     (usage.server_tool_use_details as Record<string, unknown> | undefined)?.web_search_requests ?? 0,
@@ -1164,10 +1184,41 @@ function StepRow({ step }: { step: TrajStep }) {
                 <dd>{JSON.stringify(estimates)}</dd>
               </>
             ) : null}
-            {params.market_address ? (
+            {address ? (
               <>
                 <dt>market</dt>
-                <dd>{String(params.market_address)}</dd>
+                <dd>
+                  {view?.question ? (
+                    <div>
+                      {marketUrl ? (
+                        <a href={marketUrl} target="_blank" rel="noreferrer" title="Open this market on Delphi">
+                          {view.question}
+                        </a>
+                      ) : (
+                        view.question
+                      )}
+                    </div>
+                  ) : marketUrl ? (
+                    <div>
+                      <a href={marketUrl} target="_blank" rel="noreferrer">
+                        open on Delphi
+                      </a>
+                    </div>
+                  ) : null}
+                  {explorerUrl ? (
+                    <a
+                      className="mono muted"
+                      href={explorerUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      title="Open the market contract on the block explorer"
+                    >
+                      {address}
+                    </a>
+                  ) : (
+                    <span className="mono muted">{address}</span>
+                  )}
+                </dd>
               </>
             ) : null}
             {params.outcome_idx != null ? (
