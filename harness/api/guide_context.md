@@ -57,8 +57,9 @@ Editing a config makes it a new config, so it shows "never" until it runs again.
 ### Run detail ("/runs/:id")
 Everything about a single run: the step-by-step **trajectory** (what the agent saw, what it
 decided, and why), the trades it placed, the performance **metrics**, and the **equity** and
-**calibration** charts. Open a trajectory step to see the market: its title links to the
-Delphi market and its address to the block explorer.
+**calibration** charts. Open a trajectory step to see the market (its title links to the
+Delphi market, its address to the block explorer) and **agent's odds**: the probability the
+agent gave each outcome, next to the market's price at that moment and the gap between them.
 Each step also shows the model cost the provider reported. Very small costs are shown in
 full (for example $0.000012), "$0" means the provider reported no charge, and "cost not
 reported" means the provider sent no cost (direct Anthropic or OpenAI keys).

@@ -6,6 +6,7 @@ import {
   byPnlDesc,
   delphiMarketUrl,
   errorCollapses,
+  estimateRows,
   explorerAddressUrl,
   isUserStop,
   parseTs,
@@ -60,6 +61,21 @@ test("agoLabel counts back from now", () => {
   assert.equal(agoLabel("2026-11-12T10:00:00", now), "2h ago"); // offset-less = UTC
   assert.equal(agoLabel("2026-11-09T12:00:00Z", now), "3d ago");
   assert.equal(agoLabel(null, now), "—");
+});
+
+test("estimateRows names each outcome and pairs it with the market price", () => {
+  assert.deepEqual(estimateRows({ 1: 0.3, 0: 0.7 }, ["Yes", "No"], [0.62, 0.38]), [
+    { label: "Yes", estimate: 0.7, market: 0.62 },
+    { label: "No", estimate: 0.3, market: 0.38 },
+  ]);
+  // No snapshot for the market: fall back to the index, and no market price.
+  assert.deepEqual(estimateRows({ 0: 0.7, 2: 0.1 }), [
+    { label: "outcome 0", estimate: 0.7, market: null },
+    { label: "outcome 2", estimate: 0.1, market: null },
+  ]);
+  assert.deepEqual(estimateRows({ 0: "high", x: 0.5 }, ["Yes"]), []);
+  assert.deepEqual(estimateRows(null), []);
+  assert.deepEqual(estimateRows("0.7"), []);
 });
 
 test("market and explorer links follow the run's network", () => {

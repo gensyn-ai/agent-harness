@@ -12,6 +12,7 @@ import {
   clock,
   delphiMarketUrl,
   endsAt,
+  estimateRows,
   explorerAddressUrl,
   num,
   pct,
@@ -1092,6 +1093,12 @@ function marketSourceHosts(view: MarketView | undefined): Set<string> {
   return new Set((view?.data_sources ?? []).map(hostOf).filter(Boolean));
 }
 
+/** A probability gap in percentage points: 0.08 -> "+8 pts". */
+function signedPoints(gap: number): string {
+  const pts = Math.round(gap * 100);
+  return `${pts > 0 ? "+" : ""}${pts} pts`;
+}
+
 function EvidenceList({ items, officialHosts }: { items: EvidenceItem[]; officialHosts: Set<string> }) {
   return (
     <ul style={{ margin: 0, paddingLeft: "1.2em" }}>
@@ -1128,7 +1135,6 @@ function StepRow({ step, network }: { step: TrajStep; network?: string | null })
   const result: Record<string, unknown> = step.action_result_json ?? {};
   const usage = step.llm_usage_json ?? {};
   const reasoning = typeof params.reasoning === "string" ? params.reasoning : "";
-  const estimates = params.estimates;
   const resultStatus = typeof result.status === "string" ? result.status : "";
   const resultReason =
     typeof result.reason === "string"
@@ -1144,9 +1150,12 @@ function StepRow({ step, network }: { step: TrajStep; network?: string | null })
   const dataUsed = Array.isArray(params.data_used) ? (params.data_used as EvidenceItem[]) : [];
   const view = stepMarket(step, params.market_address);
   const officialHosts = marketSourceHosts(view);
+  const estimates = estimateRows(params.estimates, view?.outcomes, view?.implied_probabilities);
   const address = params.market_address ? String(params.market_address) : "";
   const marketUrl = delphiMarketUrl(network, address, view?.market_url);
   const explorerUrl = explorerAddressUrl(network, address);
+  const outcomeIdx = typeof params.outcome_idx === "number" ? params.outcome_idx : null;
+  const outcomeName = outcomeIdx === null ? undefined : view?.outcomes?.[outcomeIdx];
   const checked = params.official_source_checked;
   const searches = Number(
     (usage.server_tool_use_details as Record<string, unknown> | undefined)?.web_search_requests ?? 0,
@@ -1178,12 +1187,6 @@ function StepRow({ step, network }: { step: TrajStep; network?: string | null })
       {open ? (
         <div className="step-body">
           <dl className="kv">
-            {estimates ? (
-              <>
-                <dt>estimates</dt>
-                <dd>{JSON.stringify(estimates)}</dd>
-              </>
-            ) : null}
             {address ? (
               <>
                 <dt>market</dt>
@@ -1224,7 +1227,46 @@ function StepRow({ step, network }: { step: TrajStep; network?: string | null })
             {params.outcome_idx != null ? (
               <>
                 <dt>outcome</dt>
-                <dd>{String(params.outcome_idx)}</dd>
+                <dd>
+                  {outcomeName ? (
+                    <>
+                      {outcomeName} <span className="muted">(outcome {String(params.outcome_idx)})</span>
+                    </>
+                  ) : (
+                    String(params.outcome_idx)
+                  )}
+                </dd>
+              </>
+            ) : null}
+            {estimates.length > 0 ? (
+              <>
+                <dt title="The probability the agent gave each outcome when it decided. Its edge is the gap to the market price.">
+                  agent's odds
+                </dt>
+                <dd>
+                  <table className="estimates">
+                    <thead>
+                      <tr>
+                        <th>outcome</th>
+                        <th className="num">agent</th>
+                        <th className="num">market</th>
+                        <th className="num">gap</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {estimates.map((e) => (
+                        <tr key={e.label} className={e.label === outcomeName ? "picked" : undefined}>
+                          <td>{e.label}</td>
+                          <td className="num">{pct(e.estimate)}</td>
+                          <td className="num">{pct(e.market)}</td>
+                          <td className={`num ${e.market === null ? "" : pnlClass(e.estimate - e.market)}`}>
+                            {e.market === null ? "—" : signedPoints(e.estimate - e.market)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </dd>
               </>
             ) : null}
             {params.size_usdc != null ? (

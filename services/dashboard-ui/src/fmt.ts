@@ -127,6 +127,32 @@ export function delphiMarketUrl(
   return `${network === "testnet" ? "https://testnet.delphi.fyi" : "https://delphi.fyi"}/markets/${address}`;
 }
 
+export interface EstimateRow {
+  label: string;
+  estimate: number;
+  market: number | null; // the market's implied probability when the agent decided
+}
+
+/**
+ * The agent's `estimates` ({"0": 0.7, "1": 0.3}: its own probability per outcome index) as
+ * rows with the outcome's name and the market price beside it. Entries that are not a
+ * number are dropped; an outcome with no known name is "outcome N".
+ */
+export function estimateRows(estimates: unknown, outcomes?: unknown, implied?: unknown): EstimateRow[] {
+  if (!estimates || typeof estimates !== "object") return [];
+  const names = Array.isArray(outcomes) ? outcomes : [];
+  const prices = Array.isArray(implied) ? implied : [];
+  return Object.entries(estimates as Record<string, unknown>)
+    .map(([k, v]) => ({ idx: Number(k), v }))
+    .filter((e): e is { idx: number; v: number } => Number.isInteger(e.idx) && typeof e.v === "number")
+    .sort((a, b) => a.idx - b.idx)
+    .map(({ idx, v }) => ({
+      label: typeof names[idx] === "string" && names[idx] ? names[idx] : `outcome ${idx}`,
+      estimate: v,
+      market: typeof prices[idx] === "number" ? prices[idx] : null,
+    }));
+}
+
 export const ERROR_PREVIEW_CHARS = 140; // raw output longer than this collapses to a preview
 const ERROR_SENTENCE_LIMIT = 400; // nothing longer than this is shown whole
 const RAW_ERROR = /[{}]|Traceback \(most recent|\bat \S.*:\d+:\d+/; // JSON, Python or JS stack trace

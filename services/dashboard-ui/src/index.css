@@ -1259,6 +1259,22 @@ label {
   white-space: pre-wrap;
   word-break: break-word;
 }
+/* The agent's probability per outcome beside the market price, inside a step. */
+table.estimates {
+  width: auto;
+  font-size: 13px;
+}
+table.estimates th,
+table.estimates td {
+  padding: 2px 18px 2px 0;
+  border-bottom: none;
+}
+table.estimates tr.picked td {
+  font-weight: 600;
+}
+table.estimates tbody tr:hover {
+  background: none;
+}
 pre.code {
   font-family: var(--font-body);
   font-size: 13px;
