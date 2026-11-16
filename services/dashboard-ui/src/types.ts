@@ -116,6 +116,8 @@ export interface TrajTrade {
   payout_usdc?: number | null;
   created_at?: string;
   error?: string | null;
+  /** The rationale the agent wrote for the decision that placed this trade. */
+  reasoning?: string | null;
 }
 
 export interface TrajStep {

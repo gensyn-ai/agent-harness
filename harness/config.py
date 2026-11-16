@@ -129,7 +129,9 @@ class MarketSelectionCfg(_Strict):
     # Case-insensitive substrings of market question. When non-empty, ONLY matching
     # markets are kept (still allowed from outside selected categories via a scan).
     keywords: list[str] = Field(default_factory=list)
-    order_by: Literal["liquidity", "created", "closes_soon"] = "liquidity"
+    # mixed (default) alternates most-liquid and soonest-closing markets so short-dated
+    # markets surface; liquidity / created / closes_soon rank by that one order only.
+    order_by: Literal["mixed", "liquidity", "created", "closes_soon"] = "mixed"
     # None = do not filter. True (default) = verifiable settlement only — daily
     # gold/BTC/price markets are verifiable; legacy non-verifiable markets are excluded.
     verifiable: bool | None = True
@@ -240,13 +242,17 @@ class MemoryCfg(_Strict):
     # Share of compared decisions that get a SECOND no-journal answer, measuring how often
     # two answers disagree from sampling randomness alone (the comparison's noise floor).
     shadow_noise_rate: float = Field(0.2, ge=0.0, le=1.0)
+    # Start this agent from another agent's journal (by agent name, default journal
+    # location under the same db dir). Copied once, only while this agent has no journal.
+    seed_from: str | None = None
 
 
 # Settings added after configs were already fingerprinted. Left out of the hash while at
 # their default so existing configs keep their identity (and their fleet history).
 _HASH_OMIT_IF_DEFAULT: dict[str, tuple[str, ...]] = {
-    "memory": ("reflection_web_search", "shadow_without_journal", "shadow_noise_rate"),
+    "memory": ("reflection_web_search", "shadow_without_journal", "shadow_noise_rate", "seed_from"),
     "model": ("max_spend_usd",),
+    "watch": ("position_review_seconds",),
 }
 
 
@@ -259,6 +265,8 @@ class WatchCfg(_Strict):
     poll_interval_seconds: int = Field(60, ge=1)         # how often to re-check prices
     price_move_points: float = Field(0.10, gt=0, le=1)   # absolute prob-point swing that wakes a run
     timer_seconds: int = Field(43200, ge=1)              # heartbeat re-eval (default 12h)
+    # While the agent holds a position, re-check it this often (null = off; #50).
+    position_review_seconds: int | None = Field(1800, ge=1)
     evaluate_on_start: bool = True                       # run once immediately on launch
     max_cycles: int | None = Field(24, ge=1)             # stop after N evaluations (None = forever)
     max_runtime_seconds: int | None = Field(43200, ge=1)  # wall-clock cap for the session

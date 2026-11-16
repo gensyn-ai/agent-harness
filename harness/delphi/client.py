@@ -1,3 +1,4 @@
+import logging
 import os
 from typing import Any, Protocol
 
@@ -10,6 +11,9 @@ The Python boundary to the TS sidecar.
 The rest of the harness reaches the chain ONLY through this module's
 `DelphiClientProtocol`. 
 """
+
+logger = logging.getLogger(__name__)
+
 
 # Errors
 class DelphiError(Exception):
@@ -212,6 +216,13 @@ def default_base_url() -> str:
     return f"http://127.0.0.1:{port}"
 
 
+class _Page(list):
+    """Parsed markets plus `raw_count`, the rows the API sent (skipped ones included),
+    so callers paginate on what the API returned rather than what parsed."""
+
+    raw_count = 0
+
+
 class HttpDelphiClient:
     """httpx client to the long-running sidecar."""
 
@@ -285,13 +296,25 @@ class HttpDelphiClient:
             params["limit"] = limit
         if skip is not None:
             params["skip"] = skip
-        # SDK accepts liquidity | created. closes_soon is harness-side only.
-        if order_by in ("liquidity", "created"):
+        # SDK ListMarketsParams.orderBy: liquidity | created | settles_at.
+        if order_by in ("liquidity", "created", "settles_at"):
             params["orderBy"] = order_by
         if with_prices:
             params["prices"] = "1"
         data = self._get("/markets", params)
-        return [Market.from_raw(m) for m in data.get("markets", [])]
+        if not isinstance(data, dict):
+            raise DelphiError("bad_response", f"/markets returned {type(data).__name__}, not an object")
+        # The SDK types `markets` as nullable. A malformed row is skipped rather than
+        # failing the whole page.
+        out = _Page()
+        rows = data.get("markets") or []
+        out.raw_count = len(rows)
+        for row in rows:
+            try:
+                out.append(Market.from_raw(row))
+            except (KeyError, TypeError, ValueError, AttributeError) as e:
+                logger.warning("skipping malformed /markets row: %s", e)
+        return out
 
     def get_market(self, market_id: str, *, with_prices: bool = True) -> Market:
         params = {"prices": "1"} if with_prices else None

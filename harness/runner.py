@@ -27,6 +27,7 @@ from harness.executor import (
     spot_price,
 )
 from harness.llm.base import Decision, LLMAuthError, LLMClient, LLMError, LLMRateLimitError
+from harness.reference_prices import describe, reference_price
 from harness.metrics import (
     mark_to_market,
     open_positions_from_trades,
@@ -66,6 +67,11 @@ MAINNET_WARN_USDC = 5.0
 # not spin for a whole evaluation. A fill clears the counter.
 MAX_CONSECUTIVE_REJECTIONS = 3
 
+# A buy decided on market data older than this is rejected, not placed: the next step
+# re-observes fresh prices. Long web-search reasoning is the usual way to get here (#27).
+# Sells are exempt: exiting must not be blocked by a slow model.
+MAX_DECISION_DATA_AGE_S = 900
+
 
 @dataclass
 class RunResult:
@@ -77,6 +83,7 @@ class RunResult:
     export_path: Optional[str] = None
     notes: list[str] = field(default_factory=list)
     error: Optional[str] = None
+    holds_positions: bool = False  # the watcher wakes a position review while this is true
 
 
 def _market_by_id(markets: list[Market], market_id: str) -> Optional[Market]:
@@ -324,6 +331,8 @@ def run(
 
             try:
                 out = reflection.reflect(config, client=client, llm=llm, repo=repo)
+                if out.seed_note:
+                    notes.append(out.seed_note)
                 if out.usage is not None:
                     repo.set_run_llm_usage(run_id, out.usage)
                     spent_usd += usage_cost(out.usage) or 0.0
@@ -431,6 +440,7 @@ def run(
                 buys_exhausted = (
                     config.risk.max_buys >= 0 and buys_done >= config.risk.max_buys
                 )
+                observed_at = datetime.now(timezone.utc)
                 markets = [] if buys_exhausted else scaffold.select_markets(client)
                 markets = [m for m in markets if _market_is_open(m)]
                 # Always observe markets the agent already holds, even if they fall outside
@@ -456,6 +466,14 @@ def run(
                 available_usdc = (
                     portfolio.cash if config.mode == "paper" else health.token
                 )
+                # The settlement instrument's current price, read fresh every step (#27).
+                # Markets with the same sources (e.g. many ZEC strikes) share one fetch.
+                by_sources = {tuple(m.data_sources): m for m in markets}
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    fetched = dict(zip(by_sources, pool.map(reference_price, by_sources.values())))
+                references = {m.id.lower(): fetched[tuple(m.data_sources)] for m in markets}
+                # Re-read every step so a fill earlier in this wake is in the next prompt.
+                entries, recent_trades = _trade_memory(repo, config, health.wallet_address)
                 observation = _build_observation(
                     config,
                     markets,
@@ -465,6 +483,10 @@ def run(
                     journal_text,
                     buys_done=buys_done,
                     sells_done=sells_done,
+                    observed_at=observed_at,
+                    references=references,
+                    entries=entries,
+                    recent_trades=recent_trades,
                 )
 
                 # THINK
@@ -535,6 +557,8 @@ def run(
                         [e.model_dump() for e in decision.evidence] if decision.evidence else None
                     ),
                     "official_source_checked": decision.official_source_checked,
+                    # What the harness actually showed the model for the chosen market.
+                    "data_used": _data_used(observation, decision.market_address),
                     "retried_parse": retried,
                     "first_parse_attempt_raw": first_parse_raw,
                 }
@@ -595,11 +619,22 @@ def run(
                     continue
 
                 market = _market_by_id(markets, decision.market_address or "")
+                data_age_s = (datetime.now(timezone.utc) - observed_at).total_seconds()
                 if market is None:
                     action_type = "hold"
                     action_result = {
                         "status": "rejected",
                         "reason": "model chose a market not in the observed set",
+                    }
+                elif decision.action == "buy" and data_age_s > MAX_DECISION_DATA_AGE_S:
+                    action_type = "hold"
+                    action_result = {
+                        "status": "rejected",
+                        "reason": (
+                            f"decision used market data fetched {int(data_age_s)}s ago "
+                            f"(limit {MAX_DECISION_DATA_AGE_S}s); not placed, re-observing"
+                        ),
+                        "policy_code": "stale_data",
                     }
                 elif decision.action == "sell":
                     held_shares = portfolio.position_shares(
@@ -925,7 +960,10 @@ def run(
             out = Path(config.logging.sqlite_path).parent / "exports" / f"{run_id}.jsonl"
             export_path = str(repo.export_jsonl(run_id, out))
 
-        return RunResult(run_id, status, config.mode, fills_done, final_pnl, export_path, notes)
+        return RunResult(
+            run_id, status, config.mode, fills_done, final_pnl, export_path, notes,
+            holds_positions=bool(portfolio.open_market_ids()),
+        )
     finally:
         if owns_client:
             client.close()
@@ -1010,6 +1048,64 @@ def _seed_live_portfolio(
         )
 
 
+RECENT_TRADES_SHOWN = 5
+_REASONING_CHARS = 400
+
+
+def _trade_memory(
+    repo: Repository, config: HarnessConfig, wallet_address: str
+) -> tuple[dict[tuple[str, int], dict[str, Any]], list[dict[str, Any]]]:
+    """The agent's own fills, fed back into the prompt (#49): its last few trades with
+    the reasoning it gave, and per held (market, outcome) when it last bought and why,
+    so a later step or wake can revisit that thesis (#50). Same scoping as the portfolio
+    seed. Best-effort: memory must never block a run."""
+    try:
+        trades = repo.get_agent_trades(
+            config.agent.name,
+            status="filled",
+            mode=config.mode,
+            network=config.network,
+            wallet_address=wallet_address if config.mode == "live" else None,
+        )
+        last_buy = {
+            (t.market_address.lower(), t.outcome_idx): t for t in trades if t.side == "buy"
+        }
+        recent = trades[-RECENT_TRADES_SHOWN:]
+        steps = repo.get_steps_by_ids(
+            [t.step_id for t in [*last_buy.values(), *recent] if t.step_id is not None]
+        )
+
+        def why(t: Any) -> Optional[str]:
+            step = steps.get(t.step_id) if t.step_id is not None else None
+            r = ((step.action_params_json or {}).get("reasoning") if step else None) or ""
+            return r[:_REASONING_CHARS] or None
+
+        entries = {
+            key: {
+                "last_bought_at": t.created_at.isoformat(timespec="seconds"),
+                "entry_reasoning": why(t),
+            }
+            for key, t in last_buy.items()
+        }
+        recent_rows = [
+            {
+                "at": t.created_at.isoformat(timespec="seconds"),
+                "side": t.side,
+                "market_address": t.market_address,
+                "question": t.market_question,
+                "outcome_idx": t.outcome_idx,
+                "usdc": round(t.fill_usdc or 0.0, 6),
+                "price": round(t.fill_usdc / t.shares, 4) if t.fill_usdc and t.shares else None,
+                "reasoning": why(t),
+            }
+            for t in recent
+        ]
+        return entries, recent_rows
+    except Exception as e:  # noqa: BLE001 — memory is auxiliary, never fatal
+        logger.warning("trade memory skipped for %s: %s: %s", config.agent.name, type(e).__name__, e)
+        return {}, []
+
+
 def _include_held_markets(
     client: DelphiClientProtocol,
     markets: list[Market],
@@ -1080,8 +1176,15 @@ def _build_observation(
     *,
     buys_done: int = 0,
     sells_done: int = 0,
+    observed_at: Optional[datetime] = None,
+    references: Optional[dict[str, dict[str, Any]]] = None,
+    entries: Optional[dict[tuple[str, int], dict[str, Any]]] = None,
+    recent_trades: Optional[list[dict[str, Any]]] = None,
 ) -> dict[str, Any]:
     risk_cfg = config.risk
+    entries = entries or {}
+    observed_at = observed_at or datetime.now(timezone.utc)
+    references = references or {}
     open_market_ids = portfolio.open_market_ids()
     buys_remaining = (
         None if risk_cfg.max_buys < 0 else max(0, risk_cfg.max_buys - buys_done)
@@ -1124,11 +1227,21 @@ def _build_observation(
             buy_block_reason = "max_position_per_market_usdc reached"
         elif available_usdc < risk.MIN_TRADE_USDC:
             buy_block_reason = "insufficient available USDC"
-        positions = [
-            {"outcome_idx": o, "shares": round(portfolio.position_shares(m.id, o), 8)}
-            for o in range(len(m.outcomes))
-            if portfolio.position_shares(m.id, o) > 0
-        ]
+        positions = []
+        for o in range(len(m.outcomes)):
+            shares = portfolio.position_shares(m.id, o)
+            if shares <= 0:
+                continue
+            cost = portfolio.position_cost(m.id, o)
+            positions.append(
+                {
+                    "outcome_idx": o,
+                    "shares": round(shares, 8),
+                    "cost_usdc": round(cost, 6),
+                    "avg_entry_price": round(cost / shares, 4),
+                    **entries.get((market_id, o), {}),
+                }
+            )
         market_views.append(
             {
                 "id": m.id,
@@ -1144,14 +1257,18 @@ def _build_observation(
                 "buy_allowed": buy_allowed,
                 "buy_block_reason": buy_block_reason,
                 "position_room_usdc": round(position_room, 6),
+                "prices_as_of": observed_at.isoformat(timespec="seconds"),
+                "reference_price": references.get(market_id, {"status": "missing"}),
             }
         )
     return {
         "mode": config.mode,
+        "observed_at": observed_at.isoformat(timespec="seconds"),
         "markets": market_views,
         "portfolio": portfolio.to_dict(),
         "budget_usdc": round(available_usdc, 6),
         "journal": journal,
+        "recent_trades": recent_trades or [],
         "web_search": config.model.web_search,  # gates the scaffold's web-search prompt block
         "trade_permissions": {
             "buys_done": buys_done,
@@ -1175,6 +1292,46 @@ def _build_observation(
             "edge_threshold": float(config.scaffold.params.get("edge_threshold", 0.08)),
         },
     }
+
+
+def _data_used(observation: dict[str, Any], market_address: Optional[str]) -> Optional[list[dict[str, Any]]]:
+    """The prices the harness fed the model for the chosen market, as evidence-shaped
+    items (claim / value / source_url / as_of), saved next to the model's own evidence."""
+    view = next(
+        (m for m in observation.get("markets", []) if m["id"].lower() == (market_address or "").lower()),
+        None,
+    )
+    if view is None:
+        return None
+    items: list[dict[str, Any]] = []
+    spot = view.get("spot_prices") or []
+    for i, name in enumerate(view.get("outcomes") or []):
+        if i < len(spot) and isinstance(spot[i], (int, float)):
+            items.append({
+                "claim": f'Delphi price, outcome {i} "{name}"',
+                "value": f"{spot[i]:.4f} USDC/share",
+                "source_url": view.get("market_url"),
+                "as_of": view.get("prices_as_of"),
+            })
+    ref = view.get("reference_price") or {"status": "missing"}
+    status = ref.get("status")
+    if status in ("ok", "stale"):
+        stale = f" (STALE, {int(ref.get('age_s') or 0) // 60} min old)" if status == "stale" else ""
+        items.append({
+            "claim": "reference price" + stale,
+            "value": describe(ref),
+            "source_url": ref.get("source"),
+            "as_of": ref.get("as_of"),
+        })
+    else:
+        why = ref.get("error") if status == "error" else "no priceable data source"
+        items.append({
+            "claim": "reference price",
+            "value": f"not available ({why})",
+            "source_url": ref.get("source"),
+            "as_of": None,
+        })
+    return items
 
 
 def _fill_caps_stop_reason(

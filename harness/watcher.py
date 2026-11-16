@@ -135,6 +135,8 @@ def _wake_key(reason: str, moved_id: Optional[str] = None) -> str:
         return f"price:{moved_id}"
     if "timer" in reason:
         return "timer"
+    if reason.startswith("position review"):
+        return "position_review"
     return reason[:80]
 
 
@@ -179,7 +181,8 @@ def watch(
     """Run the agent continuously until stopped (or `max_cycles` evaluations).
 
     Wakes an evaluation when a monitored market moves >= `watch.price_move_points`
-    or `watch.timer_seconds` elapses since the last evaluation. `run_fn`/`sleep`/
+    or `watch.timer_seconds` elapses since the last evaluation, or — while the last
+    evaluation left positions open — `watch.position_review_seconds` elapses. `run_fn`/`sleep`/
     `monotonic` are injectable for offline tests.
 
     `stop_event` (optional) makes the loop cooperatively interruptible from another
@@ -231,6 +234,10 @@ def watch(
             cycle_idx=cycle_idx,
         )
         results.append(result)
+        # A failed run (429, auth, crash) never computed holdings — keep the last
+        # known value so one transient error doesn't switch position reviews off.
+        if result.status != "failed":
+            state["holds_positions"] = getattr(result, "holds_positions", False)
         suffix = f" — {result.error}" if result.status != "completed" and result.error else ""
         _log(
             f"run {result.run_id} {result.status} "
@@ -321,8 +328,12 @@ def watch(
             anchor = last_eval if last_eval is not None else session_started
             elapsed = monotonic() - anchor
             timer = elapsed >= config.watch.timer_seconds
+            review_s = config.watch.position_review_seconds
+            review = bool(
+                state.get("holds_positions") and review_s is not None and elapsed >= review_s
+            )
 
-            if not (forced or moved_id or timer):
+            if not (forced or moved_id or timer or review):
                 continue
 
             reason = (
@@ -331,6 +342,8 @@ def watch(
                 else f"price move in {moved_id}"
                 if moved_id
                 else f"{int(elapsed)}s timer"
+                if timer
+                else f"position review after {int(elapsed)}s"
             )
             if not results:
                 _run_once(reason, moved_id=moved_id)  # still the first eval — fail fast

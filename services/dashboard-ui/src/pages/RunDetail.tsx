@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, errStr, runningJobFor } from "../api";
 import { ActionLine } from "../components/ActivityFeed";
@@ -8,7 +8,7 @@ import { Markdown } from "../components/Markdown";
 import { ErrorBox, Loading, StatCard, modeBadge, statusBadge } from "../components/common";
 import { DuplicateLaunchModal, MainnetConfirmModal, launchFlash } from "../components/LaunchModals";
 import { DELPHI_CATEGORIES, STEPS, runIsContinuous } from "./configure/form";
-import { clock, endsAt, num, pct, pnlClass, shortAddr, ts, usd } from "../fmt";
+import { clock, endsAt, num, pct, pnlClass, isUserStop, shortAddr, stopReason, ts, usd } from "../fmt";
 import { useAsync } from "../hooks";
 import type {
   ActivityEvent,
@@ -78,6 +78,15 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
         (run.status === "running" && j.label === run.agent_name)),
   );
   const canStop = run.status === "running" || Boolean(job);
+  // A per-agent stop leaves a fleet job running, so its status alone never says "stopping".
+  const agentStopping =
+    job?.status === "stopping" ||
+    (run.status === "running" && Boolean(job?.stopped_agents?.includes(run.agent_name)));
+  const userStop = isUserStop(run.error);
+  const stopNote = [run.stop_reason, userStop ? run.error : null]
+    .filter((t): t is string => Boolean(t))
+    .map((t) => stopReason(t) ?? t)
+    .join(" · ");
 
   async function stopAgent() {
     setStopErr(null);
@@ -187,7 +196,7 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
           {canStop ? (
             <button
               className="btn btn-danger"
-              disabled={stopping || job?.status === "stopping"}
+              disabled={stopping || agentStopping}
               title={
                 job
                   ? "Stop this agent after the current step finishes"
@@ -195,7 +204,7 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
               }
               onClick={() => void stopAgent()}
             >
-              {stopping || job?.status === "stopping" ? "Stopping…" : "Stop agent"}
+              {stopping || agentStopping ? "Stopping…" : "Stop agent"}
             </button>
           ) : null}
         </div>
@@ -224,8 +233,8 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
         />
       ) : null}
       {settleMsg ? <p className="muted" style={{ marginTop: 0 }}>{settleMsg}</p> : null}
-      {run.error ? <ErrorBox message={run.error} /> : null}
-      {run.stop_reason ? <p className="muted" style={{ marginTop: 0 }}>{run.stop_reason}</p> : null}
+      {run.error && !userStop ? <ErrorBox message={run.error} /> : null}
+      {stopNote ? <p className="muted" style={{ marginTop: 0 }}>{stopNote}</p> : null}
 
       <AgentConfigSummary run={run} />
 
@@ -367,12 +376,13 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
         {recordMetrics ? "This wake" : "Trajectory"} ({traj.data.steps.length}{" "}
         {traj.data.steps.length === 1 ? "step" : "steps"})
       </h2>
-      {recordMetrics ? (
-        <p className="subtitle">
-          Only the run you opened. A continuous agent starts a new run every wake, so this one
-          can be a couple of steps while the record above holds the rest.
-        </p>
-      ) : null}
+      <p className="subtitle">
+        {recordMetrics
+          ? "Only the run you opened. A continuous agent starts a new run every wake, so this one can be a couple of steps while the record above holds the rest. "
+          : null}
+        Each step shows the reasoning the agent wrote when it decided. Click a step for its
+        evidence, sources and raw model output.
+      </p>
       {traj.data.steps.map((s) => (
         <StepRow key={s.step_id ?? s.step_idx} step={s} />
       ))}
@@ -698,6 +708,20 @@ function ShadowSection({ agentName }: { agentName: string }) {
   );
 }
 
+/** The agent's rationale for one decision: three lines, click for the rest. */
+function Why({ text, className = "" }: { text: string; className?: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div
+      className={`why ${className}${open ? "" : " clamped"}`}
+      title={open ? undefined : "Click to read the full reasoning"}
+      onClick={() => setOpen((o) => !o)}
+    >
+      {text}
+    </div>
+  );
+}
+
 function DecisionLine({ ev }: { ev: ActivityEvent }) {
   return (
     <li className="ev">
@@ -709,7 +733,7 @@ function DecisionLine({ ev }: { ev: ActivityEvent }) {
           open →
         </Link>
       </div>
-      {ev.reasoning ? <div className="ev-why">{ev.reasoning}</div> : null}
+      {ev.reasoning ? <Why text={ev.reasoning} className="ev-why" /> : null}
     </li>
   );
 }
@@ -760,6 +784,7 @@ function strList(v: unknown): string[] {
 }
 
 function fmtOrderBy(v: unknown): string {
+  if (v === "mixed") return "mix of liquidity and closing soon";
   if (v === "created") return "most recent";
   if (v === "closes_soon") return "closing soon";
   if (v === "liquidity") return "high liquidity";
@@ -937,6 +962,7 @@ function TradesTable({ trades }: { trades: TrajTrade[] }) {
     <table>
       <thead>
         <tr>
+          <th>Time</th>
           <th>Market</th>
           <th>Outcome</th>
           <th className="num">Shares</th>
@@ -956,7 +982,9 @@ function TradesTable({ trades }: { trades: TrajTrade[] }) {
             realized = t.side === "sell" ? fill - payout : payout - fill;
           }
           return (
-            <tr key={t.trade_id ?? i}>
+            <Fragment key={t.trade_id ?? i}>
+            <tr className={t.reasoning ? "has-why" : undefined}>
+              <td className="muted">{ts(t.created_at)}</td>
               <td title={t.market_address}>{t.market_question || shortAddr(t.market_address)}</td>
               <td>{t.outcome_label ? `${t.outcome_idx} · ${t.outcome_label}` : t.outcome_idx}</td>
               <td className="num">{num(t.shares, 4)}</td>
@@ -993,6 +1021,14 @@ function TradesTable({ trades }: { trades: TrajTrade[] }) {
                 {realized === null ? "—" : usd(realized)}
               </td>
             </tr>
+            {t.reasoning ? (
+              <tr className="trade-why">
+                <td colSpan={8}>
+                  <Why text={t.reasoning} />
+                </td>
+              </tr>
+            ) : null}
+            </Fragment>
           );
         })}
       </tbody>
@@ -1026,6 +1062,36 @@ function marketSourceHosts(step: TrajStep, market: unknown): Set<string> {
   return new Set((m?.data_sources ?? []).map(hostOf).filter(Boolean));
 }
 
+function EvidenceList({ items, officialHosts }: { items: EvidenceItem[]; officialHosts: Set<string> }) {
+  return (
+    <ul style={{ margin: 0, paddingLeft: "1.2em" }}>
+      {items.map((e, i) => {
+        const host = hostOf(e.source_url);
+        return (
+          <li key={i}>
+            {e.claim}
+            {e.value ? <b> — {e.value}</b> : null}
+            {e.source_url ? (
+              <>
+                {" · "}
+                <a href={e.source_url} target="_blank" rel="noreferrer">
+                  {host || e.source_url}
+                </a>
+              </>
+            ) : null}
+            {e.as_of ? <span className="muted"> · as of {e.as_of}</span> : null}
+            {host && officialHosts.has(host) ? (
+              <span className="badge badge-ok" style={{ marginLeft: 6 }}>
+                official source
+              </span>
+            ) : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function StepRow({ step }: { step: TrajStep }) {
   const [open, setOpen] = useState(false);
   const params: Record<string, unknown> = step.action_params_json ?? {};
@@ -1045,6 +1111,7 @@ function StepRow({ step }: { step: TrajStep }) {
     : [];
   const searchUnsupported = usage.web_search_unsupported === true;
   const evidence = Array.isArray(params.evidence) ? (params.evidence as EvidenceItem[]) : [];
+  const dataUsed = Array.isArray(params.data_used) ? (params.data_used as EvidenceItem[]) : [];
   const officialHosts = marketSourceHosts(step, params.market_address);
   const checked = params.official_source_checked;
   const searches = Number(
@@ -1073,15 +1140,10 @@ function StepRow({ step }: { step: TrajStep }) {
         {step.latency_ms != null ? <span className="muted">{step.latency_ms} ms</span> : null}
         <span className="muted">{open ? "▾" : "▸"}</span>
       </div>
+      {reasoning ? <Why text={reasoning} className="step-why" /> : null}
       {open ? (
         <div className="step-body">
           <dl className="kv">
-            {reasoning ? (
-              <>
-                <dt>reasoning</dt>
-                <dd>{reasoning}</dd>
-              </>
-            ) : null}
             {estimates ? (
               <>
                 <dt>estimates</dt>
@@ -1118,35 +1180,19 @@ function StepRow({ step }: { step: TrajStep }) {
                 <dd>retried after unparseable output</dd>
               </>
             ) : null}
+            {dataUsed.length > 0 ? (
+              <>
+                <dt title="Prices the harness fetched and put in the prompt for this market">data given</dt>
+                <dd>
+                  <EvidenceList items={dataUsed} officialHosts={officialHosts} />
+                </dd>
+              </>
+            ) : null}
             {evidence.length > 0 ? (
               <>
                 <dt>evidence</dt>
                 <dd>
-                  <ul style={{ margin: 0, paddingLeft: "1.2em" }}>
-                    {evidence.map((e, i) => {
-                      const host = hostOf(e.source_url);
-                      return (
-                        <li key={i}>
-                          {e.claim}
-                          {e.value ? <b> — {e.value}</b> : null}
-                          {e.source_url ? (
-                            <>
-                              {" · "}
-                              <a href={e.source_url} target="_blank" rel="noreferrer">
-                                {host || e.source_url}
-                              </a>
-                            </>
-                          ) : null}
-                          {e.as_of ? <span className="muted"> · as of {e.as_of}</span> : null}
-                          {host && officialHosts.has(host) ? (
-                            <span className="badge badge-ok" style={{ marginLeft: 6 }}>
-                              official source
-                            </span>
-                          ) : null}
-                        </li>
-                      );
-                    })}
-                  </ul>
+                  <EvidenceList items={evidence} officialHosts={officialHosts} />
                 </dd>
               </>
             ) : null}

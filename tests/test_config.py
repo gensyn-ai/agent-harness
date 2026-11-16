@@ -242,7 +242,7 @@ def test_legacy_category_migrates_to_categories(tmp_path):
     ms = load_config(p).market_selection
     assert ms.categories == ["crypto"]
     assert ms.limit == 15
-    assert ms.order_by == "liquidity"
+    assert ms.order_by == "mixed"  # new default; liquidity stays selectable
     assert "category" not in ms.model_dump()
 
 

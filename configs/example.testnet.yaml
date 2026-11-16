@@ -27,7 +27,7 @@ market_selection:
   categories: []                           # empty = all; crypto|culture|economics|finance|miscellaneous|politics|sports|tech
                                            # (UI: Crypto/Web3, Culture, Economics, Finance, Miscellaneous, Politics, Sports, Tech)
   keywords: []                             # if set, ONLY question matches are shown (hard filter)
-  order_by: "liquidity"                    # liquidity | created | closes_soon
+  order_by: "mixed"                        # mixed | liquidity | created | closes_soon
   limit: 20                                # max markets shown to the agent per step
   market_ids: []                           # required non-empty when mode == "explicit"
 
@@ -66,6 +66,7 @@ watch:
   poll_interval_seconds: 60                # how often to re-check prices
   price_move_points: 0.10                  # abs spot-price swing that wakes a run (0.10 = 10 pts)
   timer_seconds: 43200                     # heartbeat re-eval regardless of price (default 12h)
+  position_review_seconds: 1800            # while holding, re-check positions this often (null = off)
   evaluate_on_start: true                  # run once immediately when the daemon starts
   max_cycles: 24                           # stop after N evaluations (null = forever; needs allow_indefinite)
   max_runtime_seconds: 43200               # wall-clock session cap (12h)

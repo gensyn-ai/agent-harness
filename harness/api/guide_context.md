@@ -126,7 +126,9 @@ decided, and why), the trades it placed, the performance **metrics**, and the **
     (`crypto`), Culture, Economics, Finance, Miscellaneous, Politics, Sports, Tech.
   - **keywords** — optional but strict; if set, ONLY markets whose question matches a keyword
     are shown (matches outside selected categories are still allowed).
-  - **order_by** — prioritize by high liquidity, most recently created, or closing soon.
+  - **order_by** — prioritize by a mix of liquidity and closing soon (default: alternates the
+    most liquid and the soonest-closing markets), high liquidity only, most recently created,
+    or closing soon only. Markets that close within 15 minutes are never shown.
   - **limit** — prompt breadth: how many markets the agent sees each decision after
     filtering and ranking. It is not a position/open-market limit.
   - Agents only see markets with verifiable settlement. This isn't a dashboard setting; a

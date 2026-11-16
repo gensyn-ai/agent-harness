@@ -155,9 +155,10 @@ class ActivityEvent(BaseModel):
     reason: Optional[str] = None           # why a rejected/failed action did not fill
 
     @classmethod
-    def from_step(cls, step: Any, run: Any, trade: Any = None) -> "ActivityEvent":
+    def from_step(cls, step: Any, run: Any, trade: Any = None, trim: bool = True) -> "ActivityEvent":
         """`trade` (the step's stored Trade row, if any) backfills the market and outcome
-        when the observation snapshot can't resolve them."""
+        when the observation snapshot can't resolve them. `trim=False` keeps the full
+        reasoning (the run page's decision log); the activity feed keeps it short."""
         p = step.action_params_json or {}
         r = step.action_result_json or {}
         reasoning = p.get("reasoning")
@@ -166,7 +167,7 @@ class ActivityEvent(BaseModel):
             market_question = market_question or trade.market_question
             outcome_label = outcome_label or trade.outcome_label
             market_url = market_url or trade.market_url
-        if isinstance(reasoning, str) and len(reasoning) > 160:
+        if trim and isinstance(reasoning, str) and len(reasoning) > 160:
             reasoning = reasoning[:159] + "…"
         idx = p.get("outcome_idx")
         if not isinstance(idx, int) and trade is not None:

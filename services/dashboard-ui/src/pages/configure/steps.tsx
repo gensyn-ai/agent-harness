@@ -224,7 +224,8 @@ export function MarketsStep({ f, set }: StepProps) {
           </select>
           <FieldHint>
             How candidates are ranked before the list is cut to "markets shown per decision". An
-            ordering, not a filter.
+            ordering, not a filter. The mix alternates the most liquid and the soonest-closing
+            markets, so short-dated markets are not crowded out.
           </FieldHint>
         </div>
         <div className="field">

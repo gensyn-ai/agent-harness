@@ -13,9 +13,10 @@ export const DELPHI_CATEGORIES = [
   { slug: "weather", label: "Weather" },
 ] as const;
 
-export type OrderBy = "liquidity" | "created" | "closes_soon";
+export type OrderBy = "mixed" | "liquidity" | "created" | "closes_soon";
 
 export const ORDER_LABEL: Record<OrderBy, string> = {
+  mixed: "Mix of liquidity and closing soon",
   liquidity: "High liquidity",
   created: "Most recent",
   closes_soon: "Closing soon",
@@ -88,7 +89,7 @@ export const DEFAULTS: FormState = {
   edgeThreshold: 0.03,
   categories: [],
   keywordsText: "",
-  orderBy: "liquidity",
+  orderBy: "mixed",
   limit: 20,
   maxTradeUsdc: 5,
   maxPosUsdc: 20,
@@ -224,8 +225,8 @@ export function formFromConfig(c: any): FormState {
     : [];
   const orderRaw = ms?.order_by;
   const orderBy: OrderBy =
-    orderRaw === "created" || orderRaw === "closes_soon" || orderRaw === "liquidity"
-      ? orderRaw
+    typeof orderRaw === "string" && Object.prototype.hasOwnProperty.call(ORDER_LABEL, orderRaw)
+      ? (orderRaw as OrderBy)
       : DEFAULTS.orderBy;
   return {
     name: c?.agent?.name ?? DEFAULTS.name,

@@ -1,5 +1,6 @@
 import re
 from abc import ABC, abstractmethod
+from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
 from pydantic import BaseModel
@@ -7,6 +8,7 @@ from pydantic import BaseModel
 from harness.config import HarnessConfig
 from harness.delphi.client import DelphiClientProtocol, Market
 from harness.llm.base import Decision, parse_decision
+from harness.reference_prices import describe
 
 """
 Scaffold ABC + archetype registry.
@@ -56,12 +58,44 @@ def sanitize_rules(text: Optional[str]) -> str:
     return out if len(out) <= _MAX_RULES_CHARS else out[:_MAX_RULES_CHARS].rstrip() + "…"
 
 
+DATA_FRESHNESS_GUIDANCE = (
+    "Market data below was fetched at {as_of} UTC; treat that as the current time. "
+    "Prices you remember from training are out of date: never estimate a current price, "
+    "rate, or score from memory. Each market shows reference_price, the latest value of the "
+    "instrument that decides the outcome, when the harness could read one. If it is missing, failed, or "
+    "STALE and the outcome depends on that figure, look it up with web search if you have it "
+    "(cite value, source, and as_of in evidence) or choose hold."
+)
+
+
+def _reference_line(ref: Optional[dict[str, Any]]) -> str:
+    """The market's reference_price line: value with source and age, or why there is none."""
+    ref = ref or {"status": "missing"}
+    status = ref.get("status")
+    if status in ("ok", "stale"):
+        age_min = int(ref.get("age_s") or 0) // 60
+        flag = f"STALE, {age_min} min old; do not treat as current" if status == "stale" else f"{age_min} min old"
+        return f"  reference_price: {describe(ref)} (as_of {ref.get('as_of')}, {flag}; source {ref.get('source')})"
+    if status == "error":
+        return (
+            f"  reference_price: UNAVAILABLE, fetching {ref.get('source')} failed "
+            f"({ref.get('error')}). You do not know the current value."
+        )
+    return (
+        "  reference_price: NONE. No data source the harness can price; if this market "
+        "depends on a current price, you do not know it."
+    )
+
+
 def render_market_lines(markets: list[dict[str, Any]]) -> str:
     """Human-readable market list: settlement terms, per-outcome implied/spot prices,
-    positions, and buy permissions."""
+    the settlement instrument's current reference price, positions, and buy permissions."""
     lines: list[str] = []
     if any(m.get("resolution_rules") or m.get("data_sources") for m in markets):
         lines.append(SETTLEMENT_GUIDANCE.rstrip())
+    as_of = next((m["prices_as_of"] for m in markets if m.get("prices_as_of")), None)
+    if as_of:
+        lines.append(DATA_FRESHNESS_GUIDANCE.format(as_of=as_of))
     for m in markets:
         lines.append(f"- market_address: {m['id']}")
         if m.get("question"):
@@ -87,9 +121,21 @@ def render_market_lines(markets: list[dict[str, Any]]) -> str:
             lines.append(
                 f'    outcome {i}: "{name}" — implied_prob={imp_s}, spot_price={sp_s} USDC/share'
             )
-        pos = m.get("position")
-        if pos:
-            lines.append(f"  your_position_shares: {pos}")
+        if m.get("prices_as_of"):
+            lines.append(f"  prices_as_of: {m['prices_as_of']} (Delphi)")
+        if "reference_price" in m:
+            lines.append(_reference_line(m["reference_price"]))
+        for pos in m.get("position") or []:
+            o = pos.get("outcome_idx")
+            name = outcomes[o] if isinstance(o, int) and o < len(outcomes) else o
+            line = f'  you hold: {pos.get("shares")} shares of outcome {o} ("{name}")'
+            if pos.get("avg_entry_price") is not None:
+                line += f', cost {pos.get("cost_usdc")} USDC, avg entry price {pos["avg_entry_price"]}'
+            if pos.get("last_bought_at"):
+                line += f', last bought {pos["last_bought_at"]}'
+            lines.append(line)
+            if pos.get("entry_reasoning"):
+                lines.append(f"    your reasoning when you bought: {pos['entry_reasoning']}")
         if m.get("buy_allowed") is False:
             lines.append(f"  BUY DISABLED: {m.get('buy_block_reason') or 'risk policy'}")
         elif m.get("position_room_usdc") is not None:
@@ -105,26 +151,45 @@ def render_journal_block(observation: dict[str, Any]) -> str:
     return f"Your trading journal (lessons from past settled bets — weigh these):\n{journal}\n\n"
 
 
+def render_recent_trades_block(observation: dict[str, Any]) -> str:
+    """The agent's own latest fills and why it made them, or '' when it has none (#49)."""
+    recent = observation.get("recent_trades") or []
+    if not recent:
+        return ""
+    lines = [
+        f"  - {t['at']} {t['side']} {t['usdc']} USDC of outcome {t['outcome_idx']} in "
+        f"{t.get('question') or t['market_address']} ({t['market_address']}) "
+        f"at price {t.get('price')}" + (f" — you said: {t['reasoning']}" if t.get("reasoning") else "")
+        for t in recent
+    ]
+    return (
+        "Your most recent trades (oldest first). These already happened; do not repeat "
+        "one unless something has changed since:\n" + "\n".join(lines) + "\n\n"
+    )
+
+
 def render_held_review_block(observation: dict[str, Any]) -> str:
     """Ask the model to give a one-line verdict on EACH currently-held position.
 
     The scaffolds emit a single decision per step — so without this the agent's other
     positions go uncommented even though they're in the prompt. Enumerating the held
     markets and requiring a short keep/exit note per position surfaces the agent's view
-    of the whole book. When exiting, the model should emit action=sell. Returns '' when
-    nothing is held.
+    of the whole book. When exiting, the model should emit action=sell. Leads with the
+    agent's recent trades; returns '' when it has neither trades nor holdings.
     """
+    recent = render_recent_trades_block(observation)
     held = [m for m in (observation.get("markets") or []) if m.get("position")]
     if not held:
-        return ""
+        return recent
     lines = [f"  - {m.get('question') or m['id']} ({m['id']})" for m in held]
-    return (
+    return recent + (
         "You currently hold these positions:\n"
         + "\n".join(lines)
         + "\n\nIn your \"reasoning\", give a one-line verdict on EACH held position above "
-        "(keep or exit, and why) before stating your single action. If odds have moved "
-        "against a held position (edge gone / thesis broken), prefer action=\"sell\" with "
-        "size_usdc covering the notional you want to exit (use a large size to exit fully). "
+        "(keep or exit, and why) before stating your single action. Check the reasoning you "
+        "gave when you bought (shown under each market) against what you see now. If that "
+        "thesis no longer holds, or odds have moved against a held position (edge gone), "
+        "prefer action=\"sell\" with size_usdc covering the notional you want to exit (use a large size to exit fully). "
         "Keep every note inside the reasoning string — still respond with ONLY the JSON "
         "object described above.\n\n"
     )
@@ -192,7 +257,8 @@ DECISION_JSON_CONTRACT = '''Respond with ONLY a single JSON object, no prose and
 
 Always include "estimates" for EACH outcome of the market you decide on, keyed by index.
 List up to 8 "evidence" items: the facts your estimate rests on, each with its source and
-time, so the call can be checked once the market settles. Use [] if you relied on none.'''
+time, so the call can be checked once the market settles. Include every price you used,
+including the market's reference_price and its as_of. Use [] if you relied on none.'''
 
 
 def render_web_search_block(observation: dict[str, Any]) -> str:
@@ -226,15 +292,16 @@ class Scaffold(ABC):
         self.params: dict[str, Any] = dict(config.scaffold.params)
 
     def select_markets(self, client: DelphiClientProtocol) -> list[Market]:
-        """Watchlist: explicit ids, or filtered/ranked open markets."""
-        from harness.market_selection import select_filter_markets
+        """Watchlist: explicit ids, or filtered/ranked open markets, minus any closing soon."""
+        from harness.market_selection import is_tradeable, select_filter_markets
 
         ms = self.config.market_selection
         if ms.mode == "explicit":
             markets = [client.get_market(mid, with_prices=True) for mid in ms.market_ids]
         else:
             markets = select_filter_markets(client, ms)
-        return [m for m in markets if (m.status or "open").lower() == "open"]
+        now = datetime.now(timezone.utc)
+        return [m for m in markets if is_tradeable(m, now)]
 
     @abstractmethod
     def build_prompt(self, observation: dict[str, Any]) -> Prompt: ...
