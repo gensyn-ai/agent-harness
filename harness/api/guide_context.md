@@ -58,6 +58,9 @@ Editing a config makes it a new config, so it shows "never" until it runs again.
 Everything about a single run: the step-by-step **trajectory** (what the agent saw, what it
 decided, and why), the trades it placed, the performance **metrics**, and the **equity** and
 **calibration** charts.
+Each step shows the model cost the provider reported. Very small costs are shown in
+full (for example $0.000012), "$0" means the provider reported no charge, and "cost not
+reported" means the provider sent no cost (direct Anthropic or OpenAI keys).
 
 ## Glossary (the words on screen)
 

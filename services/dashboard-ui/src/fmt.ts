@@ -6,6 +6,18 @@ export function usd(n: number | null | undefined, dp = 2): string {
   return `${sign}$${Math.abs(n).toFixed(dp)}`;
 }
 
+// A model cost. Costs under a cent keep two significant digits ($0.000012), because a
+// fixed four decimals shows a cheap call as $0.0000, which reads as free (#93). An exact
+// zero is "$0": the provider reported no charge.
+export function usdCost(n: number | null | undefined): string {
+  if (n === null || n === undefined) return "—";
+  const abs = Math.abs(n);
+  if (abs === 0) return "$0";
+  if (abs >= 0.01) return usd(n, 4);
+  const dp = Math.min(12, 1 - Math.floor(Math.log10(abs)));
+  return usd(n, dp);
+}
+
 export function pct(n: number | null | undefined, dp = 0): string {
   if (n === null || n === undefined) return "—";
   return `${(n * 100).toFixed(dp)}%`;

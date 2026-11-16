@@ -8,7 +8,19 @@ import { Markdown } from "../components/Markdown";
 import { ErrorBox, Loading, StatCard, modeBadge, statusBadge } from "../components/common";
 import { DuplicateLaunchModal, MainnetConfirmModal, launchFlash } from "../components/LaunchModals";
 import { DELPHI_CATEGORIES, STEPS, runIsContinuous } from "./configure/form";
-import { clock, endsAt, num, pct, pnlClass, isUserStop, shortAddr, stopReason, ts, usd } from "../fmt";
+import {
+  clock,
+  endsAt,
+  num,
+  pct,
+  pnlClass,
+  isUserStop,
+  shortAddr,
+  stopReason,
+  ts,
+  usd,
+  usdCost,
+} from "../fmt";
 import { useAsync } from "../hooks";
 import type {
   ActivityEvent,
@@ -268,7 +280,7 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
           />
           <StatCard
             label="Model spend"
-            value={shown.model_spend_usd == null ? "not reported" : usd(shown.model_spend_usd, 4)}
+            value={shown.model_spend_usd == null ? "not reported" : usdCost(shown.model_spend_usd)}
             small={shown.model_spend_usd == null}
             hint={
               shown.model_spend_usd == null
@@ -1137,7 +1149,7 @@ function StepRow({ step }: { step: TrajStep }) {
         ) : null}
         <span className="spacer" />
         <span className="muted" title="Model cost of this step's decision call, as reported by the provider">
-          {typeof usage.cost === "number" ? usd(usage.cost, 4) : "cost not reported"}
+          {typeof usage.cost === "number" ? usdCost(usage.cost) : "cost not reported"}
         </span>
         {step.latency_ms != null ? <span className="muted">{step.latency_ms} ms</span> : null}
         <span className="muted">{open ? "▾" : "▸"}</span>

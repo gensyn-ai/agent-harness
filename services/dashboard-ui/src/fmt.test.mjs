@@ -8,6 +8,7 @@ import {
   isUserStop,
   parseTs,
   stopReason,
+  usdCost,
 } from "./fmt.ts";
 
 test("offset-less timestamps are read as UTC", () => {
@@ -35,6 +36,19 @@ test("stopReason drops the prefix that repeats the stopped badge", () => {
   assert.equal(stopReason(null), null);
   assert.ok(isUserStop("stopped: user requested stop-all (orphaned after restart)"));
   assert.ok(!isUserStop("stopped: no cooperative stop handler on this job (marked stopped)"));
+});
+
+test("usdCost never shows a non-zero cost as zero", () => {
+  assert.equal(usdCost(0.000012), "$0.000012"); // usd(x, 4) gave "$0.0000" (#93)
+  assert.equal(usdCost(0.00004999), "$0.000050");
+  assert.equal(usdCost(0.00123), "$0.0012");
+  assert.equal(usdCost(0.0099), "$0.0099");
+  assert.equal(usdCost(0.01), "$0.0100");
+  assert.equal(usdCost(1.23456), "$1.2346");
+  assert.equal(usdCost(1e-15), "$0.000000000000"); // capped at 12 places
+  assert.equal(usdCost(0), "$0");
+  assert.equal(usdCost(null), "—");
+  assert.equal(usdCost(undefined), "—");
 });
 
 test("agoLabel counts back from now", () => {
