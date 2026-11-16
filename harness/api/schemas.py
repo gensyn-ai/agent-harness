@@ -556,6 +556,8 @@ class CredentialsRequest(BaseModel):
     mainnet_api_key: Optional[str] = None
     mainnet_wallet_key: Optional[str] = None
     openrouter_api_key: Optional[str] = None
+    anthropic_api_key: Optional[str] = None
+    openai_api_key: Optional[str] = None
     allow_mainnet: Optional[bool] = None   # tri-state: True->arm, False->disarm, None->unchanged
 
 
@@ -596,9 +598,10 @@ class GenerateWalletResult(BaseModel):
 
 
 class CredentialsTestRequest(BaseModel):
-    """Read-only "do these creds work?" check for one network. `api_key` is the value to test
-    (the one being typed, not yet saved); omit it to test whatever's already configured."""
-    network: str                         # "testnet" | "mainnet"
+    """Read-only "do these creds work?" check for one network or LLM provider. `api_key` is the
+    value to test (the one being typed, not yet saved); omit it to test whatever's already
+    configured."""
+    network: str                         # "testnet" | "mainnet" | "openrouter" | "anthropic" | "openai"
     api_key: Optional[str] = None
 
 

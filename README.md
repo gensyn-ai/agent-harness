@@ -41,7 +41,7 @@ For a paper run you need:
 - `OPENROUTER_API_KEY` — get one at <https://openrouter.ai>. This is the LLM the agent reasons with.
 - `OPENROUTER_MODEL` — which model to use. `.env.example` ships a working default
   (`deepseek/deepseek-v4-flash`); the config's `model_identifier: null` means the model is read from  this env var, so leave it unless you want to pin a different model.
-- `TESTNET_API_KEY` — to read testnet markets.
+- `TESTNET_API_KEY` — to read testnet markets. Get one at <https://delphi-api-access.gensyn.ai/>.
 - `TESTNET_WALLET_PRIVATE_KEY` — must be a validly-formatted key (`0x` + 64 hex) even in paper mode; it doesn't need funding. Generate a throwaway one: `echo 0x$(openssl rand -hex 32)`.
 
 (See the [Environment & secrets](#environment--secrets) table for what each process reads.)
@@ -160,6 +160,10 @@ tail -f data/watch.log                                                       # w
 It detaches into the background and logs to `data/watch.log` (PID in `data/watch.pid`); each wake is a normal, retrievable run (`harness trajectory <run_id>`). Use `--foreground` to run attached (for
 containers/systemd — a sample unit is in `deploy/harness-watch.service`) and `--max-cycles N` to stop
 after N evaluations. Prove it offline, deterministically, with no sidecar:
+
+```bash
+uv run pytest tests/test_watcher.py tests/test_daemon.py   # fake clock + mock sidecar, no network
+```
 
 ## Memory: learning from settled trades (optional)
 

@@ -18,6 +18,7 @@ PROVIDER_BASE_URLS = {
     "anthropic": "https://api.anthropic.com/v1/",
     "openai": "https://api.openai.com/v1",
 }
+PROVIDER_LABELS = {"openrouter": "OpenRouter", "anthropic": "Anthropic", "openai": "OpenAI"}
 
 # Retries for transient upstream failures (429/5xx/timeout).
 DEFAULT_MAX_RETRIES = 5
@@ -111,16 +112,35 @@ def check_openrouter_key(
     so it validates the key without spending tokens. Returns (status, detail) where status is
     "ok" | "invalid" | "unreachable"."""
     url = base_url.rstrip("/") + "/key"
+    return _probe_key(url, {"Authorization": f"Bearer {api_key}"}, "OpenRouter", timeout)
+
+
+def check_provider_key(provider: str, api_key: str, *, timeout: float = 8.0) -> tuple[str, str]:
+    """`check_openrouter_key` for any provider. A direct Anthropic/OpenAI key is checked by
+    listing models with it (`GET /models`), which needs a valid key but spends no tokens."""
+    if provider == "openrouter":
+        return check_openrouter_key(api_key, timeout=timeout)
+    url = PROVIDER_BASE_URLS[provider].rstrip("/") + "/models"
+    return _probe_key(url, _auth_headers(provider, api_key), PROVIDER_LABELS[provider], timeout)
+
+
+def _probe_key(url: str, headers: dict[str, str], label: str, timeout: float) -> tuple[str, str]:
     try:
-        resp = httpx.get(url, headers={"Authorization": f"Bearer {api_key}"}, timeout=timeout)
+        resp = httpx.get(url, headers=headers, timeout=timeout)
     except httpx.HTTPError as e:
-        # Couldn't reach OpenRouter — can't conclude the key is bad. Fail open upstream.
-        return ("unreachable", f"could not reach OpenRouter: {e}")
+        # Couldn't reach the provider — can't conclude the key is bad. Fail open upstream.
+        return ("unreachable", f"could not reach {label}: {e}")
     if resp.status_code in (401, 403):
-        return ("invalid", f"OpenRouter rejected the key ({resp.status_code})")
+        return ("invalid", f"{label} rejected the key ({resp.status_code})")
     if resp.status_code >= 400:
-        return ("unreachable", f"OpenRouter returned {resp.status_code}")
-    return ("ok", "OpenRouter accepted the key")
+        return ("unreachable", f"{label} returned {resp.status_code}")
+    return ("ok", f"{label} accepted the key")
+
+
+def _auth_headers(provider: str, key: str) -> dict[str, str]:
+    if provider == "anthropic":
+        return {"x-api-key": key, "anthropic-version": "2023-06-01"}
+    return {"Authorization": f"Bearer {key}"}
 
 
 def list_openrouter_models(*, base_url: str = OPENROUTER_BASE_URL, timeout: float = 8.0) -> list[str]:
@@ -138,11 +158,11 @@ def list_provider_models(provider: str, *, timeout: float = 8.0) -> list[str]:
     key = os.environ.get(PROVIDER_KEY_ENVS.get(provider, ""))
     if not key:
         return []
+    headers = _auth_headers(provider, key)
     if provider == "anthropic":
-        headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
         # Anthropic pages /models (default 20); 1000 is its max and covers the whole catalogue.
         return _list_models(PROVIDER_BASE_URLS[provider] + "models?limit=1000", headers, timeout)
-    return _list_models(PROVIDER_BASE_URLS[provider] + "/models", {"Authorization": f"Bearer {key}"}, timeout)
+    return _list_models(PROVIDER_BASE_URLS[provider] + "/models", headers, timeout)
 
 
 def _list_models(url: str, headers: dict[str, str], timeout: float) -> list[str]:

@@ -58,7 +58,7 @@ from harness.config import (
 )
 from harness.delphi import preflight
 from harness.delphi.client import DelphiError, HttpDelphiClient
-from harness.llm.openrouter_client import list_provider_models
+from harness.llm.openrouter_client import PROVIDER_KEY_ENVS, PROVIDER_LABELS, list_provider_models
 from harness.scaffolds import REGISTRY
 from harness.store.repository import Repository
 
@@ -1135,6 +1135,8 @@ def set_credentials(req: CredentialsRequest) -> CredentialsSaveResult:
             mainnet_api_key=req.mainnet_api_key,
             mainnet_wallet_key=req.mainnet_wallet_key,
             openrouter_api_key=req.openrouter_api_key,
+            anthropic_api_key=req.anthropic_api_key,
+            openai_api_key=req.openai_api_key,
             allow_mainnet=req.allow_mainnet,
         )
     except ValueError as e:
@@ -1184,23 +1186,21 @@ def generate_testnet_wallet() -> GenerateWalletResult:
 def test_credentials(req: CredentialsTestRequest) -> CredentialsTestResult:
     """Read-only "do these creds work?" probe for one target. For `testnet`/`mainnet`: authenticate
     the API key against the Delphi REST API (the programmatic form of FUNDING.md's
-    `curl -H X-API-Key .../markets`). For `openrouter`: authenticate the LLM key via OpenRouter's
-    `GET /key`. Tests the key the user is typing (`api_key`) if given, else whatever is already
-    configured. No secrets are persisted or echoed."""
+    `curl -H X-API-Key .../markets`). For `openrouter`/`anthropic`/`openai`: authenticate the LLM
+    key with a read-only call that spends no tokens. Tests the key the user is typing (`api_key`)
+    if given, else whatever is already configured. No secrets are persisted or echoed."""
     net = req.network.lower()
-    if net == "openrouter":
-        from harness.llm.openrouter_client import check_openrouter_key
+    if net in PROVIDER_KEY_ENVS:
+        from harness.llm.openrouter_client import check_provider_key
 
-        key = (req.api_key or "").strip() or os.environ.get("OPENROUTER_API_KEY")
+        key = (req.api_key or "").strip() or os.environ.get(PROVIDER_KEY_ENVS[net])
         if not key:
             return CredentialsTestResult(
-                network="openrouter", ok=False, status="not_configured",
-                detail="no OpenRouter API key to test",
+                network=net, ok=False, status="not_configured",
+                detail=f"no {PROVIDER_LABELS[net]} API key to test",
             )
-        status, detail = check_openrouter_key(key)
-        return CredentialsTestResult(
-            network="openrouter", ok=status == "ok", status=status, detail=detail
-        )
+        status, detail = check_provider_key(net, key)
+        return CredentialsTestResult(network=net, ok=status == "ok", status=status, detail=detail)
     if net not in ("testnet", "mainnet"):
         raise HTTPException(status_code=422, detail=f"unknown target: {req.network!r}")
     key = (req.api_key or "").strip() or preflight.api_key_for(net)

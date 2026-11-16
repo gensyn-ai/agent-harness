@@ -907,9 +907,9 @@ export interface paths {
          * Test Credentials
          * @description Read-only "do these creds work?" probe for one target. For `testnet`/`mainnet`: authenticate
          *     the API key against the Delphi REST API (the programmatic form of FUNDING.md's
-         *     `curl -H X-API-Key .../markets`). For `openrouter`: authenticate the LLM key via OpenRouter's
-         *     `GET /key`. Tests the key the user is typing (`api_key`) if given, else whatever is already
-         *     configured. No secrets are persisted or echoed.
+         *     `curl -H X-API-Key .../markets`). For `openrouter`/`anthropic`/`openai`: authenticate the LLM
+         *     key with a read-only call that spends no tokens. Tests the key the user is typing (`api_key`)
+         *     if given, else whatever is already configured. No secrets are persisted or echoed.
          */
         post: operations["test_credentials_api_credentials_test_post"];
         delete?: never;
@@ -1234,6 +1234,10 @@ export interface components {
             mainnet_wallet_key?: string | null;
             /** Openrouter Api Key */
             openrouter_api_key?: string | null;
+            /** Anthropic Api Key */
+            anthropic_api_key?: string | null;
+            /** Openai Api Key */
+            openai_api_key?: string | null;
             /** Allow Mainnet */
             allow_mainnet?: boolean | null;
         };
@@ -1267,8 +1271,9 @@ export interface components {
         };
         /**
          * CredentialsTestRequest
-         * @description Read-only "do these creds work?" check for one network. `api_key` is the value to test
-         *     (the one being typed, not yet saved); omit it to test whatever's already configured.
+         * @description Read-only "do these creds work?" check for one network or LLM provider. `api_key` is the
+         *     value to test (the one being typed, not yet saved); omit it to test whatever's already
+         *     configured.
          */
         CredentialsTestRequest: {
             /** Network */
