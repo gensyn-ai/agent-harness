@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ApiError, api } from "../api";
 import { ErrorBox, Loading, modeBadge, networkBadge } from "../components/common";
-import { shortHash } from "../fmt";
+import { agoLabel, shortHash, ts } from "../fmt";
 import { useAsync } from "../hooks";
 import type { LibraryListResponse, WatchStatus } from "../types";
 
@@ -105,9 +105,9 @@ export function Library() {
     <div>
       <h1>Library</h1>
       <p className="subtitle">
-        Saved agent configs. Select some to launch as a fleet — once in-process (Launch Fleet) or as
-        a detached background daemon (one-shot, or continuous with the checkbox). Edit them back in
-        the builder, or delete them.
+        Saved agent configs, most recently run first. Select some to launch as a fleet — once
+        in-process (Launch Fleet) or as a detached background daemon (one-shot, or continuous with
+        the checkbox). Edit them back in the builder, or delete them.
       </p>
 
       <div className="toolbar">
@@ -154,6 +154,9 @@ export function Library() {
               <th>Archetype</th>
               <th>Network</th>
               <th>Mode</th>
+              <th title="When a run last started with exactly this config. Editing a config resets it.">
+                Last run
+              </th>
               <th>Config</th>
               <th />
             </tr>
@@ -184,6 +187,9 @@ export function Library() {
                 <td className="muted">{c.archetype ?? "—"}</td>
                 <td>{c.network ? networkBadge(c.network) : "—"}</td>
                 <td>{c.mode ? modeBadge(c.mode) : "—"}</td>
+                <td className="muted" title={c.last_run_at ? ts(c.last_run_at) : undefined}>
+                  {c.last_run_at ? agoLabel(c.last_run_at, Date.now()) : "never"}
+                </td>
                 <td className="muted mono">{shortHash(c.config_hash, 10)}</td>
                 <td>
                   {c.valid ? (

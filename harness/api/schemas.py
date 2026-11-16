@@ -429,6 +429,9 @@ class LibraryConfig(BaseModel):
     mainnet_ack: Optional[bool] = None   # whether a mainnet live config is launch-ready
     model_identifier: Optional[str] = None
     config_hash: Optional[str] = None
+    # Start of the latest run with this exact config_hash; None = never run. An edited
+    # config has a new hash, so it reads as never run until it runs again.
+    last_run_at: Optional[str] = None
     valid: bool = True                   # False if the YAML no longer validates
     error: Optional[str] = None
 

@@ -222,6 +222,14 @@ class Repository:
         with Session(self.engine) as s:
             return s.exec(select(Run).where(Run.config_hash == config_hash).limit(1)).first()
 
+    def last_run_by_config(self) -> dict[str, datetime]:
+        """config_hash -> the start time of that config's most recent run, in one query."""
+        with Session(self.engine) as s:
+            rows = s.exec(
+                select(Run.config_hash, func.max(Run.started_at)).group_by(Run.config_hash)
+            ).all()
+        return {h: started for h, started in rows if h and started is not None}
+
     def trades_for_config(self, config_hash: str) -> list[Trade]:
         """Every trade belonging to runs of one config, oldest first."""
         with Session(self.engine) as s:

@@ -49,6 +49,21 @@ export function isUserStop(text: string | null | undefined): boolean {
   return /^stopped: user requested/.test(text ?? "");
 }
 
+// "2h ago" for a past time; "—" when there is none.
+export function agoLabel(iso: string | undefined | null, nowMs: number): string {
+  if (!iso) return "—";
+  const t = parseTs(iso).getTime();
+  if (Number.isNaN(t)) return "—";
+  const s = Math.max(0, Math.floor((nowMs - t) / 1000));
+  if (s < 5) return "just now";
+  if (s < 60) return `${s}s ago`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return `${h}h ago`;
+  return `${Math.floor(h / 24)}d ago`;
+}
+
 // Compact wall-clock time (HH:MM:SS) for the live activity feed.
 export function clock(s: string | null | undefined): string {
   if (!s) return "";

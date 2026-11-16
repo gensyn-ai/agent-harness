@@ -13,7 +13,7 @@ import {
   networkBadge,
   statusBadge,
 } from "../components/common";
-import { endsAt, num, parseTs, pnlClass, shortAddr, isUserStop, stopReason, ts, usd } from "../fmt";
+import { agoLabel, endsAt, num, pnlClass, shortAddr, isUserStop, stopReason, ts, usd } from "../fmt";
 import { useAsync, type AsyncState } from "../hooks";
 import type {
   ActivityEvent,
@@ -579,20 +579,6 @@ function AgentsTable({
       </tbody>
     </table>
   );
-}
-
-function agoLabel(iso: string | undefined | null, nowMs: number): string {
-  if (!iso) return "—";
-  const t = parseTs(iso).getTime();
-  if (Number.isNaN(t)) return "—";
-  const s = Math.max(0, Math.floor((nowMs - t) / 1000));
-  if (s < 5) return "just now";
-  if (s < 60) return `${s}s ago`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 48) return `${h}h ago`;
-  return `${Math.floor(h / 24)}d ago`;
 }
 
 function filterPositions(rows: BookPosition[], agentFilter: string): BookPosition[] {

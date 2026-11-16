@@ -60,6 +60,7 @@ from harness.delphi import preflight
 from harness.delphi.client import DelphiError, HttpDelphiClient
 from harness.llm.openrouter_client import list_provider_models
 from harness.scaffolds import REGISTRY
+from harness.store.models import iso_utc
 from harness.store.repository import Repository
 
 """
@@ -162,6 +163,17 @@ def _require_sidecar_up(settings: Settings) -> None:
             "the markets. Start it first on the Live page — \"Start sidecar\" under "
             "Sidecar (chain access) — then launch.",
         )
+
+
+def _last_runs(db_path: str) -> dict[str, datetime]:
+    """config_hash -> start of its latest run. Empty when the dashboard DB doesn't exist yet."""
+    if not Path(db_path).exists():
+        return {}
+    repo = Repository.from_sqlite(db_path)
+    try:
+        return repo.last_run_by_config()
+    finally:
+        repo.engine.dispose()
 
 
 def _active_agents(db_path: str) -> set[str]:
@@ -325,12 +337,14 @@ def save_config(
 def list_library(
     settings: Settings = Depends(get_settings), dir: str | None = None
 ) -> LibraryListResponse:
-    """List saved configs in a directory (default: the UI library) with metadata.
+    """List saved configs in a directory (default: the UI library) with metadata, most
+    recently run first. Configs that never ran follow, by name.
 
     Invalid files are still listed (valid=False) so they can be deleted/fixed.
     """
     d = Path(dir or settings.configs_dir)
     out: list[LibraryConfig] = []
+    last_runs = _last_runs(settings.db_path)
     if d.is_dir():
         for p in sorted(d.iterdir()):
             if p.suffix not in (".yaml", ".yml"):
@@ -345,11 +359,16 @@ def list_library(
                 item.mainnet_ack = cfg.mainnet_ack
                 item.model_identifier = cfg.model.model_identifier
                 item.config_hash = cfg.config_hash()
+                item.last_run_at = iso_utc(last_runs.get(item.config_hash))
             except Exception as e:  # noqa: BLE001 — a broken file should still be visible
                 item.valid = False
                 item.error = f"{type(e).__name__}: {e}"
             out.append(item)
-    return LibraryListResponse(dir=str(d), configs=out)
+    ran = sorted(
+        (c for c in out if c.last_run_at), key=lambda c: last_runs[c.config_hash], reverse=True
+    )
+    never = sorted((c for c in out if not c.last_run_at), key=lambda c: (c.name.casefold(), c.name))
+    return LibraryListResponse(dir=str(d), configs=ran + never)
 
 
 @router.get("/configs/library/item", response_model=LibraryConfigDetail)

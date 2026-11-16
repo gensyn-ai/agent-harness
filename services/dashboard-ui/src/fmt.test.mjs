@@ -1,7 +1,13 @@
 // Run with a non-UTC TZ (see `npm test`) so a naive string parsed as local would fail.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { byPnlDesc, isUserStop, parseTs, stopReason } from "./fmt.ts";
+import {
+  agoLabel,
+  byPnlDesc,
+  isUserStop,
+  parseTs,
+  stopReason,
+} from "./fmt.ts";
 
 test("offset-less timestamps are read as UTC", () => {
   const utc = Date.UTC(2026, 9, 23, 17, 0, 0);
@@ -28,4 +34,13 @@ test("stopReason drops the prefix that repeats the stopped badge", () => {
   assert.equal(stopReason(null), null);
   assert.ok(isUserStop("stopped: user requested stop-all (orphaned after restart)"));
   assert.ok(!isUserStop("stopped: no cooperative stop handler on this job (marked stopped)"));
+});
+
+test("agoLabel counts back from now", () => {
+  const now = Date.UTC(2026, 10, 12, 12, 0, 0);
+  assert.equal(agoLabel("2026-11-12T11:59:58Z", now), "just now");
+  assert.equal(agoLabel("2026-11-12T11:40:00Z", now), "20m ago");
+  assert.equal(agoLabel("2026-11-12T10:00:00", now), "2h ago"); // offset-less = UTC
+  assert.equal(agoLabel("2026-11-09T12:00:00Z", now), "3d ago");
+  assert.equal(agoLabel(null, now), "—");
 });

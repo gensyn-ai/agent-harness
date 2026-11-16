@@ -50,7 +50,9 @@ trading knobs, **validate** the config, optionally **save** it to your Library, 
 **launch** it — either as a one-shot **run** or as a **continuous** (watch) agent.
 
 ### Library ("/library")
-Your saved configurations. Open one to review it, relaunch it, or delete it.
+Your saved configurations. Open one to review it, relaunch it, or delete it. The list is
+ordered by **Last run**, most recent first; configs that never ran come last, by name.
+Editing a config makes it a new config, so it shows "never" until it runs again.
 
 ### Run detail ("/runs/:id")
 Everything about a single run: the step-by-step **trajectory** (what the agent saw, what it
