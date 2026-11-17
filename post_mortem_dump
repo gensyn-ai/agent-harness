@@ -13,7 +13,7 @@ Source of truth: `data/batch.db` (tables: runs, steps, trades, equity_snapshots,
 - **model_identifier**: `anthropic/claude-sonnet-5`
 - **network**: `mainnet`
 - **mode**: `paper`
-- **wallet_address**: `0x14c003e30E44EA1306B0E13B86C36feA43872956`
+- **wallet_address**: `**wallet_address**: `[REDACTED — agent wallet address]`
 - **config_hash**: `14f52715cc8483d207512a8a1697d7b634de55fd2754359a57f67c31b233c9ae`
 - **status**: `completed`
 - **started_at**: `2026-11-17 03:29:54.107992`
