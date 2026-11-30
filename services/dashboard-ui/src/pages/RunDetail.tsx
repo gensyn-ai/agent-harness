@@ -1135,6 +1135,7 @@ function StepRow({ step, network }: { step: TrajStep; network?: string | null })
   const result: Record<string, unknown> = step.action_result_json ?? {};
   const usage = step.llm_usage_json ?? {};
   // BYOK keys report OpenRouter's fee in `cost` and the provider's charge separately.
+  // Keep in step with usage_cost() in harness/metrics.py.
   const details = usage.cost_details as { upstream_inference_cost?: unknown } | undefined;
   const upstream = details?.upstream_inference_cost;
   const cost = typeof usage.cost === "number" ? usage.cost : undefined;
