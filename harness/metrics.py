@@ -44,7 +44,8 @@ class RunMetrics(BaseModel):
     n_agent_estimates: int      # of n_scored, how many used the agent's own estimate
     equity_curve: list[EquityPoint]
     calibration: list[CalibrationBin]
-    # Model spend as reported by the provider (OpenRouter's usage `cost`). None = no call
+    # Model spend as reported by the provider (OpenRouter's usage `cost`, plus the upstream
+    # charge on BYOK keys). None = no call
     # reported a cost (e.g. direct Anthropic/OpenAI keys), which is not the same as $0.
     model_spend_usd: Optional[float] = None
     model_calls_unreported: int = 0     # calls that returned no cost; not in model_spend_usd
@@ -52,10 +53,21 @@ class RunMetrics(BaseModel):
 
 # Pure helpers
 def usage_cost(usage: Optional[dict[str, Any]]) -> Optional[float]:
-    """The dollar cost a provider reported in a call's usage block, or None if it reported
-    none. OpenRouter returns `cost` on every completion; direct providers do not."""
-    v = (usage or {}).get("cost")
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    """The dollar cost of one call from its usage block, or None if the provider reported
+    none. OpenRouter returns `cost` on every completion; direct providers do not. With a
+    BYOK key OpenRouter reports only its own fee in `cost` (often 0) and the provider's
+    charge in `cost_details.upstream_inference_cost`, so the two are added."""
+    u = usage or {}
+
+    def num(v: Any) -> Optional[float]:
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+    cost = num(u.get("cost"))
+    details = u.get("cost_details")
+    upstream = num(details.get("upstream_inference_cost")) if isinstance(details, dict) else None
+    if upstream is not None and (u.get("is_byok") or not cost):
+        return (cost or 0.0) + upstream
+    return cost
 
 
 def llm_usages(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

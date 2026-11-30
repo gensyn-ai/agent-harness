@@ -156,3 +156,51 @@ def test_reflection_cost_counts_toward_the_run_and_its_cap(monkeypatch):
 
     assert llm.calls == []  # reflection alone already reached the cap
     assert compute_run_metrics(repo, result.run_id).model_spend_usd == pytest.approx(0.4)
+
+
+# BYOK (#99): OpenRouter reports its own fee in `cost` (0 here) and the provider's charge
+# in `cost_details.upstream_inference_cost`. Shape copied from the post-mortem run.
+BYOK_USAGE = {
+    "prompt_tokens": 100,
+    "completion_tokens": 10,
+    "total_tokens": 110,
+    "cost": 0,
+    "is_byok": True,
+    "cost_details": {
+        "upstream_inference_cost": 0.436044,
+        "upstream_inference_prompt_cost": 0.348784,
+        "upstream_inference_completions_cost": 0.05726,
+    },
+}
+
+
+def test_byok_cost_reads_the_upstream_charge():
+    from harness.metrics import usage_cost
+
+    assert usage_cost(BYOK_USAGE) == pytest.approx(0.436044)
+    # A BYOK fee on top of the upstream charge is added, not dropped.
+    assert usage_cost({**BYOK_USAGE, "cost": 0.02}) == pytest.approx(0.456044)
+    # Non-BYOK: `cost` already includes the upstream charge, so it is not counted twice.
+    non_byok = {"cost": 0.5, "is_byok": False, "cost_details": {"upstream_inference_cost": 0.5}}
+    assert usage_cost(non_byok) == pytest.approx(0.5)
+    assert usage_cost({"cost": 0.0123}) == pytest.approx(0.0123)
+    assert usage_cost({"total_tokens": 9}) is None
+
+
+def test_spend_cap_stops_a_byok_run():
+    cfg = _paper_config()
+    cfg.scaffold.params["max_steps"] = 10
+    cfg.model.max_spend_usd = 1.0
+    repo = Repository(make_engine(":memory:"))
+    llm = MockLLMClient(default=HOLD, usage=BYOK_USAGE)
+
+    result = runner.run(cfg, client=MockDelphiClient(), llm=llm, repo=repo)
+
+    # 0.436 * 2 < 1.0, the third call reaches 1.308, and the loop stops before a fourth.
+    assert len(llm.calls) == 3
+    assert repo.get_trajectory(result.run_id)["run"]["stop_reason"].startswith(
+        "stopped: spend cap reached"
+    )
+    m = compute_run_metrics(repo, result.run_id)
+    assert m.model_spend_usd == pytest.approx(3 * 0.436044)
+    assert m.model_calls_unreported == 0
