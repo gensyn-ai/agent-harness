@@ -104,7 +104,7 @@ export function byPnlDesc<T>(rows: T[], pnl: (r: T) => number | null | undefined
 
 const EXPLORERS: Record<string, string> = {
   testnet: "https://gensyn-testnet.explorer.alchemy.com",
-  mainnet: "https://gensyn-mainnet.explorer.alchemy.com",
+  mainnet: "https://explorer-gensyn-mainnet.t.conduit.xyz",
 };
 
 /** Block-explorer page for a contract or wallet address; null when either part is unknown. */

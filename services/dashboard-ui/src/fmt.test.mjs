@@ -86,7 +86,7 @@ test("market and explorer links follow the run's network", () => {
   );
   assert.equal(
     explorerAddressUrl("mainnet", addr),
-    `https://gensyn-mainnet.explorer.alchemy.com/address/${addr}`,
+    `https://explorer-gensyn-mainnet.t.conduit.xyz/address/${addr}`,
   );
   assert.equal(explorerAddressUrl("testnet", "0x1111"), null); // not an address
   assert.equal(explorerAddressUrl(null, addr), null);
