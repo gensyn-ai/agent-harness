@@ -157,7 +157,7 @@ export const api = {
       body: JSON.stringify({ market_address: marketAddress, outcome_indices: outcomeIndices }),
     }),
   archetypes: () => http<ArchetypesResponse>("/archetypes"),
-  models: (provider = "openrouter") => http<string[]>(`/models${qs({ provider })}`),
+  models: () => http<string[]>("/models"),
   getArchetype: (name: string) =>
     http<PromptArchetype>(`/archetypes/${encodeURIComponent(name)}`),
   saveArchetype: (body: PromptArchetypeInput) =>

@@ -559,8 +559,6 @@ class CredentialsRequest(BaseModel):
     mainnet_api_key: Optional[str] = None
     mainnet_wallet_key: Optional[str] = None
     openrouter_api_key: Optional[str] = None
-    anthropic_api_key: Optional[str] = None
-    openai_api_key: Optional[str] = None
     allow_mainnet: Optional[bool] = None   # tri-state: True->arm, False->disarm, None->unchanged
 
 
@@ -570,14 +568,12 @@ class CredentialsStatus(BaseModel):
     mainnet_configured: bool
     openrouter_configured: bool
     mainnet_allowed: bool
-    anthropic_configured: bool = False
-    openai_configured: bool = False
 
 
 class CredentialSetting(BaseModel):
     """One row of the Credentials page. For secrets `value` is masked (last 4 chars at most);
     the full secret is never sent to the browser."""
-    name: str                            # the env var name, e.g. "ANTHROPIC_API_KEY"
+    name: str                            # the env var name, e.g. "OPENROUTER_API_KEY"
     group: str
     label: str
     kind: str                            # secret | wallet_key | address | url | network | flag | text
@@ -604,7 +600,7 @@ class CredentialsTestRequest(BaseModel):
     """Read-only "do these creds work?" check for one network or LLM provider. `api_key` is the
     value to test (the one being typed, not yet saved); omit it to test whatever's already
     configured."""
-    network: str                         # "testnet" | "mainnet" | "openrouter" | "anthropic" | "openai"
+    network: str                         # "testnet" | "mainnet" | "openrouter"
     api_key: Optional[str] = None
 
 

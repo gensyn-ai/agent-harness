@@ -38,13 +38,13 @@ def _row(rows, name):
 
 
 def test_secrets_are_masked_to_last_four(isolate):
-    credentials.save_settings({"ANTHROPIC_API_KEY": SECRET, "TESTNET_WALLET_PRIVATE_KEY": WALLET,
+    credentials.save_settings({"OPENROUTER_API_KEY": SECRET, "TESTNET_WALLET_PRIVATE_KEY": WALLET,
                                "TESTNET_WALLET_ADDRESS": "0x" + "12" * 20})
     rows = credentials.list_settings()
-    assert _row(rows, "ANTHROPIC_API_KEY")["value"] == "••••wxyz"
+    assert _row(rows, "OPENROUTER_API_KEY")["value"] == "••••wxyz"
     assert _row(rows, "TESTNET_WALLET_PRIVATE_KEY")["value"] == "••••abab"
     assert _row(rows, "TESTNET_WALLET_ADDRESS")["value"] == "0x" + "12" * 20  # not a secret
-    assert _row(rows, "OPENAI_API_KEY")["set"] is False and _row(rows, "OPENAI_API_KEY")["value"] is None
+    assert _row(rows, "MAINNET_API_KEY")["set"] is False and _row(rows, "MAINNET_API_KEY")["value"] is None
     assert SECRET not in json.dumps(rows) and WALLET not in json.dumps(rows)
 
 
@@ -53,15 +53,15 @@ def test_short_secret_shows_no_characters():
 
 
 def test_empty_field_does_not_wipe(isolate):
-    credentials.save_settings({"OPENAI_API_KEY": SECRET})
-    credentials.save_settings({"OPENAI_API_KEY": "", "ANTHROPIC_API_KEY": None, "OPENROUTER_MODEL": "  "})
-    assert credentials.read_store()["OPENAI_API_KEY"] == SECRET
+    credentials.save_settings({"OPENROUTER_API_KEY": SECRET})
+    credentials.save_settings({"OPENROUTER_API_KEY": "", "TESTNET_API_KEY": None, "OPENROUTER_MODEL": "  "})
+    assert credentials.read_store()["OPENROUTER_API_KEY"] == SECRET
     assert oct(stat.S_IMODE(isolate.stat().st_mode)) == oct(0o600)
 
 
 def test_bad_field_rejects_whole_save(isolate):
     with pytest.raises(ValueError) as e:
-        credentials.save_settings({"OPENAI_API_KEY": SECRET, "TESTNET_WALLET_ADDRESS": "nope"})
+        credentials.save_settings({"OPENROUTER_API_KEY": SECRET, "TESTNET_WALLET_ADDRESS": "nope"})
     assert "nope" not in str(e.value)
     assert credentials.read_store() == {}
     with pytest.raises(ValueError):
@@ -76,13 +76,13 @@ def test_env_override_flagged(isolate, monkeypatch):
 
 def test_api_round_trip_never_echoes_secret(tmp_path):
     c = _client(tmp_path)
-    r = c.post("/api/credentials/settings", json={"values": {"ANTHROPIC_API_KEY": SECRET}})
+    r = c.post("/api/credentials/settings", json={"values": {"OPENROUTER_API_KEY": SECRET}})
     assert r.status_code == 200 and SECRET not in r.text
-    r = c.post("/api/credentials/settings", json={"values": {"ANTHROPIC_API_KEY": ""}})
-    assert _row(r.json(), "ANTHROPIC_API_KEY")["set"] is True
+    r = c.post("/api/credentials/settings", json={"values": {"OPENROUTER_API_KEY": ""}})
+    assert _row(r.json(), "OPENROUTER_API_KEY")["set"] is True
     r = c.get("/api/credentials/settings")
-    assert SECRET not in r.text and _row(r.json(), "ANTHROPIC_API_KEY")["value"] == "••••wxyz"
-    assert c.get("/api/credentials/status").json()["anthropic_configured"] is True
+    assert SECRET not in r.text and _row(r.json(), "OPENROUTER_API_KEY")["value"] == "••••wxyz"
+    assert c.get("/api/credentials/status").json()["openrouter_configured"] is True
 
 
 def test_api_validation_error_is_422_without_value(tmp_path):

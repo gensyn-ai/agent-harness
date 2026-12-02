@@ -62,7 +62,7 @@ Delphi market, its address to the block explorer) and **agent's odds**: the prob
 agent gave each outcome, next to the market's price at that moment and the gap between them.
 Each step also shows the model cost the provider reported. Very small costs are shown in
 full (for example $0.000012), "$0" means the provider reported no charge, and "cost not
-reported" means the provider sent no cost (direct Anthropic or OpenAI keys).
+reported" means the provider sent no cost for that step.
 
 ## Glossary (the words on screen)
 

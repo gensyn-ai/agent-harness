@@ -45,8 +45,7 @@ class RunMetrics(BaseModel):
     equity_curve: list[EquityPoint]
     calibration: list[CalibrationBin]
     # Model spend as reported by the provider (OpenRouter's usage `cost`, plus the upstream
-    # charge on BYOK keys). None = no call
-    # reported a cost (e.g. direct Anthropic/OpenAI keys), which is not the same as $0.
+    # charge on BYOK keys). None = no call reported a cost, which is not the same as $0.
     model_spend_usd: Optional[float] = None
     model_calls_unreported: int = 0     # calls that returned no cost; not in model_spend_usd
 

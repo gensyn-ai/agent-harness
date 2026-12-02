@@ -4,7 +4,6 @@ import sys
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Literal
 
 import yaml
 from fastapi import APIRouter, Depends, HTTPException
@@ -58,7 +57,7 @@ from harness.config import (
 )
 from harness.delphi import preflight
 from harness.delphi.client import DelphiError, HttpDelphiClient
-from harness.llm.openrouter_client import PROVIDER_KEY_ENVS, PROVIDER_LABELS, list_provider_models
+from harness.llm.openrouter_client import list_openrouter_models
 from harness.scaffolds import REGISTRY
 from harness.store.models import iso_utc
 from harness.store.repository import Repository
@@ -226,11 +225,10 @@ def archetypes() -> ArchetypesResponse:
 
 
 @router.get("/models", response_model=list[str])
-def models(provider: Literal["openrouter", "anthropic", "openai"] = "openrouter") -> list[str]:
-    """Model ids for the config-form model picker (OpenRouter by default; Anthropic/OpenAI via
-    the configured key, server-side). [] if unreachable or no key, and the form falls back to a
-    free-text id."""
-    return list_provider_models(provider)
+def models() -> list[str]:
+    """OpenRouter model ids for the config-form model picker. [] if unreachable, and the form
+    falls back to a free-text id."""
+    return list_openrouter_models()
 
 
 @router.get("/archetypes/{name}", response_model=PromptArchetypeResponse)
@@ -1160,8 +1158,6 @@ def set_credentials(req: CredentialsRequest) -> CredentialsSaveResult:
             mainnet_api_key=req.mainnet_api_key,
             mainnet_wallet_key=req.mainnet_wallet_key,
             openrouter_api_key=req.openrouter_api_key,
-            anthropic_api_key=req.anthropic_api_key,
-            openai_api_key=req.openai_api_key,
             allow_mainnet=req.allow_mainnet,
         )
     except ValueError as e:
@@ -1211,20 +1207,20 @@ def generate_testnet_wallet() -> GenerateWalletResult:
 def test_credentials(req: CredentialsTestRequest) -> CredentialsTestResult:
     """Read-only "do these creds work?" probe for one target. For `testnet`/`mainnet`: authenticate
     the API key against the Delphi REST API (the programmatic form of FUNDING.md's
-    `curl -H X-API-Key .../markets`). For `openrouter`/`anthropic`/`openai`: authenticate the LLM
+    `curl -H X-API-Key .../markets`). For `openrouter`: authenticate the LLM
     key with a read-only call that spends no tokens. Tests the key the user is typing (`api_key`)
     if given, else whatever is already configured. No secrets are persisted or echoed."""
     net = req.network.lower()
-    if net in PROVIDER_KEY_ENVS:
-        from harness.llm.openrouter_client import check_provider_key
+    if net == "openrouter":
+        from harness.llm.openrouter_client import check_openrouter_key
 
-        key = (req.api_key or "").strip() or os.environ.get(PROVIDER_KEY_ENVS[net])
+        key = (req.api_key or "").strip() or os.environ.get("OPENROUTER_API_KEY")
         if not key:
             return CredentialsTestResult(
                 network=net, ok=False, status="not_configured",
-                detail=f"no {PROVIDER_LABELS[net]} API key to test",
+                detail="no OpenRouter API key to test",
             )
-        status, detail = check_provider_key(net, key)
+        status, detail = check_openrouter_key(key)
         return CredentialsTestResult(network=net, ok=status == "ok", status=status, detail=detail)
     if net not in ("testnet", "mainnet"):
         raise HTTPException(status_code=422, detail=f"unknown target: {req.network!r}")

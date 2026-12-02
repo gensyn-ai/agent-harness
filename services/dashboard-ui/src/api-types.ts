@@ -347,9 +347,8 @@ export interface paths {
         };
         /**
          * Models
-         * @description Model ids for the config-form model picker (OpenRouter by default; Anthropic/OpenAI via
-         *     the configured key, server-side). [] if unreachable or no key, and the form falls back to a
-         *     free-text id.
+         * @description OpenRouter model ids for the config-form model picker. [] if unreachable, and the form
+         *     falls back to a free-text id.
          */
         get: operations["models_api_models_get"];
         put?: never;
@@ -908,7 +907,7 @@ export interface paths {
          * Test Credentials
          * @description Read-only "do these creds work?" probe for one target. For `testnet`/`mainnet`: authenticate
          *     the API key against the Delphi REST API (the programmatic form of FUNDING.md's
-         *     `curl -H X-API-Key .../markets`). For `openrouter`/`anthropic`/`openai`: authenticate the LLM
+         *     `curl -H X-API-Key .../markets`). For `openrouter`: authenticate the LLM
          *     key with a read-only call that spends no tokens. Tests the key the user is typing (`api_key`)
          *     if given, else whatever is already configured. No secrets are persisted or echoed.
          */
@@ -1235,10 +1234,6 @@ export interface components {
             mainnet_wallet_key?: string | null;
             /** Openrouter Api Key */
             openrouter_api_key?: string | null;
-            /** Anthropic Api Key */
-            anthropic_api_key?: string | null;
-            /** Openai Api Key */
-            openai_api_key?: string | null;
             /** Allow Mainnet */
             allow_mainnet?: boolean | null;
         };
@@ -1259,16 +1254,6 @@ export interface components {
             openrouter_configured: boolean;
             /** Mainnet Allowed */
             mainnet_allowed: boolean;
-            /**
-             * Anthropic Configured
-             * @default false
-             */
-            anthropic_configured: boolean;
-            /**
-             * Openai Configured
-             * @default false
-             */
-            openai_configured: boolean;
         };
         /**
          * CredentialsTestRequest
@@ -2544,9 +2529,7 @@ export interface operations {
     };
     models_api_models_get: {
         parameters: {
-            query?: {
-                provider?: "openrouter" | "anthropic" | "openai";
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -2560,15 +2543,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": string[];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
