@@ -52,7 +52,7 @@ def test_spend_sums_steps_shadows_and_run_calls_and_counts_missing_cost():
 
 
 def test_no_reported_cost_is_none_not_zero():
-    # Direct Anthropic/OpenAI keys return tokens but no cost: never read as free.
+    # A response with tokens but no reported cost: never read as free.
     assert model_spend([{"total_tokens": 10}, {}]) == (None, 2)
     assert model_spend([]) == (None, 0)
 

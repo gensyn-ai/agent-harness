@@ -18,8 +18,8 @@ map them to retryable HTTP statuses instead of leaking a raw SDK exception as a 
 REQ = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
 
 
-def _client(monkeypatch, raises=None, returns=None):
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+def _client(monkeypatch, raises=None, returns=None, key="test-key"):
+    monkeypatch.setenv("OPENROUTER_API_KEY", key)
     c = OpenRouterClient()
 
     def fake_create(*args, **kwargs):
@@ -40,6 +40,17 @@ def test_auth_error_becomes_llm_auth_error(monkeypatch):
     c = _client(monkeypatch, raises=err)
     with pytest.raises(LLMAuthError):
         _complete(c)
+
+
+def test_api_key_is_redacted_from_errors(monkeypatch):
+    key = "sk-or-secret-0123456789abcd"
+    err = openai.AuthenticationError(
+        f"Incorrect API key provided: {key}", response=httpx.Response(401, request=REQ), body=None
+    )
+    c = _client(monkeypatch, raises=err, key=key)
+    with pytest.raises(LLMAuthError) as e:
+        _complete(c)
+    assert key not in str(e.value)
 
 
 def test_rate_limit_becomes_llm_rate_limit_error(monkeypatch):
