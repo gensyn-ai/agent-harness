@@ -754,3 +754,20 @@ def test_no_actionable_market_skips_the_model_call():
     result = runner.run(cfg, client=client, llm=llm, repo=repo)
     assert result.status == "completed"
     assert llm.calls == []
+    assert any("no_actionable_markets" in n for n in result.notes)
+
+
+def test_priced_held_position_is_actionable_only_while_sells_remain():
+    # Buys are capped, so only the sell branch of _has_actionable_market can fire.
+    cfg = _paper_config()
+    cfg.risk.max_buys = 0
+    cfg.risk.max_sells = 1
+    markets = MockDelphiClient().list_markets()
+    portfolio = VirtualPortfolio(100.0)
+    portfolio.apply_buy(markets[0].id, 0, 10.0, 5.0)
+
+    obs = runner._build_observation(cfg, markets, portfolio, 95.0, None)
+    assert runner._has_actionable_market(obs)
+
+    obs = runner._build_observation(cfg, markets, portfolio, 95.0, None, sells_done=1)
+    assert not runner._has_actionable_market(obs)
