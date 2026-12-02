@@ -710,46 +710,19 @@
           "control"
         ],
         "summary": "Models",
-        "description": "Model ids for the config-form model picker (OpenRouter by default; Anthropic/OpenAI via\nthe configured key, server-side). [] if unreachable or no key, and the form falls back to a\nfree-text id.",
+        "description": "OpenRouter model ids for the config-form model picker. [] if unreachable, and the form\nfalls back to a free-text id.",
         "operationId": "models_api_models_get",
-        "parameters": [
-          {
-            "name": "provider",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "enum": [
-                "openrouter",
-                "anthropic",
-                "openai"
-              ],
-              "type": "string",
-              "default": "openrouter",
-              "title": "Provider"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
                   "items": {
                     "type": "string"
                   },
+                  "type": "array",
                   "title": "Response Models Api Models Get"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -2230,7 +2203,7 @@
           "control"
         ],
         "summary": "Test Credentials",
-        "description": "Read-only \"do these creds work?\" probe for one target. For `testnet`/`mainnet`: authenticate\nthe API key against the Delphi REST API (the programmatic form of FUNDING.md's\n`curl -H X-API-Key .../markets`). For `openrouter`/`anthropic`/`openai`: authenticate the LLM\nkey with a read-only call that spends no tokens. Tests the key the user is typing (`api_key`)\nif given, else whatever is already configured. No secrets are persisted or echoed.",
+        "description": "Read-only \"do these creds work?\" probe for one target. For `testnet`/`mainnet`: authenticate\nthe API key against the Delphi REST API (the programmatic form of FUNDING.md's\n`curl -H X-API-Key .../markets`). For `openrouter`: authenticate the LLM\nkey with a read-only call that spends no tokens. Tests the key the user is typing (`api_key`)\nif given, else whatever is already configured. No secrets are persisted or echoed.",
         "operationId": "test_credentials_api_credentials_test_post",
         "parameters": [
           {
@@ -3148,28 +3121,6 @@
             ],
             "title": "Openrouter Api Key"
           },
-          "anthropic_api_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Anthropic Api Key"
-          },
-          "openai_api_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Openai Api Key"
-          },
           "allow_mainnet": {
             "anyOf": [
               {
@@ -3215,16 +3166,6 @@
           "mainnet_allowed": {
             "type": "boolean",
             "title": "Mainnet Allowed"
-          },
-          "anthropic_configured": {
-            "type": "boolean",
-            "title": "Anthropic Configured",
-            "default": false
-          },
-          "openai_configured": {
-            "type": "boolean",
-            "title": "Openai Configured",
-            "default": false
           }
         },
         "type": "object",
