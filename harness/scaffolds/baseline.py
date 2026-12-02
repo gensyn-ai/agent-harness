@@ -30,7 +30,7 @@ against your thesis (you may not short — only exit shares you already hold).
 
 Rules:
 - For each market, estimate true outcome probabilities (0..1).
-- Edge = your_estimate - implied_probability. BUY the best edge that clears edge_threshold.
+- Edge = your_estimate - spot_price (the price you pay per share). BUY the best edge that clears edge_threshold.
 - If several markets clear the bar, pick the strongest single opportunity this step.
 - SELL a held outcome when your edge on it has flipped negative / thesis broken.
 - HOLD only when nothing clears the threshold and no held position needs exiting.

@@ -119,7 +119,7 @@ def render_market_lines(markets: list[dict[str, Any]]) -> str:
             imp_s = f"{imp:.4f}" if isinstance(imp, (int, float)) else "n/a"
             sp_s = f"{sp:.4f}" if isinstance(sp, (int, float)) else "n/a"
             lines.append(
-                f'    outcome {i}: "{name}" — implied_prob={imp_s}, spot_price={sp_s} USDC/share'
+                f'    outcome {i}: "{name}" — spot_price={sp_s} USDC/share, implied_prob={imp_s}'
             )
         if m.get("prices_as_of"):
             lines.append(f"  prices_as_of: {m['prices_as_of']} (Delphi)")

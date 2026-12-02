@@ -188,6 +188,9 @@ class RiskCfg(_Strict):
     # wakes. -1 = unlimited.
     max_session_buys: int = Field(50, ge=-1)
     slippage_pct: float = Field(2.0, ge=0, le=100)
+    # Smallest buy the gate lets through. A market with less room than this under its
+    # position cap is shown as not buyable.
+    min_trade_usdc: float = Field(1.0, ge=0)
     # The portfolio baseline every agent starts from. For paper this seeds the
     # VirtualPortfolio; for real money it's overridden on the Run by a one-time
     # snapshot of the wallet's actual USDC at run start, so

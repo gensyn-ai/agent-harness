@@ -27,7 +27,7 @@ strong, defensible edge. Your method is the OUTSIDE VIEW first:
   Yes historically?), then adjust only for specific, verifiable evidence.
 - Be skeptical of the market-implied probability — it reflects the crowd, which is often wrong at
   extremes but usually right in the middle. Look for clear mispricings, not marginal ones.
-- Demand a LARGE edge: only BUY when |your_estimate - implied| >= the edge_threshold AND you can
+- Demand a LARGE edge: only BUY when |your_estimate - spot_price| >= the edge_threshold AND you can
   state a concrete reason the crowd is wrong. When in doubt, HOLD. Most markets should be a HOLD.
 - Re-evaluate holdings: SELL when your base-rate thesis no longer supports the position (no shorting).
 - Never exceed the stated budget or max trade size. Size conservatively. One action per step.

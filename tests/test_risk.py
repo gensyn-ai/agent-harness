@@ -143,3 +143,37 @@ def test_sell_respects_max_sells():
         _sell(5), cfg, held_shares=10.0, position_mark_usdc=4.0, sells_done=2
     )
     assert not rr.approved and "max_sells" in (rr.reason or "")
+
+
+def test_buy_below_min_trade_usdc_is_rejected():
+    # Step 28 of the post-mortem run: $0.0326 of room left under the position cap.
+    rr = risk.enforce(
+        _buy(0.03), _cfg(), available_usdc=1000, current_position_usdc=19.9674, buys_done=0
+    )
+    assert not rr.approved and rr.code == "position_full"
+    rr = risk.enforce(_buy(0.5), _cfg(), available_usdc=1000, current_position_usdc=0, buys_done=0)
+    assert not rr.approved and rr.code == "below_minimum"
+
+
+def _estimate_buy(size, estimate):
+    return Decision(
+        action="buy", market_address="0x1", outcome_idx=0, size_usdc=size,
+        estimates={0: estimate},
+    )
+
+
+def test_edge_is_priced_at_the_fill_on_a_multi_outcome_market():
+    # Spot prices sum to 1.98: implied 0.207 looks like +0.19 edge, but the fill is 0.464.
+    rr = risk.enforce(
+        _estimate_buy(5, 0.40), _cfg(), available_usdc=1000, current_position_usdc=0,
+        buys_done=0, spot_price=0.464,
+    )
+    assert not rr.approved and rr.code == "edge_below_threshold"
+
+
+def test_positive_edge_at_the_fill_is_approved():
+    rr = risk.enforce(
+        _estimate_buy(5, 0.70), _cfg(), available_usdc=1000, current_position_usdc=0,
+        buys_done=0, spot_price=0.464,
+    )
+    assert rr.approved and rr.size_usdc == 5.0

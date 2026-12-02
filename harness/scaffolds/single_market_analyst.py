@@ -28,7 +28,7 @@ You may not short — only exit shares you already hold.
 
 Rules:
 - For each outcome, estimate its true probability (0..1).
-- Compute edge = your_estimate - implied_probability for each outcome.
+- Compute edge = your_estimate - spot_price (the price you pay per share) for each outcome.
 - If the best edge across outcomes is >= the edge_threshold, BUY that outcome.
 - If you hold an outcome whose edge has turned negative / thesis broken, SELL it.
 - Otherwise HOLD.

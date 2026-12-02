@@ -32,12 +32,14 @@ def enforce(
     buys_done: int,
     current_open_markets: int = 0,
     target_market_is_open: bool = False,
+    spot_price: float | None = None,
 ) -> RiskResult:
     """Cap buy size to limits + budget + per-market room; clamp slippage; reject when full."""
     if decision.action == "sell":
         raise ValueError("use enforce_sell for sell decisions")
 
     risk = config.risk
+    floor = min_buy_usdc(config)
 
     if risk.max_buys >= 0 and buys_done >= risk.max_buys:
         return RiskResult(
@@ -73,13 +75,13 @@ def enforce(
     # Which cap binds decides whether the agent can keep trading at all: a full market
     # is per-market (another market — or a sell here — still works), an empty budget
     # is not. The runner needs that distinction to know when to end an evaluation.
-    if budget < MIN_TRADE_USDC:
+    if budget < floor:
         return RiskResult(
             False,
             reason=f"insufficient available USDC (available={budget:.4f})",
             code="insufficient_funds",
         )
-    if room < MIN_TRADE_USDC:
+    if room < floor:
         return RiskResult(
             False,
             reason=(
@@ -89,17 +91,39 @@ def enforce(
             ),
             code="position_full",
         )
-    if size < MIN_TRADE_USDC:
+    if size < floor:
         return RiskResult(
             False,
             reason=(
-                f"buy size below the {MIN_TRADE_USDC} USDC minimum after caps "
+                f"buy size below the {floor} USDC minimum after caps "
                 f"(requested={requested}, available={budget:.4f}, position_room={room:.4f})"
             ),
             code="below_minimum",
         )
 
+    # Edge is judged at the price actually paid (spot plus slippage), not at the implied
+    # probability: on multi-outcome markets whose spot prices sum above 1 the two differ
+    # a lot, and a buy can look like an edge while losing money at the fill.
+    estimate = (decision.estimates or {}).get(decision.outcome_idx or 0)
+    if estimate is not None and spot_price:
+        fill = spot_price * (1 + risk.slippage_pct / 100)
+        threshold = float(config.scaffold.params.get("edge_threshold", 0.0))
+        edge = estimate - fill
+        if edge < threshold:
+            return RiskResult(
+                False,
+                reason=(
+                    f"edge at the fill price is {edge:+.3f} (estimate {estimate:.3f} - "
+                    f"fill price {fill:.3f}), below edge_threshold {threshold}"
+                ),
+                code="edge_below_threshold",
+            )
+
     return RiskResult(True, size_usdc=round(size, 6), slippage_pct=risk.slippage_pct)
+
+
+def min_buy_usdc(config: HarnessConfig) -> float:
+    return max(MIN_TRADE_USDC, config.risk.min_trade_usdc)
 
 
 def enforce_sell(
@@ -130,7 +154,7 @@ def enforce_sell(
     # size_usdc = approx USDC notional to exit (full exit when >= mark).
     size = min(requested, risk.max_trade_usdc, position_mark_usdc)
 
-    if size < MIN_TRADE_USDC:
+    if size < floor:
         return RiskResult(
             False,
             reason=(
