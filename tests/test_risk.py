@@ -1,7 +1,10 @@
 """Risk gate tests."""
 
+import pytest
+from pydantic import ValidationError
+
 from harness import risk
-from harness.config import load_config
+from harness.config import RiskCfg, load_config
 from harness.llm.base import Decision
 from tests.test_config import EXAMPLE
 
@@ -177,3 +180,18 @@ def test_positive_edge_at_the_fill_is_approved():
         buys_done=0, spot_price=0.464,
     )
     assert rr.approved and rr.size_usdc == 5.0
+
+
+def test_edge_below_scaffold_threshold_is_rejected():
+    # +0.05 at the 0.473 fill clears 0 but not the scaffold's 0.08.
+    rr = risk.enforce(
+        _estimate_buy(5, 0.523), _cfg(), available_usdc=1000, current_position_usdc=0,
+        buys_done=0, spot_price=0.464, edge_threshold=0.08,
+    )
+    assert not rr.approved and rr.code == "edge_below_threshold"
+
+
+def test_min_trade_above_max_trade_fails_at_load():
+    risk_cfg = _cfg().risk.model_dump()
+    with pytest.raises(ValidationError, match="min_trade_usdc"):
+        RiskCfg(**{**risk_cfg, "max_trade_usdc": 0.5, "min_trade_usdc": 1.0})

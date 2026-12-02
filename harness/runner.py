@@ -771,6 +771,7 @@ def run(
                             current_open_markets=len(portfolio.open_market_ids()),
                             target_market_is_open=market.id.lower() in portfolio.open_market_ids(),
                             spot_price=spot_price(market, decision.outcome_idx or 0),
+                            edge_threshold=scaffold.edge_threshold(),
                         )
                         if not rr.approved:
                             action_result = {
@@ -1284,6 +1285,7 @@ def _build_observation(
             "open_markets": len(open_market_ids),
             "max_open_markets": risk_cfg.max_open_markets,
             "open_market_slots_remaining": open_market_slots_remaining,
+            "slippage_pct": risk_cfg.slippage_pct,
         },
         "risk": {
             "max_trade_usdc": risk_cfg.max_trade_usdc,

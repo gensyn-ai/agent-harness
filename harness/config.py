@@ -209,6 +209,17 @@ class RiskCfg(_Strict):
             data["max_buys"] = legacy
         return data
 
+    @model_validator(mode="after")
+    def _min_trade_fits_caps(self) -> "RiskCfg":
+        # Otherwise every buy is rejected as below_minimum / every market shows full.
+        for cap in ("max_trade_usdc", "max_position_per_market_usdc"):
+            if self.min_trade_usdc > getattr(self, cap):
+                raise ValueError(
+                    f"risk.min_trade_usdc ({self.min_trade_usdc}) exceeds risk.{cap} "
+                    f"({getattr(self, cap)}); no buy could pass the risk gate"
+                )
+        return self
+
 
 class PaperCfg(_Strict):
     # The portfolio baseline is risk.starting_capital_usdc; this field is not read

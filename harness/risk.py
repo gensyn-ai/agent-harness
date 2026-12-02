@@ -33,6 +33,7 @@ def enforce(
     current_open_markets: int = 0,
     target_market_is_open: bool = False,
     spot_price: float | None = None,
+    edge_threshold: float = 0.0,
 ) -> RiskResult:
     """Cap buy size to limits + budget + per-market room; clamp slippage; reject when full."""
     if decision.action == "sell":
@@ -107,14 +108,13 @@ def enforce(
     estimate = (decision.estimates or {}).get(decision.outcome_idx or 0)
     if estimate is not None and spot_price:
         fill = spot_price * (1 + risk.slippage_pct / 100)
-        threshold = float(config.scaffold.params.get("edge_threshold", 0.0))
         edge = estimate - fill
-        if edge < threshold:
+        if edge < edge_threshold:
             return RiskResult(
                 False,
                 reason=(
                     f"edge at the fill price is {edge:+.3f} (estimate {estimate:.3f} - "
-                    f"fill price {fill:.3f}), below edge_threshold {threshold}"
+                    f"fill price {fill:.3f}), below edge_threshold {edge_threshold}"
                 ),
                 code="edge_below_threshold",
             )
@@ -154,7 +154,7 @@ def enforce_sell(
     # size_usdc = approx USDC notional to exit (full exit when >= mark).
     size = min(requested, risk.max_trade_usdc, position_mark_usdc)
 
-    if size < floor:
+    if size < MIN_TRADE_USDC:
         return RiskResult(
             False,
             reason=(
