@@ -430,7 +430,8 @@ export function ScheduleStep({ f, set }: StepProps) {
 
 // 6. Model & memory
 const SPEND_CAP_TIP =
-  "Counts only the cost the provider reports (OpenRouter does; direct Anthropic/OpenAI keys do not). " +
+  "Counts only the cost the provider reports (OpenRouter does, including the upstream charge on " +
+  "your own provider key; direct Anthropic/OpenAI keys do not). " +
   "Hard spending limits can also be set per API key in the OpenRouter dashboard: that limit holds " +
   "even if this app fails, and one key per agent or per fleet gives a hard ceiling.";
 
@@ -572,8 +573,9 @@ export function ModelStep({ f, set }: StepProps) {
           />
           <FieldHint>
             Optional, uncapped by default. The run stops cleanly once its model cost reaches this.
-            Only cost the provider reports counts: OpenRouter reports it, direct Anthropic/OpenAI
-            keys do not, so on those the cap never triggers. For a hard limit that holds even if
+            Only cost the provider reports counts: OpenRouter reports it (with your own provider
+            key on OpenRouter, the provider's charge is counted too), direct Anthropic/OpenAI keys
+            do not, so on those the cap never triggers. For a hard limit that holds even if
             this app fails, set a credit limit on the API key in the OpenRouter dashboard.
           </FieldHint>
         </div>
