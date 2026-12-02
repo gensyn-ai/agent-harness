@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import { ErrorBox } from "./components/common";
-import type { Provider } from "./pages/configure/form";
 import type { CredentialsRequest, CredentialsStatus } from "./types";
 
 /**
  * In-dashboard credential setup. Lets a user enter their Delphi API key + wallet private key
- * (testnet and/or mainnet) and an LLM key (OpenRouter, Anthropic or OpenAI) without hand-editing
+ * (testnet and/or mainnet) and an LLM key (OpenRouter) without hand-editing
  * `.env`. Secrets are write-only from the UI's perspective: we POST them, the server persists +
  * returns booleans, and the fields render empty on reopen (never pre-filled with a stored secret).
  *
@@ -29,16 +28,11 @@ const PORTAL = {
   sepoliaFaucet: "https://cloud.google.com/application/web3/faucet/ethereum/sepolia",
 };
 
-// Any one LLM provider is enough to run agents. Configure picks the provider per agent, and the
-// Credentials page holds keys for the others.
-const LLM: Record<Provider, { label: string; portal: string; placeholder: string }> = {
-  openrouter: { label: "OpenRouter", portal: "https://openrouter.ai/", placeholder: "sk-or-…" },
-  anthropic: { label: "Anthropic", portal: "https://console.anthropic.com/", placeholder: "sk-ant-…" },
-  openai: { label: "OpenAI", portal: "https://platform.openai.com/api-keys", placeholder: "sk-…" },
-};
-const PROVIDERS = Object.keys(LLM) as Provider[];
+// Agents reason through OpenRouter, the only supported LLM key.
+const provider = "openrouter";
+const LLM = { label: "OpenRouter", portal: "https://openrouter.ai/", placeholder: "sk-or-…" };
 
-type Net = "testnet" | "mainnet" | Provider;
+type Net = "testnet" | "mainnet" | typeof provider;
 type TestState = { ok: boolean; status: string; detail: string };
 
 function TestOutcome({ t }: { t: TestState | null }) {
@@ -60,7 +54,6 @@ export function CredentialSetup({
   onClose?: () => void;
 }) {
   const [status, setStatus] = useState<CredentialsStatus | null>(null);
-  const [provider, setProvider] = useState<Provider>("openrouter");
   const [llmKey, setLlmKey] = useState("");
   const [testnetApiKey, setTestnetApiKey] = useState("");
   const [testnetWalletKey, setTestnetWalletKey] = useState("");
@@ -86,18 +79,11 @@ export function CredentialSetup({
   useEffect(() => {
     api
       .credentialsStatus()
-      .then((s) => {
-        setStatus(s);
-        // Open on a provider that already has a key, so a direct-key setup doesn't look unset.
-        if (!s.openrouter_configured) {
-          if (s.anthropic_configured) setProvider("anthropic");
-          else if (s.openai_configured) setProvider("openai");
-        }
-      })
+      .then(setStatus)
       .catch(() => setStatus(null));
   }, []);
 
-  const llmConfigured = (p: Provider) => !!status?.[`${p}_configured` as const];
+  const llmConfigured = !!status?.openrouter_configured;
 
   // Client-side format check for instant feedback (the server is authoritative).
   const testnetWalletBad = testnetWalletKey.length > 0 && !isWalletKey(testnetWalletKey);
@@ -108,7 +94,7 @@ export function CredentialSetup({
   const anyBusy = busy || verifying || testingNet !== null;
   // A target can be tested when there's an API key to probe — the one being typed, or the one
   // already configured (the endpoint falls back to the stored key when none is sent).
-  const llmTestable = !!llmKey.trim() || llmConfigured(provider);
+  const llmTestable = !!llmKey.trim() || llmConfigured;
   const testnetTestable = !!testnetApiKey.trim() || !!status?.testnet_configured;
   const mainnetTestable =
     (mainnetOpen && !!mainnetApiKey.trim()) || !!status?.mainnet_configured;
@@ -151,7 +137,7 @@ export function CredentialSetup({
   function failReason(results: TestState[], kind: "llm" | "network"): string {
     const has = (s: string) => results.some((r) => r.status === s);
     if (kind === "llm") {
-      const name = LLM[provider].label;
+      const name = LLM.label;
       if (has("invalid")) return `${name} rejected your LLM key — double-check it.`;
       if (has("unreachable")) return `Couldn't reach ${name} to verify your LLM key — check your connection.`;
       return `Test your ${name} key before saving.`;
@@ -163,15 +149,14 @@ export function CredentialSetup({
 
   // Save requires BOTH: a working LLM key (the agent can't reason without it) AND at least one
   // working Delphi network. Reuse cached passes; otherwise probe what's available in parallel.
-  // With no key typed or stored for the chosen provider, a key saved for another provider counts.
   async function ensureVerified(): Promise<{ ok: boolean; reason: string }> {
-    const llmDone = !!llmTest?.ok || (!llmTestable && PROVIDERS.some(llmConfigured));
+    const llmDone = !!llmTest?.ok || (!llmTestable && llmConfigured);
     const netCandidates: Net[] = [];
     if (testnetTestable) netCandidates.push("testnet");
     if (mainnetTestable) netCandidates.push("mainnet");
 
     if (!llmDone && !llmTestable) {
-      return { ok: false, reason: `Enter your ${LLM[provider].label} API key — the agent needs it to run.` };
+      return { ok: false, reason: `Enter your ${LLM.label} API key — the agent needs it to run.` };
     }
     if (!(testnetTest?.ok || mainnetTest?.ok) && netCandidates.length === 0) {
       return { ok: false, reason: "Enter at least one network's API key (testnet or mainnet)." };
@@ -198,7 +183,7 @@ export function CredentialSetup({
 
   function buildBody(): CredentialsRequest {
     const body: CredentialsRequest = {};
-    if (llmKey.trim()) body[`${provider}_api_key` as const] = llmKey.trim();
+    if (llmKey.trim()) body.openrouter_api_key = llmKey.trim();
     if (testnetApiKey.trim()) body.testnet_api_key = testnetApiKey.trim();
     if (testnetWalletKey.trim()) body.testnet_wallet_key = testnetWalletKey.trim();
     if (mainnetOpen) {
@@ -278,43 +263,27 @@ export function CredentialSetup({
       <p className="subtitle">
         Enter your keys here instead of editing <span className="mono">.env</span>. They're stored
         locally (git-ignored, <span className="mono">data/credentials.json</span>, 0600) and never
-        sent anywhere but this dashboard. Saving needs a working <b>LLM</b> key (OpenRouter,
-        Anthropic or OpenAI) and at least one <b>network</b> — use the Test buttons.
+        sent anywhere but this dashboard. Saving needs a working <b>LLM</b> key (OpenRouter)
+        and at least one <b>network</b> — use the Test buttons.
       </p>
 
       {/* LLM — required: the agent can't reason without it */}
       <div className="field">
-        <label>LLM provider — the model your agents reason with, required</label>
-        <select
-          value={provider}
-          disabled={anyBusy}
-          onChange={(e) => {
-            setProvider(e.target.value as Provider);
-            setLlmKey(""); // a key typed for one provider is never saved under another
-            setLlmTest(null);
-          }}
-        >
-          {PROVIDERS.map((p) => (
-            <option key={p} value={p}>
-              {LLM[p].label}
-              {llmConfigured(p) ? " (configured)" : ""}
-            </option>
-          ))}
-        </select>
+        <label>OpenRouter — the model your agents reason with, required</label>
         <p className="subtitle" style={{ marginTop: 4 }}>
-          OpenRouter is the default, and the only one with web search and spend tracking. Anthropic
-          or OpenAI run agents on your own key; choose the provider per agent in Configure.
+          One OpenRouter key runs any model it lists (Anthropic, OpenAI and others), with web
+          search and spend tracking.
         </p>
       </div>
       <div className="field">
         <label>
-          {LLM[provider].label} API key {status ? check(llmConfigured(provider)) : null} (
-          <a href={LLM[provider].portal} target="_blank" rel="noreferrer">get one</a>)
+          {LLM.label} API key {status ? check(llmConfigured) : null} (
+          <a href={LLM.portal} target="_blank" rel="noreferrer">get one</a>)
         </label>
         <input
           type="password"
           value={llmKey}
-          placeholder={llmConfigured(provider) ? "•••••• (set — leave blank to keep)" : LLM[provider].placeholder}
+          placeholder={llmConfigured ? "•••••• (set — leave blank to keep)" : LLM.placeholder}
           onChange={(e) => {
             setLlmKey(e.target.value);
             setLlmTest(null); // a new key invalidates the last verdict
@@ -327,7 +296,7 @@ export function CredentialSetup({
             className="btn"
             disabled={!llmTestable || anyBusy}
             onClick={() => void runTest(provider)}
-            title={`Check the key works against ${LLM[provider].label} (read-only — spends no tokens)`}
+            title={`Check the key works against ${LLM.label} (read-only — spends no tokens)`}
           >
             {testingNet === provider ? "Testing…" : "Test key"}
           </button>

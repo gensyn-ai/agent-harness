@@ -276,9 +276,8 @@ def test_start_unknown_agent_404(client):
     assert r.status_code == 404
 
 
-@pytest.mark.parametrize("flag", ["openrouter_configured", "anthropic_configured", "openai_configured"])
-def test_credentials_gate_accepts_any_llm_key(monkeypatch, flag):
-    status = {flag: True, "testnet_configured": True}
+def test_credentials_gate_accepts_openrouter_key(monkeypatch):
+    status = {"openrouter_configured": True, "testnet_configured": True}
     monkeypatch.setattr(credentials, "configured_status", lambda: status)
     assert competition_router._credentials_configured()
 
@@ -286,5 +285,5 @@ def test_credentials_gate_accepts_any_llm_key(monkeypatch, flag):
 def test_credentials_gate_needs_llm_key_and_network(monkeypatch):
     monkeypatch.setattr(credentials, "configured_status", lambda: {"testnet_configured": True})
     assert not competition_router._credentials_configured()
-    monkeypatch.setattr(credentials, "configured_status", lambda: {"openai_configured": True})
+    monkeypatch.setattr(credentials, "configured_status", lambda: {"openrouter_configured": True})
     assert not competition_router._credentials_configured()

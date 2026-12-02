@@ -367,3 +367,19 @@ def test_live_continuous_unlimited_steps_need_the_flag():
     cfg.scaffold.params["max_steps"] = -1
     with pytest.raises(ConfigError, match="max_steps"):
         assert_continuous_session_bounds(cfg)
+
+
+@pytest.mark.parametrize("provider", ["anthropic", "openai"])
+def test_direct_provider_rejected_with_clear_message(tmp_path, provider):
+    p = _write(
+        tmp_path,
+        f"""
+        agent: {{name: a}}
+        model: {{provider: {provider}, model_identifier: x}}
+        scaffold: {{archetype: single_market_analyst}}
+        risk: {{max_trade_usdc: 5, max_position_per_market_usdc: 20}}
+        """,
+    )
+    with pytest.raises(ConfigError) as exc:
+        load_config(p)
+    assert "no longer supported" in str(exc.value) and "OpenRouter" in str(exc.value)

@@ -60,8 +60,7 @@ class LaunchCompetitionRequest(BaseModel):
 def _credentials_configured() -> bool:
     """An LLM key plus at least one network's wallet/API creds — enough to run agents."""
     s = credentials.configured_status()
-    llm = any(s.get(k) for k in ("openrouter_configured", "anthropic_configured", "openai_configured"))
-    return llm and bool(
+    return s.get("openrouter_configured") and bool(
         s.get("testnet_configured") or s.get("mainnet_configured")
     )
 

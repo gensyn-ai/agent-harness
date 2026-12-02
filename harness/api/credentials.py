@@ -30,8 +30,6 @@ and this store is a fallback / UI-set source, never a hijack.
 SETTINGS: dict[str, tuple[str, str, str]] = {
     "OPENROUTER_API_KEY": ("LLM providers", "OpenRouter API key", "secret"),
     "OPENROUTER_MODEL": ("LLM providers", "Default OpenRouter model", "text"),
-    "ANTHROPIC_API_KEY": ("LLM providers", "Anthropic API key", "secret"),
-    "OPENAI_API_KEY": ("LLM providers", "OpenAI API key", "secret"),
     "TESTNET_API_KEY": ("Delphi testnet", "Testnet API access key", "secret"),
     "TESTNET_WALLET_PRIVATE_KEY": ("Delphi testnet", "Testnet wallet private key", "wallet_key"),
     "TESTNET_WALLET_ADDRESS": ("Delphi testnet", "Testnet wallet address", "address"),
@@ -176,8 +174,6 @@ def save_credentials(
     mainnet_api_key: Optional[str] = None,
     mainnet_wallet_key: Optional[str] = None,
     openrouter_api_key: Optional[str] = None,
-    anthropic_api_key: Optional[str] = None,
-    openai_api_key: Optional[str] = None,
     allow_mainnet: Optional[bool] = None,
 ) -> None:
     """The setup form's save: `allow_mainnet` is tri-state (True->"1", False->"0",
@@ -188,8 +184,6 @@ def save_credentials(
         "MAINNET_API_KEY": mainnet_api_key,
         "MAINNET_WALLET_PRIVATE_KEY": mainnet_wallet_key,
         "OPENROUTER_API_KEY": openrouter_api_key,
-        "ANTHROPIC_API_KEY": anthropic_api_key,
-        "OPENAI_API_KEY": openai_api_key,
         "ALLOW_MAINNET": None if allow_mainnet is None else ("1" if allow_mainnet else "0"),
     })
 
@@ -221,7 +215,5 @@ def configured_status() -> dict[str, bool]:
         "testnet_configured": is_configured("testnet"),
         "mainnet_configured": is_configured("mainnet"),
         "openrouter_configured": bool(os.environ.get("OPENROUTER_API_KEY")),
-        "anthropic_configured": bool(os.environ.get("ANTHROPIC_API_KEY")),
-        "openai_configured": bool(os.environ.get("OPENAI_API_KEY")),
         "mainnet_allowed": os.environ.get("ALLOW_MAINNET") == "1",
     }

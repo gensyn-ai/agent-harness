@@ -287,7 +287,7 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
             small={shown.model_spend_usd == null}
             hint={
               shown.model_spend_usd == null
-                ? "provider returned no cost"
+                ? "no cost reported for this run"
                 : shown.model_calls_unreported
                   ? `${shown.model_calls_unreported} call(s) with no reported cost not counted`
                   : "as reported by OpenRouter"

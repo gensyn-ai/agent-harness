@@ -22,12 +22,9 @@ export const ORDER_LABEL: Record<OrderBy, string> = {
   closes_soon: "Closing soon",
 };
 
-export type Provider = "openrouter" | "anthropic" | "openai";
-
 export interface FormState {
   name: string;
   archetype: string;
-  provider: Provider;    // who serves the model: OpenRouter (default) or a direct API key
   model: string;
   network: string;       // "testnet" | "mainnet" (the chain)
   mode: string;          // "paper" (simulated) | "live" (real on-chain trade)
@@ -68,7 +65,6 @@ export type SetField = <K extends keyof FormState>(k: K, v: FormState[K]) => voi
 export const DEFAULTS: FormState = {
   name: "baseline",
   archetype: "base",
-  provider: "openrouter",
   model: "",
   network: "testnet",
   mode: "paper",
@@ -124,7 +120,6 @@ export function buildConfig(f: FormState): Record<string, unknown> {
     // never let a stale tick leak onto a testnet config (or pre-satisfy a later mainnet switch).
     mainnet_ack: f.network === "mainnet" && f.mainnetAck,
     model: {
-      provider: f.provider,
       model_identifier: f.model.trim() || null,
       temperature: f.temperature,
       max_tokens: f.maxTokens,
@@ -231,7 +226,6 @@ export function formFromConfig(c: any): FormState {
   return {
     name: c?.agent?.name ?? DEFAULTS.name,
     archetype: sc?.archetype ?? DEFAULTS.archetype,
-    provider: m?.provider ?? DEFAULTS.provider,
     model: m?.model_identifier ?? "",
     network: c?.network ?? "testnet",
     mode: c?.mode ?? "paper",

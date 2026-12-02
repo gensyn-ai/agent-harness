@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 """
 Config layer: YAML -> validated Pydantic `HarnessConfig`.
@@ -26,9 +26,9 @@ class AgentCfg(_Strict):
 
 
 class ModelCfg(_Strict):
-    # openrouter (default) or a direct provider with the user's own ANTHROPIC/OPENAI_API_KEY.
-    provider: Literal["openrouter", "anthropic", "openai"] = "openrouter"
-    model_identifier: str | None = None  # None -> resolve from OPENROUTER_MODEL env (OpenRouter only)
+    # OpenRouter is the only provider. The field stays so older YAML gets a clear error.
+    provider: str = "openrouter"
+    model_identifier: str | None = None  # None -> resolve from OPENROUTER_MODEL env
     temperature: float = 0.2
     max_tokens: int = Field(16000, ge=1)  # reasoning models burn many tokens before the JSON answer
     api_key_env: str = "OPENROUTER_API_KEY"
@@ -38,20 +38,19 @@ class ModelCfg(_Strict):
     web_search_max_results: int = Field(5, ge=1, le=25)
     web_search_max_total_results: int = Field(10, ge=1, le=100)
     # Optional per-run model spend cap in USD; None = uncapped. Counts only the cost the
-    # provider reports (OpenRouter does; direct Anthropic/OpenAI keys do not).
+    # provider reports.
     max_spend_usd: float | None = Field(None, gt=0)
 
-    @model_validator(mode="after")
-    def _direct_provider_key(self) -> "ModelCfg":
-        if self.provider == "openrouter":
-            return self
-        # OPENROUTER_MODEL is an OpenRouter id, so a direct provider needs an explicit model.
-        if not self.model_identifier:
-            raise ValueError(f"model.model_identifier is required for provider '{self.provider}'")
-        # A direct provider reads its own key unless the YAML names a custom env var.
-        if self.api_key_env == "OPENROUTER_API_KEY":
-            self.api_key_env = f"{self.provider.upper()}_API_KEY"
-        return self
+    @field_validator("provider")
+    @classmethod
+    def _openrouter_only(cls, v: str) -> str:
+        if v != "openrouter":
+            raise ValueError(
+                f"model.provider '{v}' is no longer supported: direct Anthropic/OpenAI keys were "
+                "removed. Use an OpenRouter key and set model.model_identifier to an OpenRouter "
+                "id, e.g. 'anthropic/claude-sonnet-4.5' or 'openai/gpt-4o'."
+            )
+        return v
 
     def resolve_model_identifier(self, env: dict[str, str] | None = None) -> str:
         """Effective model = model_identifier or env[OPENROUTER_MODEL].
@@ -60,8 +59,6 @@ class ModelCfg(_Strict):
         it came from env) for reproducibility. Raises if neither is set.
         """
         env = os.environ if env is None else env
-        if self.provider != "openrouter":
-            return self.model_identifier  # required by _direct_provider_key
         resolved = self.model_identifier or env.get("OPENROUTER_MODEL")
         if not resolved:
             raise ConfigError(
