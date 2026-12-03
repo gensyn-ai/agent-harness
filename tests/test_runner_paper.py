@@ -729,3 +729,45 @@ def test_agent_sees_its_own_trade_and_reasoning_in_the_next_step_and_wake():
     llm2 = MockLLMClient(responses=['{"action": "hold", "reasoning": "holding"}'])
     runner.run(_paper_config(), client=client, repo=repo, llm=llm2)
     assert "your reasoning when you bought: estimated edge above threshold" in llm2.calls[0][1]
+
+
+def test_unpriced_market_is_not_buyable():
+    cfg = _paper_config()
+    client = MockDelphiClient()
+    markets = client.list_markets()
+    markets[0].spot_prices = None
+    obs = runner._build_observation(cfg, markets, VirtualPortfolio(100.0), 100.0, None)
+    view = obs["markets"][0]
+    assert view["buy_allowed"] is False
+    assert view["buy_block_reason"] == "no price"
+    assert view["resolution_rules"] is None
+    assert obs["markets"][1]["buy_allowed"] is True
+
+
+def test_no_actionable_market_skips_the_model_call():
+    cfg = _paper_config()
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+    for m in client._markets.values():
+        m.spot_prices = None
+    llm = MockLLMClient(responses=['{"action":"hold","reasoning":"nothing"}'])
+    result = runner.run(cfg, client=client, llm=llm, repo=repo)
+    assert result.status == "completed"
+    assert llm.calls == []
+    assert any("no_actionable_markets" in n for n in result.notes)
+
+
+def test_priced_held_position_is_actionable_only_while_sells_remain():
+    # Buys are capped, so only the sell branch of _has_actionable_market can fire.
+    cfg = _paper_config()
+    cfg.risk.max_buys = 0
+    cfg.risk.max_sells = 1
+    markets = MockDelphiClient().list_markets()
+    portfolio = VirtualPortfolio(100.0)
+    portfolio.apply_buy(markets[0].id, 0, 10.0, 5.0)
+
+    obs = runner._build_observation(cfg, markets, portfolio, 95.0, None)
+    assert runner._has_actionable_market(obs)
+
+    obs = runner._build_observation(cfg, markets, portfolio, 95.0, None, sells_done=1)
+    assert not runner._has_actionable_market(obs)

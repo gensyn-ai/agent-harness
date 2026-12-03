@@ -489,6 +489,11 @@ def run(
                     recent_trades=recent_trades,
                 )
 
+                # Skip the model call when it has nothing it could do.
+                if not _has_actionable_market(observation):
+                    notes.append("stopped: no_actionable_markets (no buyable market and no sellable position)")
+                    break
+
                 # THINK
                 prompt = scaffold.build_prompt(observation)
                 think_kw: dict[str, Any] = dict(
@@ -1214,15 +1219,19 @@ def _build_observation(
             0.0,
             risk_cfg.max_position_per_market_usdc - portfolio.market_invested(m.id),
         )
+        priced = bool(m.spot_prices)
         min_buy = risk.min_buy_usdc(config)
         buy_allowed = (
-            buys_enabled
+            priced
+            and buys_enabled
             and slot_available
             and available_usdc >= min_buy
             and position_room >= min_buy
         )
         buy_block_reason = None
-        if not buys_enabled:
+        if not priced:
+            buy_block_reason = "no price"
+        elif not buys_enabled:
             buy_block_reason = "max_buys reached for this evaluation"
         elif not slot_available:
             buy_block_reason = "max_open_markets reached; fully exit a market first"
@@ -1255,7 +1264,12 @@ def _build_observation(
                 "spot_prices": m.spot_prices,
                 "resolves_at": m.resolves_at,
                 "data_sources": m.data_sources,
-                "resolution_rules": sanitize_rules(m.prompt_context) or None,
+                # Rules only matter for a market the agent can trade or holds.
+                "resolution_rules": (
+                    sanitize_rules(m.prompt_context) or None
+                    if buy_allowed or positions
+                    else None
+                ),
                 "position": positions or None,
                 "buy_allowed": buy_allowed,
                 "buy_block_reason": buy_block_reason,
@@ -1264,6 +1278,9 @@ def _build_observation(
                 "reference_price": references.get(market_id, {"status": "missing"}),
             }
         )
+    unpriced = sum(1 for m in markets if not m.spot_prices)
+    if unpriced:
+        logger.warning("%d of %d markets came back without a price", unpriced, len(markets))
     return {
         "mode": config.mode,
         "observed_at": observed_at.isoformat(timespec="seconds"),
@@ -1296,6 +1313,15 @@ def _build_observation(
             "edge_threshold": float(config.scaffold.params.get("edge_threshold", 0.08)),
         },
     }
+
+
+def _has_actionable_market(observation: dict[str, Any]) -> bool:
+    """True when the model could act: a buyable market, or a priced held position it may sell."""
+    sells_enabled = observation["trade_permissions"]["sells_enabled"]
+    return any(
+        m["buy_allowed"] or (sells_enabled and m["position"] and m["spot_prices"])
+        for m in observation["markets"]
+    )
 
 
 def _data_used(observation: dict[str, Any], market_address: Optional[str]) -> Optional[list[dict[str, Any]]]:
