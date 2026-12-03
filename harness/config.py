@@ -188,6 +188,9 @@ class RiskCfg(_Strict):
     # wakes. -1 = unlimited.
     max_session_buys: int = Field(50, ge=-1)
     slippage_pct: float = Field(2.0, ge=0, le=100)
+    # Smallest buy the gate lets through. A market with less room than this under its
+    # position cap is shown as not buyable.
+    min_trade_usdc: float = Field(1.0, ge=0)
     # The portfolio baseline every agent starts from. For paper this seeds the
     # VirtualPortfolio; for real money it's overridden on the Run by a one-time
     # snapshot of the wallet's actual USDC at run start, so
@@ -205,6 +208,17 @@ class RiskCfg(_Strict):
         if "max_buys" not in data and legacy is not None:
             data["max_buys"] = legacy
         return data
+
+    @model_validator(mode="after")
+    def _min_trade_fits_caps(self) -> "RiskCfg":
+        # Otherwise every buy is rejected as below_minimum / every market shows full.
+        for cap in ("max_trade_usdc", "max_position_per_market_usdc"):
+            if self.min_trade_usdc > getattr(self, cap):
+                raise ValueError(
+                    f"risk.min_trade_usdc ({self.min_trade_usdc}) exceeds risk.{cap} "
+                    f"({getattr(self, cap)}); no buy could pass the risk gate"
+                )
+        return self
 
 
 class PaperCfg(_Strict):

@@ -775,6 +775,8 @@ def run(
                             buys_done=buys_done,
                             current_open_markets=len(portfolio.open_market_ids()),
                             target_market_is_open=market.id.lower() in portfolio.open_market_ids(),
+                            spot_price=spot_price(market, decision.outcome_idx or 0),
+                            edge_threshold=scaffold.edge_threshold(),
                         )
                         if not rr.approved:
                             action_result = {
@@ -1218,12 +1220,13 @@ def _build_observation(
             risk_cfg.max_position_per_market_usdc - portfolio.market_invested(m.id),
         )
         priced = bool(m.spot_prices)
+        min_buy = risk.min_buy_usdc(config)
         buy_allowed = (
             priced
             and buys_enabled
             and slot_available
-            and available_usdc >= risk.MIN_TRADE_USDC
-            and position_room >= risk.MIN_TRADE_USDC
+            and available_usdc >= min_buy
+            and position_room >= min_buy
         )
         buy_block_reason = None
         if not priced:
@@ -1232,9 +1235,9 @@ def _build_observation(
             buy_block_reason = "max_buys reached for this evaluation"
         elif not slot_available:
             buy_block_reason = "max_open_markets reached; fully exit a market first"
-        elif position_room < risk.MIN_TRADE_USDC:
+        elif position_room < min_buy:
             buy_block_reason = "max_position_per_market_usdc reached"
-        elif available_usdc < risk.MIN_TRADE_USDC:
+        elif available_usdc < min_buy:
             buy_block_reason = "insufficient available USDC"
         positions = []
         for o in range(len(m.outcomes)):
@@ -1299,6 +1302,7 @@ def _build_observation(
             "open_markets": len(open_market_ids),
             "max_open_markets": risk_cfg.max_open_markets,
             "open_market_slots_remaining": open_market_slots_remaining,
+            "slippage_pct": risk_cfg.slippage_pct,
         },
         "risk": {
             "max_trade_usdc": risk_cfg.max_trade_usdc,

@@ -119,7 +119,7 @@ def render_market_lines(markets: list[dict[str, Any]]) -> str:
             imp_s = f"{imp:.4f}" if isinstance(imp, (int, float)) else "n/a"
             sp_s = f"{sp:.4f}" if isinstance(sp, (int, float)) else "n/a"
             lines.append(
-                f'    outcome {i}: "{name}" — implied_prob={imp_s}, spot_price={sp_s} USDC/share'
+                f'    outcome {i}: "{name}" — spot_price={sp_s} USDC/share, implied_prob={imp_s}'
             )
         if m.get("prices_as_of"):
             lines.append(f"  prices_as_of: {m['prices_as_of']} (Delphi)")
@@ -214,6 +214,12 @@ def render_trade_permissions_block(observation: dict[str, Any]) -> str:
             f"new-market slots remaining: {slots}"
         ),
     ]
+    if p.get("slippage_pct") is not None:
+        rules.append(
+            f"- BUY edge is checked at the worst fill price, spot_price x "
+            f"(1 + {p['slippage_pct']}/100), not at spot_price. A buy with less edge "
+            "than edge_threshold at that price is rejected."
+        )
     buys_enabled = p.get("buys_enabled") is not False
     sells_enabled = p.get("sells_enabled") is not False
     if not buys_enabled and not sells_enabled:
@@ -290,6 +296,9 @@ class Scaffold(ABC):
     def __init__(self, config: HarnessConfig):
         self.config = config
         self.params: dict[str, Any] = dict(config.scaffold.params)
+
+    def edge_threshold(self) -> float:
+        return float(self.params.get("edge_threshold", self.default_edge))
 
     def select_markets(self, client: DelphiClientProtocol) -> list[Market]:
         """Watchlist: explicit ids, or filtered/ranked open markets, minus any closing soon."""
