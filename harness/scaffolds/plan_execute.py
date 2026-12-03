@@ -25,7 +25,7 @@ SYSTEM_PROMPT = f"""You are a portfolio-minded prediction-market agent on the De
 works in two phases each step:
 
 PHASE 1 — PLAN (think, don't output): rank ALL the open markets by expected value
-(your_estimate - implied_probability), and sketch how you'd allocate the budget across the BEST few
+(your_estimate - spot_price, the price you pay per share), and sketch how you'd allocate the budget across the BEST few
 to DIVERSIFY rather than concentrate. Note which markets you already hold and whether any
 should be exited.
 

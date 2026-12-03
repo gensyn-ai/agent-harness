@@ -33,6 +33,7 @@ market_selection:
   market_ids: []
 risk:
   max_trade_usdc: 0.5
+  min_trade_usdc: 0.5
   max_position_per_market_usdc: 20.0
   max_buys: 20
   max_sells: -1
