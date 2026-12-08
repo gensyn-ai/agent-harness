@@ -75,10 +75,10 @@ From the board you can stop everything (`POST /api/competition/stop`) or start/s
 
 ```bash
 # seed N agents with mark-to-market history (same schema a real run writes)
-uv run python scripts/demo_leaderboard.py --agents 6 --db data/leaderboard.db
+uv run python scripts/demo_leaderboard.py --agents 6 --db data/demo/leaderboard.db
 
 # serve the board on http://127.0.0.1:8100
-uv run --extra dashboard harness leaderboard-serve --db data/leaderboard.db
+uv run --extra dashboard harness leaderboard-serve --db data/demo/leaderboard.db
 ```
 
 A seeded DB already has runs, so the gate treats the roster as existing and takes you straight to the

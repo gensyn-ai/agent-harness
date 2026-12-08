@@ -1,7 +1,7 @@
 """Offline, deterministic seed for the public leaderboard — no sidecar, LLM, or funds.
 
-uv run python scripts/demo_leaderboard.py --agents 6 --db data/leaderboard.db
-uv run --extra dashboard harness leaderboard-serve --db data/leaderboard.db
+uv run python scripts/demo_leaderboard.py --agents 6 --db data/demo/leaderboard.db
+uv run --extra dashboard harness leaderboard-serve --db data/demo/leaderboard.db
 # then open the leaderboard-ui (npm run dev) or the served dist at http://127.0.0.1:8100
 """
 import argparse
@@ -156,7 +156,7 @@ def _seed_agent(repo: Repository, spec, idx: int, now: datetime) -> str:
 def main() -> int:
     p = argparse.ArgumentParser(description="Seed the leaderboard demo DB (offline).")
     p.add_argument("--agents", type=int, default=6, help="number of competing agents (default 6)")
-    p.add_argument("--db", default="data/leaderboard.db", help="competition DB path")
+    p.add_argument("--db", default="data/demo/leaderboard.db", help="new DB file to seed (must not exist)")
     args = p.parse_args()
 
     if args.agents < 1:
@@ -166,10 +166,12 @@ def main() -> int:
         print(f"note: only {len(AGENTS)} distinct agent specs defined; capping at that.")
     count = min(args.agents, len(AGENTS))
 
-    Path(args.db).parent.mkdir(parents=True, exist_ok=True)
     db_file = Path(args.db)
-    if db_file.exists():
-        db_file.unlink()  # idempotent: fresh DB each run
+    db_file.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        db_file.touch(exist_ok=False)
+    except FileExistsError:
+        p.error(f"{db_file} already exists. To seed a new preview, delete it or choose a new --db path.")
 
     repo = Repository.from_sqlite(args.db)
     now = datetime.now(timezone.utc)

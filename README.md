@@ -228,7 +228,7 @@ cd services/leaderboard-ui && npm install && npm run build && cd ../..
 uv run --extra dashboard harness leaderboard-serve --db data/leaderboard.db
 
 # or just preview the board with seeded (fake-but-realistic) history — no wallets, no sidecar:
-uv run python scripts/demo_leaderboard.py --agents 6 --db data/leaderboard.db
+uv run python scripts/demo_leaderboard.py --agents 6 --db data/demo/leaderboard.db
 ```
 
 Full walk-through (guided setup, offline preview, and the manual multi-wallet path for several concurrent live traders) is  in **[`LEADERBOARD.md`](./LEADERBOARD.md)**.
