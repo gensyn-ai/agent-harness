@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from harness.api import credentials
 from harness.api.deps import build_settings
 from harness.api.routers import control, live, read
+from harness.api.static import frontend_file
 from harness.leaderboard import competition_router
 from harness.leaderboard import router as leaderboard_router
 from harness.store.repository import Repository
@@ -78,7 +79,7 @@ def create_leaderboard_app(
 def _mount_frontend(app: FastAPI, dist_dir: Optional[str]) -> None:
     if not dist_dir:
         return
-    dist = Path(dist_dir)
+    dist = Path(dist_dir).resolve()
     index = dist / "index.html"
     if not index.is_file():
         return
@@ -96,7 +97,7 @@ def _mount_frontend(app: FastAPI, dist_dir: Optional[str]) -> None:
         # Keep /api and /assets as real 404s (JSON), never the SPA shell.
         if full_path == "api" or full_path.startswith(("api/", "assets/")):
             raise HTTPException(status_code=404, detail="Not Found")
-        candidate = dist / full_path
-        if full_path and candidate.is_file():
+        candidate = frontend_file(dist, full_path)
+        if candidate is not None:
             return FileResponse(str(candidate))
         return FileResponse(str(index))
