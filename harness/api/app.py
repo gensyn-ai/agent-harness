@@ -12,6 +12,7 @@ from harness.api import credentials
 from harness.api.deps import build_settings
 from harness.api.routers import control, guide, live, read
 from harness.api.settle_loop import SettleLoop
+from harness.api.static import frontend_file
 from harness.store.repository import Repository
 
 """
@@ -115,7 +116,7 @@ def create_app(
 def _mount_frontend(app: FastAPI, dist_dir: Optional[str]) -> None:
     if not dist_dir:
         return
-    dist = Path(dist_dir)
+    dist = Path(dist_dir).resolve()
     index = dist / "index.html"
     if not index.is_file():
         return
@@ -147,7 +148,7 @@ def _mount_frontend(app: FastAPI, dist_dir: Optional[str]) -> None:
             raise HTTPException(status_code=404, detail="Not Found")
         # A real static file (favicon, etc.) is served directly; everything else
         # falls back to the SPA shell.
-        candidate = dist / full_path
-        if full_path and candidate.is_file():
+        candidate = frontend_file(dist, full_path)
+        if candidate is not None:
             return FileResponse(str(candidate))
         return _index_response()
