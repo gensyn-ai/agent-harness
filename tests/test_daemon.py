@@ -86,3 +86,40 @@ def test_stop_live_process(tmp_path):
     assert stopped is True and pid == 444
     assert killed == [(444, signal.SIGTERM)]
     assert not pid_file.exists()   # cleaned after stop
+
+
+def test_is_alive_windows_waits_on_handle_without_signalling(monkeypatch):
+    """#122: on Windows `os.kill(pid, 0)` can interrupt the caller, so the
+    check must use a wait-only handle and never call `os.kill`."""
+    import sys
+    import types
+
+    def no_kill(*_):
+        raise AssertionError("os.kill must not be called on Windows")
+
+    closed = []
+    state = {"wait": 258}  # WAIT_TIMEOUT: still running
+
+    def open_process(access, inherit, pid):
+        if pid == 999:
+            err = OSError("no such process")
+            err.winerror = 87
+            raise err
+        return "handle"
+
+    fake = types.SimpleNamespace(
+        SYNCHRONIZE=0x00100000,
+        WAIT_TIMEOUT=258,
+        OpenProcess=open_process,
+        WaitForSingleObject=lambda handle, ms: state["wait"],
+        CloseHandle=closed.append,
+    )
+    monkeypatch.setitem(sys.modules, "_winapi", fake)
+    monkeypatch.setattr(daemon.os, "name", "nt")
+    monkeypatch.setattr(daemon.os, "kill", no_kill)
+
+    assert daemon._is_alive(1234) is True
+    state["wait"] = 0  # WAIT_OBJECT_0: exited
+    assert daemon._is_alive(1234) is False
+    assert daemon._is_alive(999) is False
+    assert closed == ["handle", "handle"]
