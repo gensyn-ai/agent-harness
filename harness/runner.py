@@ -1037,7 +1037,7 @@ def _seed_live_portfolio(
             for t in repo.get_agent_trades(
                 config.agent.name,
                 status="filled",
-                settled=False,
+                settled=None,
                 mode="live",
                 network=config.network,
                 wallet_address=wallet_address,
