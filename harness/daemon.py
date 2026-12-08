@@ -56,8 +56,27 @@ def write_pid(pid_file: Path, pid: int) -> None:
 
 
 def _is_alive(pid: int) -> bool:
-    """True if a process with `pid` exists (signal 0 probe)."""
+    """True if a process with `pid` exists.
+
+    On Windows `os.kill(pid, 0)` is not a harmless probe: it sends a console
+    control event that can interrupt the caller, so there we open a wait-only
+    handle and poll it with a zero timeout instead."""
+    if pid <= 0:
+        return False
     try:
+        if os.name == "nt":
+            import _winapi
+
+            try:
+                handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, pid)
+            except OSError as exc:
+                if exc.winerror == 87:  # ERROR_INVALID_PARAMETER: no such PID
+                    return False
+                raise
+            try:
+                return _winapi.WaitForSingleObject(handle, 0) == _winapi.WAIT_TIMEOUT
+            finally:
+                _winapi.CloseHandle(handle)
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
