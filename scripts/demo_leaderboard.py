@@ -173,15 +173,19 @@ def main() -> int:
     except FileExistsError:
         p.error(f"{db_file} already exists. To seed a new preview, delete it or choose a new --db path.")
 
-    repo = Repository.from_sqlite(args.db)
-    now = datetime.now(timezone.utc)
-    print("=" * 72)
-    print(f"Seeding leaderboard demo: {count} agents, ~3-day mark-to-market series -> {args.db}")
-    print("=" * 72)
-    for idx in range(count):
-        spec = AGENTS[idx]
-        rid = _seed_agent(repo, spec, idx, now)
-        print(f"  {spec[0]:16s} [{spec[2]:22s}] {spec[3]}/{spec[4]:5s} end=${spec[6]:,.0f} run={rid[:8]}…")
+    try:
+        repo = Repository.from_sqlite(args.db)
+        now = datetime.now(timezone.utc)
+        print("=" * 72)
+        print(f"Seeding leaderboard demo: {count} agents, ~3-day mark-to-market series -> {args.db}")
+        print("=" * 72)
+        for idx in range(count):
+            spec = AGENTS[idx]
+            rid = _seed_agent(repo, spec, idx, now)
+            print(f"  {spec[0]:16s} [{spec[2]:22s}] {spec[3]}/{spec[4]:5s} end=${spec[6]:,.0f} run={rid[:8]}…")
+    except BaseException:
+        db_file.unlink(missing_ok=True)  # only ever a file this run created
+        raise
 
     print("\nNow serve the public leaderboard:")
     print(f"  uv run --extra dashboard harness leaderboard-serve --db {args.db}")
