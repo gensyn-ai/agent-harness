@@ -153,10 +153,21 @@ def _open_positions(
     repo: Repository,
     agent_runs: list[Any],
     rep_steps: list[dict[str, Any]],
-    open_trades: list[Any],
+    filled: list[Any],
 ) -> list[LeaderboardPosition]:
-    """Build position cards from an agent's already-fetched filled+unsettled trades (the
-    caller passes them in so the trade query isn't repeated on the hot path)."""
+    """Build position cards from an agent's already-fetched filled trades (the caller
+    passes them in so the trade query isn't repeated on the hot path). Settled sells stay
+    in the replay so a partial sale reduces the holding. Only runs with the newest run's
+    mode and network (and wallet, for live) count, as in the runner's portfolio seed."""
+    rep = agent_runs[0]
+    same_book = {
+        r.run_id
+        for r in agent_runs
+        if r.mode == rep.mode
+        and r.network == rep.network
+        and (rep.mode != "live" or r.wallet_address == rep.wallet_address)
+    }
+    open_trades = [t for t in filled if t.run_id in same_book]
     if not open_trades:
         return []
     positions = open_positions_from_trades([t.model_dump() for t in open_trades])
@@ -201,9 +212,9 @@ def agent_open_positions(
     agent_runs = [r for r in repo.list_runs() if r.agent_name == agent_name]
     if not agent_runs:
         return None
-    open_trades = repo.get_agent_trades(agent_name, status="filled", settled=False)
+    filled = repo.get_agent_trades(agent_name, status="filled")
     rep_steps = repo.get_trajectory(agent_runs[0].run_id)["steps"]
-    return _open_positions(repo, agent_runs, rep_steps, open_trades)
+    return _open_positions(repo, agent_runs, rep_steps, filled)
 
 
 def _brier(repo: Repository, settled: list[Any]) -> Optional[float]:
@@ -252,11 +263,10 @@ def summarize_leaderboard(repo: Repository) -> list[LeaderboardRow]:
         current_value = latest["portfolio_value_usdc"] if latest else baseline
         cash = latest["cash_usdc"] if latest else baseline
 
-        # Fetch the agent's filled trades ONCE; derive settled + open subsets in memory
-        # (the open set is a subset of filled) instead of a second JOIN query per agent.
+        # Fetch the agent's filled trades ONCE; settled stats and open positions both
+        # derive from it in memory instead of a second JOIN query per agent.
         filled = repo.get_agent_trades(agent, status="filled", settled=None)
         settled = [t for t in filled if market_resolved(t)]
-        open_trades = [t for t in filled if t.market_settled is None]
         won, n_settled, win_rate = win_record(filled)
 
         rep_steps = repo.get_trajectory(rep.run_id)["steps"]
@@ -282,7 +292,7 @@ def summarize_leaderboard(repo: Repository) -> list[LeaderboardRow]:
                 settled_trades=n_settled,
                 won_trades=won,
                 last_decision=_last_decision(rep_steps),
-                open_positions=_open_positions(repo, agent_runs, rep_steps, open_trades),
+                open_positions=_open_positions(repo, agent_runs, rep_steps, filled),
                 run_id=rep.run_id,
                 run_ids=[r.run_id for r in agent_runs],
                 series=series,

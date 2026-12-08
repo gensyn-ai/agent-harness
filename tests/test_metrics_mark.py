@@ -71,3 +71,15 @@ def test_mark_to_market_cost_fallback_when_spot_missing():
     assert val.positions_value_usdc == 9.0       # 0xm @ 0.5 + 0xn @ cost (4.0)
     assert val.portfolio_value_usdc == 59.0
     assert val.unrealized_pnl_usdc == -1.0       # 5 marked - 6 cost on 0xm only
+
+
+def test_open_positions_sale_spanning_two_buys():
+    # Two 10-share buys, one 15-share sale: settlement books the first buy as closed by
+    # the sale (settled at its own cost, no winner). It must still absorb its 10 shares.
+    first = _trade(1, 0, 10.0, 4.0, settled=True)
+    first.update(winning_outcome_idx=None, won=None, payout_usdc=4.0)
+    sell = _trade(3, 0, 15.0, 7.5, side="sell", settled=True)
+    sell["payout_usdc"] = 6.0  # cost basis of the 15 sold shares
+    pos = open_positions_from_trades([first, _trade(2, 0, 10.0, 4.0), sell])
+    assert abs(pos[("0xm", 0)]["shares"] - 5.0) < 1e-9
+    assert abs(pos[("0xm", 0)]["cost_usdc"] - 2.0) < 1e-9
