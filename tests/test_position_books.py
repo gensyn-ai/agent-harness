@@ -255,3 +255,32 @@ def test_resolution_settled_buy_is_not_reopened():
     assert repo.get_agent_trades("trader", settled=False) == []
     books = build_position_books(repo, None, network="mainnet", sidecar_network="testnet")
     assert books.live == []
+
+
+def test_partial_sale_reduces_holding_in_position_books():
+    """#121: a sell settled at fill time (market still open) must still net against its buy."""
+    m = "0x1111111111111111111111111111111111111111"
+    repo = Repository(make_engine(":memory:"))
+    rid = repo.start_run(_cfg(name="trader", network="mainnet", mode="live"), "m")
+    _buy(repo, rid, market=m, outcome=0, shares=12.5, fill=5.0, mode="live")
+    repo.write_step(
+        rid,
+        step_idx=1,
+        observation={},
+        action_type="sell",
+        trade={
+            "market_address": m,
+            "outcome_idx": 0,
+            "side": "sell",
+            "shares": 2.5,
+            "fill_usdc": 1.0,
+            "mode": "live",
+            "simulated": False,
+            "status": "filled",
+            "market_settled": True,
+            "payout_usdc": 1.0,
+        },
+    )
+
+    books = build_position_books(repo, None, network="mainnet", sidecar_network="testnet")
+    assert [(r.market_address, r.shares) for r in books.live] == [(m, 10.0)]
