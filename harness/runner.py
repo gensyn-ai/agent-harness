@@ -1,18 +1,18 @@
 import itertools
 import json
 import logging
-import random
 import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
 from harness import pnl, risk
 from harness.config import DEFAULT_MAX_STEPS, HarnessConfig
+from harness.spend import SpendGuard, allow_unpriced
 from harness.delphi.client import (
     DelphiClientProtocol,
     DelphiError,
@@ -35,6 +35,7 @@ from harness.metrics import (
     open_positions_from_trades,
     reconstruct_portfolio_state,
     usage_cost,
+    usage_counts,
 )
 from harness.scaffolds import get_scaffold
 from harness.scaffolds.base import Scaffold, sanitize_rules
@@ -90,6 +91,12 @@ class RunResult:
     notes: list[str] = field(default_factory=list)
     error: Optional[str] = None
     holds_positions: bool = False  # the watcher wakes a position review while this is true
+    # Why the evaluation ended early, as a code the watcher acts on: spend_cap_run /
+    # spend_cap_session / spend_cap_day / session_runtime_reached / markets_unpriced end
+    # the session; no_actionable_markets / no_new_information / holds_exhausted pause
+    # timer wakes (#113).
+    stop_code: Optional[str] = None
+    spend_usd: float = 0.0
 
 
 def _market_by_id(markets: list[Market], market_id: str) -> Optional[Market]:
@@ -157,34 +164,6 @@ def _merge_usage(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-_SHADOW_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="shadow")
-
-
-def _shadow_decision(
-    scaffold: Scaffold, llm: LLMClient, prompt: Any, think_kw: dict[str, Any]
-) -> dict[str, Any]:
-    """The decision the same prompt gets without the journal. Recorded, never executed;
-    a failure here must not affect the real decision."""
-    t0 = time.monotonic()
-    try:
-        d, _raw, usage, _retried, _first = _think(
-            scaffold, llm, prompt.system, prompt.user, **think_kw
-        )
-    except Exception as e:  # noqa: BLE001
-        return {"error": f"{type(e).__name__}: {e}"}
-    return {
-        "action": d.action,
-        "market_address": d.market_address,
-        "outcome_idx": d.outcome_idx,
-        "size_usdc": d.size_usdc,
-        "estimates": d.estimates,
-        "reasoning": d.reasoning,
-        "official_source_checked": d.official_source_checked,
-        "usage": usage,
-        "latency_ms": int((time.monotonic() - t0) * 1000),
-    }
-
-
 def _think(
     scaffold: Scaffold,
     llm: LLMClient,
@@ -197,14 +176,21 @@ def _think(
     web_search: bool = False,
     web_search_max_results: int | None = None,
     web_search_max_total_results: int | None = None,
+    cache_prefix: str = "",
+    on_usage: Optional[Callable[[dict[str, Any]], None]] = None,
+    may_retry: Optional[Callable[[], bool]] = None,
 ) -> tuple[Decision, str, dict[str, Any], bool, Optional[str]]:
     """LLM call + parse, with one validate-and-retry, then fall back to hold.
+
+    `on_usage` gets each model call's usage as soon as it returns. `may_retry` returning
+    False forbids the retry (a spend cap or the session deadline was reached).
     """
 
     def call(u: str, *, use_web_search: bool):
-        return llm.complete(
+        result = llm.complete(
             system,
             u,
+            cache_prefix=cache_prefix,
             model_identifier=model_identifier,
             temperature=temperature,
             max_tokens=max_tokens,
@@ -212,12 +198,20 @@ def _think(
             web_search_max_results=web_search_max_results,
             web_search_max_total_results=web_search_max_total_results,
         )
+        if on_usage is not None:
+            on_usage(result.usage)
+        return result
 
     result = call(user, use_web_search=web_search)
     decision = scaffold.parse_decision(result.text)
     retried = False
     first_attempt_raw: Optional[str] = None
     usage = dict(result.usage)
+    if decision is None and may_retry is not None and not may_retry():
+        return (
+            Decision(action="hold", reasoning="unparseable model output; no retry (limit reached)"),
+            result.text, usage, False, result.text,
+        )
     if decision is None:
         retried = True
         first_attempt_raw = result.text
@@ -256,7 +250,11 @@ def run(
     session_id: Optional[str] = None,
     wake_reason: Optional[str] = None,
     cycle_idx: Optional[int] = None,
+    deadline: Optional[float] = None,
+    monotonic: Callable[[], float] = time.monotonic,
 ) -> RunResult:
+    """One evaluation. `deadline` (on the `monotonic` clock) is when the continuous
+    session's time limit runs out: no model call is started after it (#113)."""
     model_identifier = config.model.resolve_model_identifier()
 
     # Lazy real dependencies (tests inject mocks).
@@ -331,7 +329,8 @@ def run(
         # Settle past bets and curate the journal before deciding. Learning is
         # auxiliary: a reflection failure must never crash a trading run.
         journal_text = ""
-        spent_usd = 0.0  # reported model cost so far this run, for model.max_spend_usd
+        guard = SpendGuard(config, repo, run_id, session_id, model_identifier)
+        stop_code: Optional[str] = None
         if config.memory.enabled:
             from harness import reflection
 
@@ -341,7 +340,7 @@ def run(
                     notes.append(out.seed_note)
                 if out.usage is not None:
                     repo.set_run_llm_usage(run_id, out.usage)
-                    spent_usd += usage_cost(out.usage) or 0.0
+                    guard.record(out.usage)
                 if out.reflected:
                     notes.append(
                         f"reflection: updated journal from {out.reflected} settled trade(s)"
@@ -409,6 +408,14 @@ def run(
         ))))
         consecutive_holds = 0
         last_hold_fingerprint: Optional[str] = None
+        # Why web search is off for the rest of this evaluation, if it is (#105).
+        search_off: Optional[str] = None
+        if (
+            config.model.web_search
+            and wake_reason == "position_review"
+            and not config.model.web_search_on_position_review
+        ):
+            search_off = "position review"
         status = "completed"
         interrupted: Optional[str] = None  # transient provider failure after partial progress
         recorded_stop: Optional[str] = None
@@ -439,9 +446,16 @@ def run(
                 if session_stop:
                     notes.append(session_stop)
                     break
-                cap = config.model.max_spend_usd
-                if cap is not None and spent_usd >= cap:
-                    recorded_stop = f"stopped: spend cap reached (${spent_usd:.4f} of ${cap:.2f})"
+                # Before every model call: the three spend caps, then the session clock.
+                limit = guard.stop()
+                if limit is None and deadline is not None and monotonic() >= deadline:
+                    limit = (
+                        "session_runtime_reached",
+                        "stopped: session_runtime_reached (the session's time limit ran out "
+                        "during this evaluation)",
+                    )
+                if limit is not None:
+                    stop_code, recorded_stop = limit
                     notes.append(recorded_stop)
                     break
 
@@ -454,6 +468,30 @@ def run(
                 observed_at = datetime.now(timezone.utc)
                 markets = [] if buys_exhausted else scaffold.select_markets(client)
                 markets = [m for m in markets if _market_is_open(m)]
+                # A market the SDK cannot price cannot be traded: never show it (#112),
+                # and stop before the first model call when most of the list is like
+                # that (#128), which means the SDK does not know these contracts.
+                unpriced = [m for m in markets if not m.spot_prices]
+                markets = [m for m in markets if m.spot_prices]
+                if unpriced:
+                    logger.warning(
+                        "%d of %d listed markets came back without a price and were left out",
+                        len(unpriced), len(unpriced) + len(markets),
+                    )
+                if (
+                    step_idx == 0
+                    and len(unpriced) > len(markets)
+                    and not allow_unpriced()
+                ):
+                    stop_code = "markets_unpriced"
+                    recorded_stop = (
+                        f"stopped: markets_unpriced (the SDK cannot price {len(unpriced)} of "
+                        f"{len(unpriced) + len(markets)} listed markets; check the Delphi SDK "
+                        "version. Set HARNESS_ALLOW_UNPRICED=1 on the server to trade the "
+                        "priced ones anyway)"
+                    )
+                    notes.append(recorded_stop)
+                    break
                 # Always observe markets the agent already holds, even if they fall outside
                 # the scaffold's top-N selection, so it can assess (e.g. hold) existing
                 # positions instead of being blind to them.
@@ -498,50 +536,56 @@ def run(
                     references=references,
                     entries=entries,
                     recent_trades=recent_trades,
+                    research=_prior_research(repo, config),
                 )
+                # Web search for this step (#105): off on a position review unless asked
+                # for, off once a call searched more than its allowance, and off when
+                # every market shown was already researched at the price it has now.
+                search_on = config.model.web_search and search_off is None
+                if search_on and _all_researched(observation):
+                    search_on = False
+                observation["web_search"] = search_on
 
                 # Skip the model call when it has nothing it could do.
                 if not _has_actionable_market(observation):
+                    stop_code = "no_actionable_markets"
                     notes.append("stopped: no_actionable_markets (no buyable market and no sellable position)")
                     break
 
                 # The model already held on this exact observation; asking again buys nothing.
                 fingerprint = _observation_fingerprint(observation)
                 if fingerprint == last_hold_fingerprint:
+                    stop_code = "no_new_information"
                     recorded_stop = "stopped: no_new_information (observation unchanged since last hold)"
                     notes.append(recorded_stop)
                     break
 
                 # THINK
                 prompt = scaffold.build_prompt(observation)
+                per_search = config.model.web_search_max_results
                 think_kw: dict[str, Any] = dict(
                     model_identifier=model_identifier,
                     temperature=config.model.temperature,
                     max_tokens=config.model.max_tokens,
-                    web_search=config.model.web_search,
-                    web_search_max_results=config.model.web_search_max_results,
-                    web_search_max_total_results=config.model.web_search_max_total_results,
+                    web_search=search_on,
+                    web_search_max_results=per_search,
+                    # Results across the whole call: at most the allowed searches' worth.
+                    web_search_max_total_results=min(
+                        config.model.web_search_max_total_results,
+                        per_search * config.model.web_search_max_calls_per_step,
+                    ),
+                    cache_prefix=prompt.cache_prefix,
                 )
-                shadow_future = noise_future = None
-                if (
-                    config.memory.enabled
-                    and config.memory.shadow_without_journal
-                    and journal_text.strip()
-                ):
-                    shadow_prompt = scaffold.build_prompt({**observation, "journal": ""})
-                    shadow_future = _SHADOW_POOL.submit(
-                        _shadow_decision, scaffold, llm, shadow_prompt, think_kw
-                    )
-                    # A second no-journal answer on some steps: how often two answers to
-                    # the identical prompt disagree by chance (the comparison's noise floor).
-                    if random.random() < config.memory.shadow_noise_rate:
-                        noise_future = _SHADOW_POOL.submit(
-                            _shadow_decision, scaffold, llm, shadow_prompt, think_kw
-                        )
+
+                def _may_retry() -> bool:
+                    # The parse retry is a second model call: the limits apply to it too.
+                    return guard.stop() is None and (deadline is None or monotonic() < deadline)
+
                 t0 = time.monotonic()
                 try:
                     decision, raw_text, usage, retried, first_parse_raw = _think(
-                        scaffold, llm, prompt.system, prompt.user, **think_kw
+                        scaffold, llm, prompt.system, prompt.user,
+                        on_usage=guard.record, may_retry=_may_retry, **think_kw
                     )
                 except LLMAuthError:
                     raise
@@ -554,10 +598,19 @@ def run(
                     notes.append(f"step {step_idx}: LLM call failed — stopping early ({e})")
                     break
                 latency_ms = int((time.monotonic() - t0) * 1000)
-                shadow = shadow_future.result() if shadow_future is not None else None
-                noise = noise_future.result() if noise_future is not None else None
-                for u in (usage, (shadow or {}).get("usage"), (noise or {}).get("usage")):
-                    spent_usd += usage_cost(u) or 0.0
+                step_cost = usage_cost(usage) or 0.0
+                step_searches = usage_counts(usage)["web_searches"]
+                if search_on and step_searches > config.model.web_search_max_calls_per_step:
+                    search_off = (
+                        f"a call made {step_searches} searches "
+                        f"(limit {config.model.web_search_max_calls_per_step})"
+                    )
+                    notes.append(f"step {step_idx}: web search off for the rest of the evaluation — {search_off}")
+                print(
+                    f"run: step {step_idx} action={decision.action} cost=${step_cost:.2f} "
+                    f"{guard.summary()} searches={step_searches}",
+                    flush=True,
+                )
 
                 # A stop requested while the model was thinking (which can take minutes
                 # with web search) must win over the decision it produced — never place
@@ -582,13 +635,12 @@ def run(
                     "official_source_checked": decision.official_source_checked,
                     # What the harness actually showed the model for the chosen market.
                     "data_used": _data_used(observation, decision.market_address),
+                    # The chosen market's prices now: later steps compare against them
+                    # to tell whether this research is still current (#105).
+                    "spot_prices": _spot_of(observation, decision.market_address),
                     "retried_parse": retried,
                     "first_parse_attempt_raw": first_parse_raw,
                 }
-                if shadow is not None:
-                    action_params["shadow_without_journal"] = shadow
-                if noise is not None:
-                    action_params["shadow_noise"] = noise
                 action_result: dict[str, Any] = {}
                 tx_hash: Optional[str] = None
                 trade_row: Optional[dict[str, Any]] = None
@@ -602,7 +654,7 @@ def run(
                         run_id,
                         step_idx=step_idx,
                         observation=observation,
-                        prompt=prompt.model_dump(),
+                        prompt=prompt.stored(),
                         llm_response_raw=raw_text,
                         llm_usage=usage,
                         action_type="hold",
@@ -619,6 +671,7 @@ def run(
                     consecutive_holds += 1
                     last_hold_fingerprint = fingerprint
                     if consecutive_holds >= max_holds:
+                        stop_code = "holds_exhausted"
                         recorded_stop = f"stopped: holds_exhausted ({consecutive_holds} holds in a row)"
                         notes.append(recorded_stop)
                         break
@@ -636,7 +689,7 @@ def run(
                         run_id,
                         step_idx=step_idx,
                         observation=observation,
-                        prompt=prompt.model_dump(),
+                        prompt=prompt.stored(),
                         llm_response_raw=raw_text,
                         llm_usage=usage,
                         action_type=decision.action,
@@ -920,7 +973,7 @@ def run(
                     run_id,
                     step_idx=step_idx,
                     observation=observation,
-                    prompt=prompt.model_dump(),
+                    prompt=prompt.stored(),
                     llm_response_raw=raw_text,
                     llm_usage=usage,
                     action_type=action_type,
@@ -1005,6 +1058,8 @@ def run(
         return RunResult(
             run_id, status, config.mode, fills_done, final_pnl, export_path, notes,
             holds_positions=bool(portfolio.open_market_ids()),
+            stop_code=stop_code,
+            spend_usd=round(guard.spent, 6),
         )
     finally:
         if owns_client:
@@ -1088,6 +1143,64 @@ def _seed_live_portfolio(
             "live portfolio seed failed for %s: %s: %s",
             config.agent.name, type(e).__name__, e,
         )
+
+
+# Research younger than this is shown again in the prompt, so the model does not repeat
+# the same searches for a market whose price has not moved (#105).
+RESEARCH_REUSE_HOURS = 6
+RESEARCH_ITEMS_SHOWN = 4
+# A price within this many probability points of the price at research time is "unchanged".
+RESEARCH_PRICE_TOLERANCE = 0.02
+
+
+def _prior_research(repo: Repository, config: HarnessConfig) -> dict[str, dict[str, Any]]:
+    """Per market (lowercased id): the evidence this agent last recorded for it and the
+    prices it saw then. Best-effort: reuse must never block a run."""
+    try:
+        since = datetime.now(timezone.utc) - timedelta(hours=RESEARCH_REUSE_HOURS)
+        out: dict[str, dict[str, Any]] = {}
+        for ts, params in repo.recent_decisions(
+            config.agent.name, network=config.network, mode=config.mode, since=since
+        ):
+            market = (params.get("market_address") or "").lower()
+            evidence = params.get("evidence") or []
+            if not market or not evidence or market in out:
+                continue
+            out[market] = {
+                "at": ts.isoformat(timespec="seconds"),
+                "spot_prices": params.get("spot_prices"),
+                "evidence": [
+                    {k: str(e.get(k))[:200] for k in ("claim", "value", "source_url", "as_of")}
+                    for e in evidence[:RESEARCH_ITEMS_SHOWN]
+                    if isinstance(e, dict)
+                ],
+            }
+        return out
+    except Exception as e:  # noqa: BLE001 — research reuse is auxiliary, never fatal
+        logger.warning("prior research skipped for %s: %s: %s", config.agent.name, type(e).__name__, e)
+        return {}
+
+
+def _research_view(found: Optional[dict[str, Any]], spot: Optional[list[float]]) -> Optional[dict[str, Any]]:
+    if not found:
+        return None
+    then = found.get("spot_prices") or []
+    now = spot or []
+    unchanged = bool(then) and len(then) == len(now) and all(
+        isinstance(a, (int, float)) and isinstance(b, (int, float))
+        and abs(a - b) < RESEARCH_PRICE_TOLERANCE
+        for a, b in zip(then, now)
+    )
+    return {"at": found["at"], "evidence": found["evidence"], "unchanged": unchanged}
+
+
+def _all_researched(observation: dict[str, Any]) -> bool:
+    """True when every market the model could act on was already researched at the price
+    it has now, so a search this step would only repeat one."""
+    actionable = [m for m in observation["markets"] if m["buy_allowed"] or m["position"]]
+    return bool(actionable) and all(
+        (m.get("prior_research") or {}).get("unchanged") for m in actionable
+    )
 
 
 RECENT_TRADES_SHOWN = 5
@@ -1233,8 +1346,10 @@ def _build_observation(
     references: Optional[dict[str, dict[str, Any]]] = None,
     entries: Optional[dict[tuple[str, int], dict[str, Any]]] = None,
     recent_trades: Optional[list[dict[str, Any]]] = None,
+    research: Optional[dict[str, dict[str, Any]]] = None,
 ) -> dict[str, Any]:
     risk_cfg = config.risk
+    research = research or {}
     entries = entries or {}
     observed_at = observed_at or datetime.now(timezone.utc)
     references = references or {}
@@ -1323,6 +1438,7 @@ def _build_observation(
                 "position_room_usdc": round(position_room, 6),
                 "prices_as_of": observed_at.isoformat(timespec="seconds"),
                 "reference_price": references.get(market_id, {"status": "missing"}),
+                "prior_research": _research_view(research.get(market_id), m.spot_prices),
             }
         )
     unpriced = sum(1 for m in markets if not m.spot_prices)
@@ -1389,6 +1505,13 @@ def _has_actionable_market(observation: dict[str, Any]) -> bool:
         m["buy_allowed"] or (sells_enabled and m["position"] and m["spot_prices"])
         for m in observation["markets"]
     )
+
+
+def _spot_of(observation: dict[str, Any], market_address: Optional[str]) -> Optional[list[float]]:
+    for m in observation.get("markets", []):
+        if m["id"].lower() == (market_address or "").lower():
+            return m.get("spot_prices")
+    return None
 
 
 def _data_used(observation: dict[str, Any], market_address: Optional[str]) -> Optional[list[dict[str, Any]]]:

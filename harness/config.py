@@ -5,7 +5,15 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 """
 Config layer: YAML -> validated Pydantic `HarnessConfig`.
@@ -13,6 +21,25 @@ Config layer: YAML -> validated Pydantic `HarnessConfig`.
 
 class ConfigError(Exception):
     """Raised when a config file is missing, unparseable, or fails validation."""
+
+
+# Bounds for the cost-critical settings (#109). This module is the single source of
+# truth: the API serves them from `bounds()` and the dashboard reads them from there.
+DEFAULT_RUN_SPEND_USD = 5.0
+MAX_RUN_SPEND_USD = 100.0  # the server can lower or raise it: HARNESS_MAX_RUN_SPEND_USD
+DEFAULT_SESSION_SPEND_USD = 25.0
+MAX_SESSION_SPEND_USD = 500.0
+MAX_COMPETITION_SESSION_SPEND_USD = 5000.0
+DEFAULT_DAILY_SPEND_USD = 50.0  # across all agents; server only: HARNESS_DAILY_SPEND_USD
+MAX_TOKENS_LIMIT = 16000
+WEB_SEARCH_MAX_RESULTS_LIMIT = 10
+WEB_SEARCH_MAX_TOTAL_RESULTS_LIMIT = 50
+WEB_SEARCH_MAX_CALLS_LIMIT = 5
+MARKET_LIMIT_DEFAULT = 15
+MARKET_LIMIT_MAX = 25
+MAX_CYCLES_LIMIT = 48
+MIN_WAKE_INTERVAL_SECONDS = 300
+MAX_IDLE_EVALUATIONS_LIMIT = 10
 
 
 class _Strict(BaseModel):
@@ -30,16 +57,36 @@ class ModelCfg(_Strict):
     provider: str = "openrouter"
     model_identifier: str | None = None  # None -> resolve from OPENROUTER_MODEL env
     temperature: float = 0.2
-    max_tokens: int = Field(16000, ge=1)  # reasoning models burn many tokens before the JSON answer
+    max_tokens: int = Field(16000, ge=1, le=MAX_TOKENS_LIMIT)  # reasoning models burn many tokens before the JSON answer
     api_key_env: str = "OPENROUTER_API_KEY"
     web_search: bool = True  # Let the model reach for web search when an outcome hinges on recent news.
-    # OpenRouter openrouter:web_search caps (cost/context seatbelt). Defaults match the
-    # historical hardcoded values; raise them in Configure / YAML for deeper research.
-    web_search_max_results: int = Field(5, ge=1, le=25)
-    web_search_max_total_results: int = Field(10, ge=1, le=100)
-    # Optional per-run model spend cap in USD; None = uncapped. Counts only the cost the
-    # provider reports.
-    max_spend_usd: float | None = Field(None, gt=0)
+    # OpenRouter openrouter:web_search caps (cost/context seatbelt, #105).
+    web_search_max_results: int = Field(5, ge=1, le=WEB_SEARCH_MAX_RESULTS_LIMIT)
+    web_search_max_total_results: int = Field(10, ge=1, le=WEB_SEARCH_MAX_TOTAL_RESULTS_LIMIT)
+    # Searches one model call may make. A call that makes more turns search off for the
+    # rest of the evaluation.
+    web_search_max_calls_per_step: int = Field(2, ge=1, le=WEB_SEARCH_MAX_CALLS_LIMIT)
+    # A position-review wake re-checks holdings the agent already researched; it searches
+    # only when this is on.
+    web_search_on_position_review: bool = False
+    # Model spend cap for one evaluation, in USD (#100). Always set: null and a missing
+    # value both mean the default. Counts only the cost the provider reports.
+    max_spend_usd: float = Field(DEFAULT_RUN_SPEND_USD, gt=0)
+
+    @field_validator("max_spend_usd", mode="before")
+    @classmethod
+    def _spend_cap_is_never_null(cls, v: Any) -> Any:
+        return DEFAULT_RUN_SPEND_USD if v is None else v
+
+    @model_validator(mode="after")
+    def _search_totals_agree(self) -> "ModelCfg":
+        if self.web_search_max_total_results < self.web_search_max_results:
+            raise ValueError(
+                f"web_search_max_total_results ({self.web_search_max_total_results}) is below "
+                f"web_search_max_results ({self.web_search_max_results}); one search could "
+                "not return its results"
+            )
+        return self
 
     @field_validator("provider")
     @classmethod
@@ -134,7 +181,7 @@ class MarketSelectionCfg(_Strict):
     # None = do not filter. True (default) = verifiable settlement only — daily
     # gold/BTC/price markets are verifiable; legacy non-verifiable markets are excluded.
     verifiable: bool | None = True
-    limit: int = Field(20, ge=1, le=100)
+    limit: int = Field(MARKET_LIMIT_DEFAULT, ge=1, le=MARKET_LIMIT_MAX)
     market_ids: list[str] = Field(default_factory=list)
 
     @model_validator(mode="before")
@@ -248,13 +295,21 @@ class MemoryCfg(_Strict):
     # Reflection may web-search the market's data sources for the settled figure, so it can
     # compare what the agent believed with what actually decided the market.
     reflection_web_search: bool = True
-    # Experimental: on each decision, also ask the same prompt WITHOUT the journal (in
-    # parallel, never executed) so the journal's effect is measured on the same moment.
-    # Doubles decision-call spend while the journal is non-empty.
+    # Disabled (#111): the no-journal comparison made up to three model calls per step and
+    # its results were not usable. The fields stay so saved configs still load; turning
+    # the comparison on is refused.
     shadow_without_journal: bool = False
-    # Share of compared decisions that get a SECOND no-journal answer, measuring how often
-    # two answers disagree from sampling randomness alone (the comparison's noise floor).
     shadow_noise_rate: float = Field(0.2, ge=0.0, le=1.0)
+
+    @field_validator("shadow_without_journal")
+    @classmethod
+    def _shadow_is_disabled(cls, v: bool) -> bool:
+        if v:
+            raise ValueError(
+                "memory.shadow_without_journal is disabled (#111): the comparison doubled "
+                "or tripled model calls per step. Set it to false."
+            )
+        return v
     # Start this agent from another agent's journal (by agent name, default journal
     # location under the same db dir). Copied once, only while this agent has no journal.
     seed_from: str | None = None
@@ -264,8 +319,8 @@ class MemoryCfg(_Strict):
 # their default so existing configs keep their identity (and their fleet history).
 _HASH_OMIT_IF_DEFAULT: dict[str, tuple[str, ...]] = {
     "memory": ("reflection_web_search", "shadow_without_journal", "shadow_noise_rate", "seed_from"),
-    "model": ("max_spend_usd",),
-    "watch": ("position_review_seconds", "cadence"),
+    "model": ("max_spend_usd", "web_search_max_calls_per_step", "web_search_on_position_review"),
+    "watch": ("position_review_seconds", "cadence", "max_session_spend_usd", "max_idle_evaluations"),
 }
 
 
@@ -290,6 +345,16 @@ class WatchCfg(_Strict):
     # How the run was launched. None = not recorded (older configs, CLI). The launch form
     # writes it, so it no longer has to read `max_cycles: null` as "continuous" (#143).
     cadence: Literal["one-shot", "timed", "continuous"] | None = None
+    # Model spend cap for the whole continuous session, in USD (#100).
+    max_session_spend_usd: float = Field(DEFAULT_SESSION_SPEND_USD, gt=0)
+    # Stop the session after this many evaluations in a row without a trade (#113).
+    # None = never; only a competition daemon may run without it.
+    max_idle_evaluations: int | None = Field(3, ge=1, le=MAX_IDLE_EVALUATIONS_LIMIT)
+
+    @field_validator("max_session_spend_usd", mode="before")
+    @classmethod
+    def _session_cap_is_never_null(cls, v: Any) -> Any:
+        return DEFAULT_SESSION_SPEND_USD if v is None else v
 
 
 class DisplayCfg(_Strict):
@@ -331,36 +396,84 @@ def server_allows_indefinite() -> bool:
     return os.environ.get("HARNESS_ALLOW_INDEFINITE", "").strip().lower() in ("1", "true", "yes")
 
 
+def _env_usd(name: str, default: float | None) -> float | None:
+    """A dollar limit from the server's environment. Unset = `default`; "off", "none" or
+    0 = no limit; anything unreadable = `default` (never silently unlimited)."""
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    if raw in ("off", "none", "0"):
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+def max_run_spend_usd() -> float:
+    """The highest model.max_spend_usd a launch may ask for (server setting)."""
+    return _env_usd("HARNESS_MAX_RUN_SPEND_USD", MAX_RUN_SPEND_USD) or MAX_RUN_SPEND_USD
+
+
+def daily_spend_cap_usd() -> float | None:
+    """Model spend allowed per UTC day across all agents (#100). Server only: neither the
+    dashboard nor a config can change it. None = the operator turned it off."""
+    return _env_usd("HARNESS_DAILY_SPEND_USD", DEFAULT_DAILY_SPEND_USD)
+
+
 def assert_max_steps_bounds(config: "HarnessConfig") -> None:
-    """Refuse a launch whose max_steps is outside 1-30 (#142). No opt-out."""
+    """Refuse a launch whose max_steps is outside 1-30 (#142) or whose spend cap is above
+    the server's limit (#100). No opt-out."""
     steps = configured_max_steps(config)
     if not 1 <= steps <= MAX_STEPS_LIMIT:
         raise ConfigError(f"scaffold.params.max_steps must be 1-{MAX_STEPS_LIMIT}, got {steps}")
+    limit = max_run_spend_usd()
+    if config.model.max_spend_usd > limit:
+        raise ConfigError(
+            f"model.max_spend_usd must be at most {limit:g} (server limit), "
+            f"got {config.model.max_spend_usd:g}"
+        )
 
 
 def assert_continuous_session_bounds(
-    config: "HarnessConfig", *, max_runtime_seconds: int = MAX_CONTINUOUS_RUNTIME_SECONDS
+    config: "HarnessConfig",
+    *,
+    max_runtime_seconds: int = MAX_CONTINUOUS_RUNTIME_SECONDS,
+    competition: bool = False,
 ) -> None:
     """Refuse a continuous session that would run unbounded without an explicit opt-in.
 
     YAML may still load unlimited values (saved library files stay readable). Every
     continuous launch path calls this so a sep_15-style week-long burn cannot start.
-    max_steps must be 1-30 always; the other limits can be lifted only by the server's
-    HARNESS_ALLOW_INDEFINITE, never by the config.
+    max_steps and the spend caps are always bounded; the other limits can be lifted only
+    by the server's HARNESS_ALLOW_INDEFINITE, never by the config. A competition daemon
+    (`competition=True`) gets the longer competition limits.
     """
     assert_max_steps_bounds(config)
+    watch = config.watch
+    session_limit = MAX_COMPETITION_SESSION_SPEND_USD if competition else MAX_SESSION_SPEND_USD
+    if watch.max_session_spend_usd > session_limit:
+        raise ConfigError(
+            f"watch.max_session_spend_usd must be at most {session_limit:g}, "
+            f"got {watch.max_session_spend_usd:g}"
+        )
     if server_allows_indefinite():
         return
     opt_out = "(or set HARNESS_ALLOW_INDEFINITE on the server)"
-    watch = config.watch
     problems: list[str] = []
     if config.risk.max_open_markets < 0:
         problems.append(f"risk.max_open_markets=-1 {opt_out}")
-    if is_live_mode(config.mode) and watch.min_wake_interval_seconds <= 0:
-        problems.append(f"watch.min_wake_interval_seconds=0 on a live continuous agent {opt_out}")
-    # The session spend cap (#140) waits on the hard spend caps in #100.
+    if watch.min_wake_interval_seconds < MIN_WAKE_INTERVAL_SECONDS:
+        problems.append(
+            f"watch.min_wake_interval_seconds must be at least {MIN_WAKE_INTERVAL_SECONDS} {opt_out}"
+        )
+    if watch.max_idle_evaluations is None and not competition:
+        problems.append(f"{config.mode} continuous requires watch.max_idle_evaluations {opt_out}")
     if watch.max_cycles is None:
         problems.append(f"{config.mode} continuous requires watch.max_cycles {opt_out}")
+    elif not competition and watch.max_cycles > MAX_CYCLES_LIMIT:
+        problems.append(f"watch.max_cycles must be at most {MAX_CYCLES_LIMIT} {opt_out}")
     if watch.max_runtime_seconds is None:
         problems.append(f"{config.mode} continuous requires watch.max_runtime_seconds {opt_out}")
     elif watch.max_runtime_seconds > max_runtime_seconds:
@@ -370,6 +483,78 @@ def assert_continuous_session_bounds(
         )
     if problems:
         raise ConfigError("continuous session is unbounded:\n  - " + "\n  - ".join(problems))
+
+
+def bounds() -> dict[str, Any]:
+    """Limits and defaults of the bounded settings, for the API and the dashboard (#109)."""
+    return {
+        "max_spend_usd": {"default": DEFAULT_RUN_SPEND_USD, "max": max_run_spend_usd()},
+        "max_session_spend_usd": {"default": DEFAULT_SESSION_SPEND_USD, "max": MAX_SESSION_SPEND_USD},
+        "daily_spend_usd": {"cap": daily_spend_cap_usd()},
+        "max_steps": {"default": DEFAULT_MAX_STEPS, "min": 1, "max": MAX_STEPS_LIMIT},
+        "max_cycles": {"default": 6, "min": 1, "max": MAX_CYCLES_LIMIT},
+        "max_runtime_seconds": {"default": 4 * 3600, "min": 1, "max": MAX_CONTINUOUS_RUNTIME_SECONDS},
+        "min_wake_interval_seconds": {"default": 900, "min": MIN_WAKE_INTERVAL_SECONDS},
+        "max_idle_evaluations": {"default": 3, "min": 1, "max": MAX_IDLE_EVALUATIONS_LIMIT},
+        "max_tokens": {"default": 16000, "min": 1, "max": MAX_TOKENS_LIMIT},
+        "web_search_max_results": {"default": 5, "min": 1, "max": WEB_SEARCH_MAX_RESULTS_LIMIT},
+        "web_search_max_total_results": {
+            "default": 10, "min": 1, "max": WEB_SEARCH_MAX_TOTAL_RESULTS_LIMIT,
+        },
+        "web_search_max_calls_per_step": {"default": 2, "min": 1, "max": WEB_SEARCH_MAX_CALLS_LIMIT},
+        "market_limit": {"default": MARKET_LIMIT_DEFAULT, "min": 1, "max": MARKET_LIMIT_MAX},
+        "max_consecutive_holds": {"default": 2, "min": 1, "max": 5},
+    }
+
+
+def clamp_legacy(raw: dict[str, Any]) -> list[str]:
+    """Bring a saved config from before the bounds (#109) inside them, in place.
+
+    Only for files already on disk (`load_config`): a launch through the API is validated
+    as sent and gets a 422. Returns one line per changed setting, for the caller to show.
+    """
+    notices: list[str] = []
+
+    def block(name: str) -> dict[str, Any]:
+        b = raw.get(name)
+        return b if isinstance(b, dict) else {}
+
+    def clamp(section: str, key: str, hi: float, lo: float | None = None) -> None:
+        b = block(section)
+        v = b.get(key)
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return
+        new = min(v, hi) if lo is None else max(lo, min(v, hi))
+        if new != v:
+            b[key] = type(v)(new)
+            notices.append(f"{section}.{key}: {v} is outside the limits, using {b[key]}")
+
+    clamp("model", "max_tokens", MAX_TOKENS_LIMIT)
+    clamp("model", "web_search_max_results", WEB_SEARCH_MAX_RESULTS_LIMIT)
+    clamp("model", "web_search_max_total_results", WEB_SEARCH_MAX_TOTAL_RESULTS_LIMIT)
+    clamp("market_selection", "limit", MARKET_LIMIT_MAX)
+    model = block("model")
+    per, total = model.get("web_search_max_results"), model.get("web_search_max_total_results")
+    if isinstance(per, int) and isinstance(total, int) and total < per:
+        model["web_search_max_total_results"] = per
+        notices.append(
+            f"model.web_search_max_total_results: {total} is below "
+            f"web_search_max_results, using {per}"
+        )
+    memory = block("memory")
+    if memory.get("shadow_without_journal") is True:
+        memory["shadow_without_journal"] = False
+        notices.append("memory.shadow_without_journal: the comparison is disabled (#111), turned off")
+    params = block("scaffold").get("params")
+    if isinstance(params, dict) and isinstance(params.get("max_steps"), int):
+        steps = params["max_steps"]
+        if not 1 <= steps <= MAX_STEPS_LIMIT:
+            params["max_steps"] = MAX_STEPS_LIMIT if steps > MAX_STEPS_LIMIT else DEFAULT_MAX_STEPS
+            notices.append(
+                f"scaffold.params.max_steps: {steps} is outside 1-{MAX_STEPS_LIMIT}, "
+                f"using {params['max_steps']}"
+            )
+    return notices
 
 
 class HarnessConfig(_Strict):
@@ -395,6 +580,12 @@ class HarnessConfig(_Strict):
     watch: WatchCfg = Field(default_factory=WatchCfg)
     memory: MemoryCfg = Field(default_factory=MemoryCfg)
     display: DisplayCfg = Field(default_factory=DisplayCfg)
+    # Settings `load_config` moved inside the limits. Not part of the config itself.
+    _notices: list[str] = PrivateAttr(default_factory=list)
+
+    @property
+    def notices(self) -> list[str]:
+        return list(self._notices)
 
     def canonical_dict(self) -> dict[str, Any]:
         """Deterministic, JSON-serializable view of the validated config."""
@@ -434,7 +625,10 @@ def load_config(path: str | Path) -> HarnessConfig:
         raise ConfigError(f"Config file is empty: {p}")
     if not isinstance(raw, dict):
         raise ConfigError(f"Config root must be a mapping, got {type(raw).__name__}: {p}")
+    notices = clamp_legacy(raw)
     try:
-        return HarnessConfig.model_validate(raw)
+        config = HarnessConfig.model_validate(raw)
     except ValidationError as e:
         raise ConfigError(_format_validation_error(p, e)) from e
+    config._notices = notices
+    return config

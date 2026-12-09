@@ -1,4 +1,5 @@
-"""Same-moment with/without-journal decisions: recording in the runner, then scoring."""
+"""With/without-journal comparison: the runner no longer makes it (#111); runs that
+recorded one are still scored."""
 
 from pathlib import Path
 
@@ -25,45 +26,68 @@ def _journal_aware_llm():
     )
 
 
-def _shadow_cfg(tmp_path, *, shadow_on=True, noise_rate=0.0):
-    cfg = _cfg(tmp_path, shadow_without_journal=shadow_on, shadow_noise_rate=noise_rate)
+def _shadow_cfg(tmp_path):
+    cfg = _cfg(tmp_path)
     cfg.logging.export_jsonl = False
     cfg.scaffold.params["max_steps"] = 1
     Path(cfg.memory.journal_path).write_text("# Lessons\n- Back strong favourites.")
     return cfg
 
 
-def test_shadow_decision_is_recorded_but_never_executed(tmp_path):
+def _run_with_recorded_shadow(cfg, repo, client=None):
+    """A run plus a no-journal answer on its step, as runs from before #111 recorded it.
+    The runner no longer makes that call, so the row is written here."""
+    from sqlmodel import Session
+
+    from harness.store.models import Step
+
+    result = runner.run(cfg, client=client or MockDelphiClient(), llm=_journal_aware_llm(), repo=repo)
+    step_id = repo.get_trajectory(result.run_id)["steps"][0]["step_id"]
+    with Session(repo.engine) as s:
+        step = s.get(Step, step_id)
+        step.action_params_json = {
+            **step.action_params_json,
+            "shadow_without_journal": {
+                "action": "hold", "market_address": MARKET, "outcome_idx": None,
+                "size_usdc": None, "estimates": {"0": 0.5, "1": 0.5}, "reasoning": "no edge",
+                "usage": {"total_tokens": 15},
+            },
+        }
+        s.add(step)
+        s.commit()
+    return result
+
+
+def test_shadow_setting_is_refused():
+    # #111: the comparison made up to three model calls per step.
+    import pytest
+
+    from harness.config import MemoryCfg
+
+    with pytest.raises(ValueError, match="disabled"):
+        MemoryCfg(enabled=True, shadow_without_journal=True)
+
+
+def test_runner_never_makes_a_shadow_call_even_if_the_flag_is_forced_on(tmp_path):
     cfg = _shadow_cfg(tmp_path)
+    cfg.memory.shadow_without_journal = True  # assignment skips validation
+    cfg.memory.shadow_noise_rate = 1.0
     repo = Repository(make_engine(":memory:"))
     llm = _journal_aware_llm()
     result = runner.run(cfg, client=MockDelphiClient(), llm=llm, repo=repo)
 
-    assert result.status == "completed" and result.trades == 1  # the with-journal buy executed
+    assert result.status == "completed" and result.trades == 1
     step = repo.get_trajectory(result.run_id)["steps"][0]
-    sh = step["action_params_json"]["shadow_without_journal"]
-    assert sh["action"] == "hold" and "error" not in sh
-    users = [u for _, u in llm.calls]
-    assert sum("trading journal" in u for u in users) == 1 and len(users) == 2
-
-
-def test_no_shadow_when_disabled_or_journal_empty(tmp_path):
-    for shadow_on, journal in ((False, "# Lessons\n- x"), (True, "")):
-        cfg = _shadow_cfg(tmp_path, shadow_on=shadow_on)
-        Path(cfg.memory.journal_path).write_text(journal)
-        repo = Repository(make_engine(":memory:"))
-        llm = MockLLMClient(responses=[HOLD])
-        result = runner.run(cfg, client=MockDelphiClient(), llm=llm, repo=repo)
-        step = repo.get_trajectory(result.run_id)["steps"][0]
-        assert "shadow_without_journal" not in (step["action_params_json"] or {})
-        assert len(llm.calls) == 1
+    assert "shadow_without_journal" not in step["action_params_json"]
+    assert "shadow_noise" not in step["action_params_json"]
+    assert len(llm.calls) == 1
 
 
 def test_summary_counts_disagreement_and_scores_both_sides_at_the_quote(tmp_path):
     cfg = _shadow_cfg(tmp_path)
     repo = Repository(make_engine(":memory:"))
     client = MockDelphiClient()
-    runner.run(cfg, client=client, llm=_journal_aware_llm(), repo=repo)
+    _run_with_recorded_shadow(cfg, repo, client)
 
     before = shadow.summarize(repo, cfg.agent.name)
     assert before.compared == 1 and before.memory_only_traded == 1 and before.scored == 0

@@ -94,6 +94,80 @@ class Repository:
             )
         return {"filled_buys": float(len(trades))}
 
+    def add_run_usage(self, run_id: str, usage: Optional[dict[str, Any]]) -> None:
+        """Add one model call to the run's running totals (spend, calls, searches, tokens)."""
+        from harness.metrics import usage_cost, usage_counts
+
+        counts = usage_counts(usage)
+        with Session(self.engine) as s:
+            run = s.get(Run, run_id)
+            if run is None:
+                return
+            run.spend_usd = round((run.spend_usd or 0.0) + (usage_cost(usage) or 0.0), 6)
+            run.model_calls = (run.model_calls or 0) + 1
+            for key, value in counts.items():
+                setattr(run, key, (getattr(run, key) or 0) + value)
+            s.add(run)
+            s.commit()
+
+    def session_spend(self, session_id: Optional[str]) -> float:
+        """Model spend of every evaluation in a continuous session so far."""
+        if not session_id:
+            return 0.0
+        with Session(self.engine) as s:
+            total = s.exec(
+                select(func.coalesce(func.sum(Run.spend_usd), 0.0)).where(
+                    Run.session_id == session_id
+                )
+            ).one()
+        return float(total or 0.0)
+
+    def spend_since(self, since: datetime) -> float:
+        """Model spend of every run that started at or after `since`, across all agents.
+        Other processes on the same database are included."""
+        with Session(self.engine) as s:
+            total = s.exec(
+                select(func.coalesce(func.sum(Run.spend_usd), 0.0)).where(Run.started_at >= since)
+            ).one()
+        return float(total or 0.0)
+
+    def recent_call_costs(self, model_identifier: str, *, limit: int = 200) -> list[float]:
+        """Reported cost of this model's latest decision calls, newest first: the basis of
+        the launch estimate (#108). Read from the steps, so it also covers runs from before
+        spend was kept on the run row."""
+        from harness.metrics import usage_cost
+
+        with Session(self.engine) as s:
+            rows = s.exec(
+                select(Step.llm_usage_json)
+                .join(Run, Run.run_id == Step.run_id)  # type: ignore[arg-type]
+                .where(Run.model_identifier == model_identifier)
+                .order_by(Step.step_id.desc())  # type: ignore[union-attr]
+                .limit(limit)
+            ).all()
+        costs = [usage_cost(u) for u in rows]
+        return [c for c in costs if c]
+
+    def recent_decisions(
+        self, agent_name: str, *, network: str, mode: str, since: datetime, limit: int = 60
+    ) -> list[tuple[datetime, dict[str, Any]]]:
+        """(time, action params) of this agent's latest decisions since `since`, newest
+        first: what it already researched, for reuse in the next prompt (#105)."""
+        with Session(self.engine) as s:
+            rows = s.exec(
+                select(Step.timestamp, Step.action_params_json)
+                .join(Run, Run.run_id == Step.run_id)  # type: ignore[arg-type]
+                .where(
+                    Run.agent_name == agent_name,
+                    Run.network == network,
+                    Run.mode == mode,
+                    Step.timestamp >= since,
+                )
+                .order_by(Step.step_id.desc())  # type: ignore[union-attr]
+                .limit(limit)
+            ).all()
+        return [(ts, params or {}) for ts, params in rows]
+
     def finalize_run(
         self,
         run_id: str,

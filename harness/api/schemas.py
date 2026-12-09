@@ -41,6 +41,14 @@ class RunSummary(BaseModel):
     final_pnl_usdc: Optional[float]
     error: Optional[str]
     tags: list[str]
+    # Running model-call totals (#107). None on runs from before they were kept.
+    spend_usd: Optional[float] = None
+    model_calls: Optional[int] = None
+    web_searches: Optional[int] = None
+    prompt_tokens: Optional[int] = None
+    cached_tokens: Optional[int] = None
+    stop_reason: Optional[str] = None
+    session_id: Optional[str] = None
 
     @classmethod
     def from_run(cls, run: Any) -> "RunSummary":
@@ -60,6 +68,13 @@ class RunSummary(BaseModel):
             ended_at=iso_utc(run.ended_at),
             final_pnl_usdc=d.get("final_pnl_usdc"),
             error=d.get("error"),
+            spend_usd=d.get("spend_usd"),
+            model_calls=d.get("model_calls"),
+            web_searches=d.get("web_searches"),
+            prompt_tokens=d.get("prompt_tokens"),
+            cached_tokens=d.get("cached_tokens"),
+            stop_reason=d.get("stop_reason"),
+            session_id=d.get("session_id"),
             tags=d.get("tags_json") or [],
         )
 
@@ -407,6 +422,38 @@ class LaunchRunRequest(BaseModel):
     config: dict[str, Any]
     continuous: bool = False          # False = one-shot run; True = continuous watch
     max_cycles: Optional[int] = None  # continuous only: stop after N evaluations (None = until stopped)
+    spend_ack: bool = False           # confirms a worst-case model spend above the threshold (#108)
+
+
+class EstimateRequest(BaseModel):
+    config: dict[str, Any]
+    continuous: bool = False
+
+
+class CostEstimate(BaseModel):
+    model: str
+    basis: str
+    per_step_usd: float
+    per_step_high_usd: float
+    per_evaluation_usd: float
+    evaluations: int
+    expected_usd: float
+    worst_case_usd: float
+    uncapped_usd: float
+    run_cap_usd: float
+    session_cap_usd: Optional[float] = None
+    needs_confirmation: bool
+    confirm_threshold_usd: float
+    warnings: list[str] = []
+    advice: str
+
+
+class SpendSummary(BaseModel):
+    """Model spend across all agents on this database (#107)."""
+
+    today_usd: float
+    last_hour_usd: float
+    daily_cap_usd: Optional[float] = None  # None = the server turned the daily cap off
 
 
 class LaunchBatchRequest(BaseModel):
@@ -465,6 +512,9 @@ class JobInfo(BaseModel):
     started_at: Optional[str] = None
     finished_at: Optional[str] = None
     ends_at: Optional[str] = None       # when a continuous job's max_runtime_seconds runs out
+    stop_reason: Optional[str] = None   # why a continuous session ended by itself (cap, idle)
+    spend_usd: Optional[float] = None   # model spend of this job's runs so far
+    spend_cap_usd: Optional[float] = None  # the cap that spend counts against
 
 
 class StopRunResponse(BaseModel):

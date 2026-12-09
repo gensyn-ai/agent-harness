@@ -15,6 +15,33 @@ DEFAULT_MAX_RETRIES = 5
 
 WEB_SEARCH_MAX_RESULTS = 5
 WEB_SEARCH_MAX_TOTAL_RESULTS = 10
+# Same limits as harness.config (the config validators are the source of truth).
+_MAX_RESULTS_LIMIT = 10
+_MAX_TOTAL_RESULTS_LIMIT = 50
+# Anthropic caches a prompt prefix only when the request marks where it ends.
+_CACHE_CONTROL = {"type": "ephemeral"}
+
+
+def _messages(model_identifier: str, system: str, user: str, cache_prefix: str) -> list[dict[str, Any]]:
+    """Chat messages for one call. Every model gets the same text: `cache_prefix`, a blank
+    line, then `user`. For Anthropic models the system prompt and the prefix carry
+    `cache_control` breakpoints (#106); other providers cache a repeated prefix by
+    themselves, so they get plain strings."""
+    if not model_identifier.startswith("anthropic/"):
+        text = f"{cache_prefix}\n\n{user}" if cache_prefix else user
+        return [{"role": "system", "content": system}, {"role": "user", "content": text}]
+    user_parts: list[dict[str, Any]] = []
+    if cache_prefix:
+        user_parts.append({"type": "text", "text": cache_prefix, "cache_control": _CACHE_CONTROL})
+        user = f"\n\n{user}"
+    user_parts.append({"type": "text", "text": user})
+    return [
+        {
+            "role": "system",
+            "content": [{"type": "text", "text": system, "cache_control": _CACHE_CONTROL}],
+        },
+        {"role": "user", "content": user_parts},
+    ]
 _MAX_SNIPPET_CHARS = 400
 
 
@@ -173,6 +200,7 @@ class OpenRouterClient:
         web_search: bool = False,
         web_search_max_results: int | None = None,
         web_search_max_total_results: int | None = None,
+        cache_prefix: str = "",
     ) -> CompletionResult:
         base_extra: dict[str, Any] = {}
         if self._pin_provider:
@@ -190,15 +218,17 @@ class OpenRouterClient:
         max_results = (
             WEB_SEARCH_MAX_RESULTS
             if web_search_max_results is None
-            else max(1, min(25, int(web_search_max_results)))
+            else max(1, min(_MAX_RESULTS_LIMIT, int(web_search_max_results)))
         )
         max_total = (
             WEB_SEARCH_MAX_TOTAL_RESULTS
             if web_search_max_total_results is None
-            else max(1, min(100, int(web_search_max_total_results)))
+            else max(1, min(_MAX_TOTAL_RESULTS_LIMIT, int(web_search_max_total_results)))
         )
-        # A total below per-search is useless; bump so one search can fill its quota.
-        max_total = max(max_total, max_results)
+        # The config rejects a total below per-search (#105). For any other caller, shrink
+        # the per-search count to fit: the configured total is never raised.
+        max_results = min(max_results, max_total)
+        messages = _messages(model_identifier, system, user, cache_prefix)
 
         def create(with_tools: bool):
             extra_body = dict(base_extra)
@@ -218,10 +248,7 @@ class OpenRouterClient:
                 ]
             return self._client.chat.completions.create(
                 model=model_identifier,
-                messages=[
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
-                ],
+                messages=messages,
                 temperature=temperature,
                 max_tokens=max_tokens,
                 extra_body=extra_body or None,

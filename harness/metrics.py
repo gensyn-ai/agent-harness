@@ -69,6 +69,28 @@ def usage_cost(usage: Optional[dict[str, Any]]) -> Optional[float]:
     return cost
 
 
+def usage_counts(usage: Optional[dict[str, Any]]) -> dict[str, int]:
+    """Web searches and prompt / cached / completion tokens of one call's usage block."""
+    u = usage or {}
+
+    def n(v: Any) -> int:
+        return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+
+    def block(key: str) -> dict[str, Any]:
+        b = u.get(key)
+        return b if isinstance(b, dict) else {}
+
+    searches = n(block("server_tool_use_details").get("web_search_requests")) or n(
+        block("server_tool_use").get("web_search_requests")
+    )
+    return {
+        "web_searches": searches,
+        "prompt_tokens": n(u.get("prompt_tokens")),
+        "cached_tokens": n(block("prompt_tokens_details").get("cached_tokens")),
+        "completion_tokens": n(u.get("completion_tokens")),
+    }
+
+
 def llm_usages(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """One usage dict per model call recorded on run/step rows: the run's out-of-loop calls
     (reflection), each step's decision, and its no-journal shadow comparisons."""

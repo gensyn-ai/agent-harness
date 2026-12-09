@@ -748,15 +748,51 @@ def test_unpriced_market_is_not_buyable():
 
 def test_no_actionable_market_skips_the_model_call():
     cfg = _paper_config()
+    cfg.risk.starting_capital_usdc = 0.5  # below the smallest buy, and nothing is held
     repo = Repository(make_engine(":memory:"))
-    client = MockDelphiClient()
-    for m in client._markets.values():
-        m.spot_prices = None
     llm = MockLLMClient(responses=['{"action":"hold","reasoning":"nothing"}'])
-    result = runner.run(cfg, client=client, llm=llm, repo=repo)
+    result = runner.run(cfg, client=MockDelphiClient(), llm=llm, repo=repo)
     assert result.status == "completed"
     assert llm.calls == []
     assert any("no_actionable_markets" in n for n in result.notes)
+
+
+def test_run_stops_before_the_first_model_call_when_most_markets_are_unpriced(monkeypatch):
+    """#128: a list the SDK mostly cannot price ends the run with the count."""
+    monkeypatch.delenv("HARNESS_ALLOW_UNPRICED", raising=False)
+    cfg = _paper_config()
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+    markets = list(client._markets.values())
+    assert len(markets) >= 2
+    for m in markets[1:] if len(markets) > 2 else markets:
+        m.spot_prices = None
+    unpriced = sum(1 for m in markets if not m.spot_prices)
+    llm = MockLLMClient()
+    result = runner.run(cfg, client=client, llm=llm, repo=repo)
+
+    assert llm.calls == []
+    assert result.stop_code == "markets_unpriced"
+    reason = repo.get_trajectory(result.run_id)["run"]["stop_reason"]
+    assert f"cannot price {unpriced} of {len(markets)} listed markets" in reason
+
+
+def test_unpriced_markets_are_left_out_of_the_prompt(monkeypatch):
+    """#112: with the server opt-out the run goes on, with the priced markets only."""
+    monkeypatch.setenv("HARNESS_ALLOW_UNPRICED", "1")
+    cfg = _paper_config()
+    cfg.scaffold.params["max_steps"] = 1
+    repo = Repository(make_engine(":memory:"))
+    client = MockDelphiClient()
+    markets = list(client._markets.values())
+    for m in markets[1:]:
+        m.spot_prices = None
+    llm = MockLLMClient()
+    result = runner.run(cfg, client=client, llm=llm, repo=repo)
+
+    assert len(llm.calls) == 1
+    shown = repo.get_trajectory(result.run_id)["steps"][0]["observation_json"]["markets"]
+    assert [m["id"] for m in shown] == [markets[0].id]
 
 
 def test_priced_held_position_is_actionable_only_while_sells_remain():

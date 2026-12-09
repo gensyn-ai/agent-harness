@@ -8,6 +8,7 @@ from harness.scaffolds.base import (
     register,
     render_held_review_block,
     render_market_lines,
+    render_market_reference,
     render_trade_permissions_block,
     render_web_search_block,
 )
@@ -75,7 +76,11 @@ class SingleMarketAnalyst(Scaffold):
             + render_held_review_block(observation)
             + "Decide a single action now. Output ONLY the JSON object."
         )
-        return Prompt(system=SYSTEM_PROMPT, user=user)
+        return Prompt(
+            system=SYSTEM_PROMPT,
+            user=user,
+            cache_prefix=render_market_reference(observation.get("markets", [])),
+        )
 
 
 # A tiny helper used by tests to craft a valid buy decision for a market.
