@@ -810,3 +810,30 @@ def test_max_consecutive_holds_is_clamped(monkeypatch):
     repo = Repository(make_engine(":memory:"))
     result = runner.run(cfg, client=MockDelphiClient(), llm=MockLLMClient(responses=[HOLD] * 10), repo=repo)
     assert len(repo.get_trajectory(result.run_id)["steps"]) == 1
+
+
+def test_buy_resets_consecutive_holds(monkeypatch):
+    cfg = _paper_config()
+    cfg.scaffold.params["max_steps"] = 10
+    cfg.scaffold.params["max_consecutive_holds"] = 2
+    steps = iter(range(100))
+    monkeypatch.setattr(runner, "_observation_fingerprint", lambda obs: str(next(steps)))
+    repo = Repository(make_engine(":memory:"))
+    buy = example_buy_decision(MOCK_MARKET, 0, 5.0)
+    llm = MockLLMClient(responses=[HOLD, buy, HOLD, HOLD, HOLD])
+    result = runner.run(cfg, client=MockDelphiClient(), llm=llm, repo=repo)
+    traj = repo.get_trajectory(result.run_id)
+    assert [s["action_type"] for s in traj["steps"]] == ["hold", "buy", "hold", "hold"]
+    assert traj["run"]["stop_reason"].startswith("stopped: holds_exhausted")
+
+
+def test_fallback_hold_does_not_end_evaluation_as_no_new_information():
+    cfg = _paper_config()
+    cfg.scaffold.params["max_steps"] = 10
+    repo = Repository(make_engine(":memory:"))
+    # Step 0: empty reply twice -> fallback hold. Step 1 must still ask the model.
+    llm = MockLLMClient(responses=["", "", HOLD, HOLD])
+    result = runner.run(cfg, client=MockDelphiClient(), llm=llm, repo=repo)
+    traj = repo.get_trajectory(result.run_id)
+    assert [s["action_type"] for s in traj["steps"]] == ["hold", "hold"]
+    assert traj["run"]["stop_reason"].startswith("stopped: holds_exhausted")

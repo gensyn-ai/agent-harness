@@ -616,7 +616,10 @@ def run(
                         )
                         break
                     consecutive_holds += 1
-                    last_hold_fingerprint = fingerprint
+                    # A fallback hold (unparseable/empty reply after the retry) is not the
+                    # model declining this observation, so it must not trigger no_new_information.
+                    if not (retried and scaffold.parse_decision(raw_text) is None):
+                        last_hold_fingerprint = fingerprint
                     if consecutive_holds >= max_holds:
                         recorded_stop = f"stopped: holds_exhausted ({consecutive_holds} holds in a row)"
                         notes.append(recorded_stop)
