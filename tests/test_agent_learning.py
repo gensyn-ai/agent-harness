@@ -448,6 +448,7 @@ def test_new_memory_settings_at_defaults_keep_old_fingerprints():
         del d["memory"][k]  # a config from before these settings existed
     del d["model"]["max_spend_usd"]  # and before the per-run spend cap (#78)
     del d["watch"]["position_review_seconds"]  # and before position reviews (#50)
+    del d["watch"]["cadence"]  # and before the stored cadence (#143)
     legacy = hashlib.sha256(json.dumps(d, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     assert before == legacy
     cfg.memory.shadow_noise_rate = 0.5

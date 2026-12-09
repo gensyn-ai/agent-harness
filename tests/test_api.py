@@ -595,7 +595,7 @@ def test_timed_continuous_stops_at_its_deadline_as_completed(app_ctx, sidecar_up
     )
 
     cfg = load_config(EXAMPLE).canonical_dict()
-    cfg["watch"].update(max_cycles=None, max_runtime_seconds=5, min_wake_interval_seconds=0)
+    cfg["watch"].update(max_cycles=99, max_runtime_seconds=5, min_wake_interval_seconds=0)
     job = client.post("/api/runs/launch", json={"config": cfg, "continuous": True}).json()
     assert job["ends_at"] is not None
 

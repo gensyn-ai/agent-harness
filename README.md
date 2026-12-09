@@ -85,7 +85,7 @@ The risk gate separates turnover from portfolio capacity:
 - `max_position_per_market_usdc`: maximum cost basis in one market.
 - `max_buys` / `max_sells`: filled transaction caps for one evaluation. Continuous agents
   reset these counters on each wake; a sell does not replenish the buy counter.
-- `max_open_markets`: concurrent unique-market slots (default 8; `-1` = unlimited and requires `watch.allow_indefinite` on a continuous launch). Fully exiting all
+- `max_open_markets`: concurrent unique-market slots (default 8; `-1` = unlimited, refused on a continuous launch unless the server sets `HARNESS_ALLOW_INDEFINITE`). Fully exiting all
   outcomes in a market frees its slot; adding to an already-held market uses no new slot.
 - `max_session_buys`: filled-buy cap for one continuous session. It does not reset on a wake.
 
@@ -100,9 +100,11 @@ limits with your model provider. `starting_capital_usdc` is a P&L baseline, not 
 
 Use `max_open_markets` for a rotating N-market portfolio and `max_buys` to bound model-driven
 turnover, API calls, and live transaction/gas activity. Continuous agents also stop after
-`watch.max_cycles` (default 24), `watch.max_runtime_seconds` (default 12h), and
-`watch.min_wake_interval_seconds` (default 15 minutes between evaluations). Set
-`watch.allow_indefinite: true` only when you intend a session with none of those bounds.
+`watch.max_cycles` (default 24; the launch form uses 6), `watch.max_runtime_seconds` (default
+12h; the launch form uses 4h; at most 24h), and `watch.min_wake_interval_seconds` (default 15
+minutes between evaluations). `scaffold.params.max_steps` must be 1-30 (default 10). Only
+the server can lift the session limits, by setting `HARNESS_ALLOW_INDEFINITE=1`; the config's
+`watch.allow_indefinite` is ignored.
 
 ## Environment & secrets
 | Process | Reads | Purpose |
@@ -147,8 +149,8 @@ Mainnet is **fail-closed** — a real-money trade needs *all* of: the mainnet cr
 - the agent still holds a position and **`watch.position_review_seconds`** has passed (default 30 min, `null` turns it off), so it re-checks why it bought and can sell if that no longer holds. The watcher learns this from its own last evaluation, so after a restart with `evaluate_on_start: false` the review stays off until a price move or the timer wakes the first evaluation.
 
 All knobs live in the config's `watch:` block (see `configs/example.testnet.yaml`); a one-shot `run`
-ignores them. A continuous launch (paper or live) is refused unless at least one session stop is finite
-(or `allow_indefinite` is set). Start the sidecar first, then:
+ignores them. A continuous launch (paper or live) is refused unless it sets both `max_cycles` and
+`max_runtime_seconds` (or the server sets `HARNESS_ALLOW_INDEFINITE`). Start the sidecar first, then:
 
 ```bash
 uv run --env-file .env harness watch --config configs/example.testnet.yaml   # start (detached)

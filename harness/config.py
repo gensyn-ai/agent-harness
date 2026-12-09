@@ -265,7 +265,7 @@ class MemoryCfg(_Strict):
 _HASH_OMIT_IF_DEFAULT: dict[str, tuple[str, ...]] = {
     "memory": ("reflection_web_search", "shadow_without_journal", "shadow_noise_rate", "seed_from"),
     "model": ("max_spend_usd",),
-    "watch": ("position_review_seconds",),
+    "watch": ("position_review_seconds", "cadence"),
 }
 
 
@@ -284,7 +284,12 @@ class WatchCfg(_Strict):
     max_cycles: int | None = Field(24, ge=1)             # stop after N evaluations (None = forever)
     max_runtime_seconds: int | None = Field(43200, ge=1)  # wall-clock cap for the session
     min_wake_interval_seconds: int = Field(900, ge=0)    # cooldown between evaluations
-    allow_indefinite: bool = False                       # required for null/-1/0 unbounded knobs on continuous
+    # Ignored: kept only so saved configs still load. The opt-out is the server's
+    # HARNESS_ALLOW_INDEFINITE environment variable now (#141).
+    allow_indefinite: bool = False
+    # How the run was launched. None = not recorded (older configs, CLI). The launch form
+    # writes it, so it no longer has to read `max_cycles: null` as "continuous" (#143).
+    cadence: Literal["one-shot", "timed", "continuous"] | None = None
 
 
 class DisplayCfg(_Strict):
@@ -305,49 +310,59 @@ def is_live_mode(mode: str | None) -> bool:
     return mode == "live"
 
 
+DEFAULT_MAX_STEPS = 10
+MAX_STEPS_LIMIT = 30
+MAX_CONTINUOUS_RUNTIME_SECONDS = 24 * 3600
+
+
 def configured_max_steps(config: "HarnessConfig") -> int:
-    """Effective per-evaluation step cap; omitted params default to 20, not unlimited."""
-    raw = config.scaffold.params.get("max_steps", 20)
+    """Effective per-evaluation step cap; omitted params default to 10, not unlimited."""
+    raw = config.scaffold.params.get("max_steps", DEFAULT_MAX_STEPS)
     try:
         return int(raw)
     except (TypeError, ValueError):
-        return 20
+        return DEFAULT_MAX_STEPS
 
 
-def has_finite_session_stop(config: "HarnessConfig") -> bool:
-    """True if at least one session-level stop condition is finite."""
-    watch = config.watch
-    return any(
-        (
-            watch.max_cycles is not None and watch.max_cycles > 0,
-            watch.max_runtime_seconds is not None and watch.max_runtime_seconds > 0,
-        )
-    )
+def server_allows_indefinite() -> bool:
+    """The server-side opt-out (#141): only the operator's environment can turn it on."""
+    return os.environ.get("HARNESS_ALLOW_INDEFINITE", "").strip().lower() in ("1", "true", "yes")
+
+
+def assert_max_steps_bounds(config: "HarnessConfig") -> None:
+    """Refuse a launch whose max_steps is outside 1-30 (#142). No opt-out."""
+    steps = configured_max_steps(config)
+    if not 1 <= steps <= MAX_STEPS_LIMIT:
+        raise ConfigError(f"scaffold.params.max_steps must be 1-{MAX_STEPS_LIMIT}, got {steps}")
 
 
 def assert_continuous_session_bounds(config: "HarnessConfig") -> None:
     """Refuse a continuous session that would run unbounded without an explicit opt-in.
 
-    YAML may still load unlimited values (saved library files stay readable). The
-    watch / live-continuous launch path calls this so a sep_15-style week-long
-    burn cannot start unless `watch.allow_indefinite` is set.
+    YAML may still load unlimited values (saved library files stay readable). Every
+    continuous launch path calls this so a sep_15-style week-long burn cannot start.
+    max_steps must be 1-30 always; the other limits can be lifted only by the server's
+    HARNESS_ALLOW_INDEFINITE, never by the config.
     """
-    if config.watch.allow_indefinite:
+    assert_max_steps_bounds(config)
+    if server_allows_indefinite():
         return
+    opt_out = "(or set HARNESS_ALLOW_INDEFINITE on the server)"
+    watch = config.watch
     problems: list[str] = []
-    if configured_max_steps(config) < 0:
-        problems.append("scaffold.params.max_steps=-1 requires watch.allow_indefinite")
     if config.risk.max_open_markets < 0:
-        problems.append("risk.max_open_markets=-1 requires watch.allow_indefinite")
-    if is_live_mode(config.mode) and config.watch.min_wake_interval_seconds <= 0:
+        problems.append(f"risk.max_open_markets=-1 {opt_out}")
+    if is_live_mode(config.mode) and watch.min_wake_interval_seconds <= 0:
+        problems.append(f"watch.min_wake_interval_seconds=0 on a live continuous agent {opt_out}")
+    # The session spend cap (#140) waits on the hard spend caps in #100.
+    if watch.max_cycles is None:
+        problems.append(f"{config.mode} continuous requires watch.max_cycles {opt_out}")
+    if watch.max_runtime_seconds is None:
+        problems.append(f"{config.mode} continuous requires watch.max_runtime_seconds {opt_out}")
+    elif watch.max_runtime_seconds > MAX_CONTINUOUS_RUNTIME_SECONDS:
         problems.append(
-            "watch.min_wake_interval_seconds=0 on a live continuous agent "
-            "requires watch.allow_indefinite"
-        )
-    if not has_finite_session_stop(config):
-        problems.append(
-            f"{config.mode} continuous requires a finite stop: max_cycles or max_runtime_seconds "
-            "(or set watch.allow_indefinite)"
+            f"watch.max_runtime_seconds must be at most {MAX_CONTINUOUS_RUNTIME_SECONDS} (24h) "
+            f"{opt_out}"
         )
     if problems:
         raise ConfigError("continuous session is unbounded:\n  - " + "\n  - ".join(problems))

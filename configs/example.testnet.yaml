@@ -34,7 +34,7 @@ market_selection:
 risk:
   max_trade_usdc: 5.0
   max_position_per_market_usdc: 20.0
-  max_open_markets: 8          # concurrent market slots; full exit frees one; -1 = unlimited (needs watch.allow_indefinite)
+  max_open_markets: 8          # concurrent market slots; full exit frees one; -1 = unlimited (needs HARNESS_ALLOW_INDEFINITE on the server)
   max_buys: 3                  # filled buys per evaluation/wake; -1 = unlimited
   max_sells: -1                # filled sells per evaluation/wake; -1 = unlimited (default)
   max_session_buys: 50         # filled buys across the whole continuous session
@@ -68,7 +68,7 @@ watch:
   timer_seconds: 43200                     # heartbeat re-eval regardless of price (default 12h)
   position_review_seconds: 1800            # while holding, re-check positions this often (null = off)
   evaluate_on_start: true                  # run once immediately when the daemon starts
-  max_cycles: 24                           # stop after N evaluations (null = forever; needs allow_indefinite)
+  max_cycles: 24                           # stop after N evaluations (null = forever; needs HARNESS_ALLOW_INDEFINITE on the server)
   max_runtime_seconds: 43200               # wall-clock session cap (12h)
   min_wake_interval_seconds: 900           # cooldown between evaluations
-  allow_indefinite: false                  # true required for null/-1 unbounded continuous
+  allow_indefinite: false                  # ignored; the server's HARNESS_ALLOW_INDEFINITE decides

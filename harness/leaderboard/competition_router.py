@@ -8,7 +8,13 @@ from pydantic import BaseModel, Field, ValidationError
 from harness import batch, wallets
 from harness.api import credentials, sidecar
 from harness.api.deps import Settings, get_settings, require_auth
-from harness.config import HarnessConfig, is_live_mode, load_config
+from harness.config import (
+    ConfigError,
+    HarnessConfig,
+    assert_continuous_session_bounds,
+    is_live_mode,
+    load_config,
+)
 from harness.delphi.client import DelphiError, Health, HttpDelphiClient
 from harness.leaderboard import fleet
 from harness.store.repository import Repository
@@ -254,6 +260,12 @@ def launch_competition(
         raise HTTPException(status_code=400, detail=str(e))
     for _, cfg in items:
         _reject_unacked_mainnet(cfg)
+        # Each agent is a `harness watch` daemon, which runs this same check; failing here
+        # gives a 422 instead of a daemon that dies right after it starts.
+        try:
+            assert_continuous_session_bounds(cfg)
+        except ConfigError as e:
+            raise HTTPException(status_code=422, detail=f"{cfg.agent.name}: {e}")
 
     # The host brings up exactly ONE shared sidecar on the fleet's chosen network. Every agent
     # was stamped with `req.network` above, so there's no cross-agent divergence to guard against.
