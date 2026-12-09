@@ -5,7 +5,15 @@ import sys
 from typing import Optional
 
 from harness import settlement
-from harness.config import ConfigError, HarnessConfig, assert_continuous_session_bounds, is_live_mode, load_config
+from harness.config import (
+    MAX_COMPETITION_RUNTIME_SECONDS,
+    MAX_CONTINUOUS_RUNTIME_SECONDS,
+    ConfigError,
+    HarnessConfig,
+    assert_continuous_session_bounds,
+    is_live_mode,
+    load_config,
+)
 
 EXIT_OK = 0
 EXIT_RUNTIME = 1
@@ -370,7 +378,8 @@ def _cmd_watch(args: argparse.Namespace) -> int:
         return EXIT_CONFIG
     try:
         config = load_config(args.config)
-        assert_continuous_session_bounds(config)
+        limit = MAX_COMPETITION_RUNTIME_SECONDS if args.competition else MAX_CONTINUOUS_RUNTIME_SECONDS
+        assert_continuous_session_bounds(config, max_runtime_seconds=limit)
     except ConfigError as e:
         print(f"config error:\n{e}", file=sys.stderr)
         return EXIT_CONFIG
@@ -382,7 +391,9 @@ def _cmd_watch(args: argparse.Namespace) -> int:
         from pathlib import Path
 
         log_file = Path(args.log_file) if args.log_file else daemon.default_paths(config)[1]
-        argv = daemon.foreground_argv(args.config, max_cycles=args.max_cycles, pid_file=pid_file)
+        argv = daemon.foreground_argv(
+            args.config, max_cycles=args.max_cycles, pid_file=pid_file, competition=args.competition
+        )
         try:
             pid = daemon.start(argv, pid_file=pid_file, log_file=log_file)
         except RuntimeError as e:
@@ -1023,6 +1034,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     pw.add_argument("--pid-file", default=None, dest="pid_file", help="override the PID-file path")
     pw.add_argument("--log-file", default=None, dest="log_file", help="override the log-file path")
+    # Set only by the competition router's daemons: allows a runtime up to 60 days, not 24h.
+    pw.add_argument("--competition", action="store_true", help=argparse.SUPPRESS)
     pw.set_defaults(func=_cmd_watch)
 
     prf = sub.add_parser(

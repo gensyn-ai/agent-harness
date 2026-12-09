@@ -573,6 +573,17 @@ def test_launch_continuous_then_stop(app_ctx, sidecar_up, monkeypatch):
     assert status == "completed"
 
 
+def test_dashboard_continuous_above_24h_is_refused(app_ctx, sidecar_up, monkeypatch):
+    """The 60-day competition limit does not reach dashboard launches: 24h still applies."""
+    monkeypatch.delenv("HARNESS_ALLOW_INDEFINITE", raising=False)
+    client, _rid, _db, _tmp = app_ctx
+    cfg = load_config(EXAMPLE).canonical_dict()
+    cfg["watch"]["max_runtime_seconds"] = 24 * 3600 + 1
+    r = client.post("/api/runs/launch", json={"config": cfg, "continuous": True})
+    assert r.status_code == 422
+    assert "at most 86400" in r.json()["detail"]
+
+
 def test_timed_continuous_stops_at_its_deadline_as_completed(app_ctx, sidecar_up, monkeypatch):
     from harness import watcher
     from harness.delphi.mock import MockDelphiClient

@@ -2691,6 +2691,13 @@
             "exclusiveMinimum": 0.0,
             "title": "Starting Capital Usdc",
             "default": 10000.0
+          },
+          "duration_days": {
+            "type": "integer",
+            "maximum": 60,
+            "minimum": 1,
+            "title": "Duration Days",
+            "default": 3
           }
         },
         "type": "object",

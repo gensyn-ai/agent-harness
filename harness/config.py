@@ -313,6 +313,8 @@ def is_live_mode(mode: str | None) -> bool:
 DEFAULT_MAX_STEPS = 10
 MAX_STEPS_LIMIT = 30
 MAX_CONTINUOUS_RUNTIME_SECONDS = 24 * 3600
+# Competitions launched by the leaderboard's competition router may run up to 60 days.
+MAX_COMPETITION_RUNTIME_SECONDS = 60 * 86400
 
 
 def configured_max_steps(config: "HarnessConfig") -> int:
@@ -336,7 +338,9 @@ def assert_max_steps_bounds(config: "HarnessConfig") -> None:
         raise ConfigError(f"scaffold.params.max_steps must be 1-{MAX_STEPS_LIMIT}, got {steps}")
 
 
-def assert_continuous_session_bounds(config: "HarnessConfig") -> None:
+def assert_continuous_session_bounds(
+    config: "HarnessConfig", *, max_runtime_seconds: int = MAX_CONTINUOUS_RUNTIME_SECONDS
+) -> None:
     """Refuse a continuous session that would run unbounded without an explicit opt-in.
 
     YAML may still load unlimited values (saved library files stay readable). Every
@@ -359,10 +363,10 @@ def assert_continuous_session_bounds(config: "HarnessConfig") -> None:
         problems.append(f"{config.mode} continuous requires watch.max_cycles {opt_out}")
     if watch.max_runtime_seconds is None:
         problems.append(f"{config.mode} continuous requires watch.max_runtime_seconds {opt_out}")
-    elif watch.max_runtime_seconds > MAX_CONTINUOUS_RUNTIME_SECONDS:
+    elif watch.max_runtime_seconds > max_runtime_seconds:
         problems.append(
-            f"watch.max_runtime_seconds must be at most {MAX_CONTINUOUS_RUNTIME_SECONDS} (24h) "
-            f"{opt_out}"
+            f"watch.max_runtime_seconds must be at most {max_runtime_seconds} "
+            f"({max_runtime_seconds // 3600}h) {opt_out}"
         )
     if problems:
         raise ConfigError("continuous session is unbounded:\n  - " + "\n  - ".join(problems))

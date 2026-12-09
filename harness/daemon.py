@@ -166,7 +166,11 @@ def start(
 
 
 def foreground_argv(
-    config_path: str, *, max_cycles: Optional[int] = None, pid_file: Optional[Path] = None
+    config_path: str,
+    *,
+    max_cycles: Optional[int] = None,
+    pid_file: Optional[Path] = None,
+    competition: bool = False,
 ) -> list[str]:
     """The argv that runs the watch loop attached — what the daemon (and systemd) exec.
 
@@ -178,6 +182,8 @@ def foreground_argv(
         argv += ["--max-cycles", str(max_cycles)]
     if pid_file is not None:
         argv += ["--pid-file", str(pid_file)]
+    if competition:
+        argv.append("--competition")
     return argv
 
 

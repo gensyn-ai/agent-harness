@@ -9,6 +9,7 @@ from harness import batch, wallets
 from harness.api import credentials, sidecar
 from harness.api.deps import Settings, get_settings, require_auth
 from harness.config import (
+    MAX_COMPETITION_RUNTIME_SECONDS,
     ConfigError,
     HarnessConfig,
     assert_continuous_session_bounds,
@@ -60,6 +61,9 @@ class LaunchCompetitionRequest(BaseModel):
     network: Literal["testnet", "mainnet"] = "testnet"
     mainnet_ack: bool = False
     starting_capital_usdc: float = Field(10_000.0, gt=0)
+    # How long the competition runs. Stamped on every agent as max_runtime_seconds (the real
+    # stop) and max_cycles (a backstop: at most one wake per 15 min = 96 per day).
+    duration_days: int = Field(3, ge=1, le=60)
 
 
 # --------------------------------------------------------------------------- helpers
@@ -244,6 +248,8 @@ def launch_competition(
         cfg.mainnet_ack = req.mainnet_ack
         cfg.risk.starting_capital_usdc = req.starting_capital_usdc
         cfg.paper.starting_cash_usdc = req.starting_capital_usdc  # keep the deprecated mirror in sync
+        cfg.watch.max_runtime_seconds = req.duration_days * 86400
+        cfg.watch.max_cycles = req.duration_days * 96
         items.append((cfg.agent.name, cfg))
 
     # Distinct names AND distinct sanitised stems (the PID/roster files are keyed by stem).
@@ -263,7 +269,9 @@ def launch_competition(
         # Each agent is a `harness watch` daemon, which runs this same check; failing here
         # gives a 422 instead of a daemon that dies right after it starts.
         try:
-            assert_continuous_session_bounds(cfg)
+            assert_continuous_session_bounds(
+                cfg, max_runtime_seconds=MAX_COMPETITION_RUNTIME_SECONDS
+            )
         except ConfigError as e:
             raise HTTPException(status_code=422, detail=f"{cfg.agent.name}: {e}")
 

@@ -1106,6 +1106,11 @@ export interface components {
              * @default 10000
              */
             starting_capital_usdc: number;
+            /**
+             * Duration Days
+             * @default 3
+             */
+            duration_days: number;
         };
         /** LaunchRunRequest */
         LaunchRunRequest: {
