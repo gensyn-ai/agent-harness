@@ -4,6 +4,7 @@ on:
     paths:
       - services/delphi-svc/**
       - .github/workflows/delphi-svc.yml
+      - .github/workflows/delphi-svc.yml
 defaults:
   run:
     working-directory: services/delphi-svc
