@@ -29,6 +29,7 @@ from harness.executor import (
 )
 from harness.llm.base import Decision, LLMAuthError, LLMClient, LLMError, LLMRateLimitError
 from harness.reference_prices import describe, reference_price
+from harness.market_selection import closes_within
 from harness.metrics import (
     mark_to_market,
     open_positions_from_trades,
@@ -765,12 +766,22 @@ def run(
                         fresh, closed_reason = _refresh_open_market(client, market)
                         if fresh is not None:
                             market = fresh
+                    policy_code = "market_not_open"
+                    max_hours = config.market_selection.max_hours_to_close
+                    if not closed_reason and not closes_within(
+                        market, datetime.now(timezone.utc), max_hours
+                    ):
+                        closed_reason = (
+                            f"this market closes after the Max time to close window "
+                            f"({max_hours}h); buy refused"
+                        )
+                        policy_code = "max_time_to_close"
                     if closed_reason:
                         skipped_closed.add(market.id.lower())
                         action_result = {
                             "status": "rejected",
                             "reason": closed_reason,
-                            "policy_code": "market_not_open",
+                            "policy_code": policy_code,
                         }
                         trade_row = {
                             "market_address": market.id,

@@ -5,6 +5,8 @@ sidecar + scripted mock LLM, then proves the trajectory is retrievable. This is
 the "loop + logging + retrieval" proof, minus the on-chain broadcast.
 """
 
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from harness import runner
@@ -810,3 +812,28 @@ def test_max_consecutive_holds_is_clamped(monkeypatch):
     repo = Repository(make_engine(":memory:"))
     result = runner.run(cfg, client=MockDelphiClient(), llm=MockLLMClient(responses=[HOLD] * 10), repo=repo)
     assert len(repo.get_trajectory(result.run_id)["steps"]) == 1
+
+
+def test_buy_outside_max_time_to_close_is_refused():
+    # The list shows the market inside the window, but its fresh read before the buy
+    # closes a year out: the buy check must refuse it, not trust the list.
+    cfg = _paper_config()
+    cfg.market_selection.max_hours_to_close = 24
+    cfg.scaffold.params["max_steps"] = 1
+    repo = Repository(make_engine(":memory:"))
+    soon = (datetime.now(timezone.utc) + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    class ListedAsShort(MockDelphiClient):
+        def list_markets(self, **kw):
+            return [m.model_copy(update={"resolves_at": soon}) for m in super().list_markets(**kw)]
+
+    result = runner.run(
+        cfg,
+        client=ListedAsShort(),
+        llm=MockLLMClient(responses=[example_buy_decision(MOCK_MARKET, 0, 5.0)]),
+        repo=repo,
+    )
+    traj = repo.get_trajectory(result.run_id)
+    codes = [(s.get("action_result_json") or {}).get("policy_code") for s in traj["steps"]]
+    assert codes == ["max_time_to_close"]
+    assert result.trades == 0

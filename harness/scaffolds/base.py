@@ -313,7 +313,7 @@ class Scaffold(ABC):
 
     def select_markets(self, client: DelphiClientProtocol) -> list[Market]:
         """Watchlist: explicit ids, or filtered/ranked open markets, minus any closing soon."""
-        from harness.market_selection import is_tradeable, select_filter_markets
+        from harness.market_selection import closes_within, is_tradeable, select_filter_markets
 
         ms = self.config.market_selection
         if ms.mode == "explicit":
@@ -321,7 +321,11 @@ class Scaffold(ABC):
         else:
             markets = select_filter_markets(client, ms)
         now = datetime.now(timezone.utc)
-        return [m for m in markets if is_tradeable(m, now)]
+        return [
+            m
+            for m in markets
+            if is_tradeable(m, now) and closes_within(m, now, ms.max_hours_to_close)
+        ]
 
     @abstractmethod
     def build_prompt(self, observation: dict[str, Any]) -> Prompt: ...
