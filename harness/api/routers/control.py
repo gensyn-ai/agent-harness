@@ -52,6 +52,7 @@ from harness.config import (
     ConfigError,
     HarnessConfig,
     assert_continuous_session_bounds,
+    assert_max_steps_bounds,
     is_live_mode,
     load_config,
 )
@@ -407,11 +408,13 @@ def launch_run(req: LaunchRunRequest, settings: Settings = Depends(get_settings)
     except ValidationError as e:
         raise HTTPException(status_code=422, detail=[fe.model_dump() for fe in _field_errors(e)])
     _reject_unacked_mainnet(config)
-    if req.continuous:
-        try:
+    try:
+        if req.continuous:
             assert_continuous_session_bounds(config)
-        except ConfigError as e:
-            raise HTTPException(status_code=422, detail=str(e))
+        else:
+            assert_max_steps_bounds(config)
+    except ConfigError as e:
+        raise HTTPException(status_code=422, detail=str(e))
     _require_sidecar_up(settings)
     config.logging.sqlite_path = settings.db_path  # launched runs land in the dashboard DB
 

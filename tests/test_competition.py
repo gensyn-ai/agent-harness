@@ -145,6 +145,42 @@ def test_credentials_flip_then_launch_and_stop(client, tmp_path):
     assert s["roster_exists"] is True
 
 
+def test_launch_stamps_duration_days_on_every_agent(client, tmp_path, monkeypatch):
+    # Agents send max_cycles: null and no max_runtime_seconds, like the roster builder.
+    monkeypatch.delenv("HARNESS_ALLOW_INDEFINITE", raising=False)
+    agents = [_cfg("alpha"), _cfg("beta")]
+    for a in agents:
+        a["watch"] = {"max_cycles": None}
+    r = client.post("/api/competition/launch", json={"agents": agents, "duration_days": 60})
+    assert r.status_code == 200, r.text
+    for name in ("alpha", "beta"):
+        saved = load_config(fleet.config_path(str(tmp_path / "roster"), name))
+        assert saved.watch.max_runtime_seconds == 60 * 86400
+        assert saved.watch.max_cycles == 60 * 96
+
+
+def test_launch_defaults_to_3_days(client, tmp_path, monkeypatch):
+    monkeypatch.delenv("HARNESS_ALLOW_INDEFINITE", raising=False)
+    r = client.post("/api/competition/launch", json={"agents": [_cfg("alpha")]})
+    assert r.status_code == 200, r.text
+    saved = load_config(fleet.config_path(str(tmp_path / "roster"), "alpha"))
+    assert (saved.watch.max_runtime_seconds, saved.watch.max_cycles) == (3 * 86400, 3 * 96)
+
+
+@pytest.mark.parametrize("days", [0, 61])
+def test_launch_refuses_duration_outside_1_to_60(client, days):
+    r = client.post("/api/competition/launch", json={"agents": [_cfg("alpha")], "duration_days": days})
+    assert r.status_code == 422
+
+
+def test_competition_daemon_gets_the_competition_limit(tmp_path):
+    argv = daemon.foreground_argv("a.yaml")
+    assert "--competition" not in argv
+    seen = []
+    fleet.launch_agent("a.yaml", str(tmp_path / "x.db"), "a", start=lambda argv, **_kw: seen.append(argv))
+    assert "--competition" in seen[0]
+
+
 def test_reset_wipes_everything_back_to_setup(client, tmp_path):
     # Creds + a launched 2-agent roster, plus a seeded run row to prove the DB is wiped.
     client.post("/api/credentials", json={"openrouter_api_key": "or", "testnet_api_key": "tk",

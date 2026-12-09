@@ -125,7 +125,7 @@ def launch_agent(
     `start` defaults to `daemon.start` (resolved at call time, so tests can patch it).
     """
     pid_file, log_file = agent_paths(db_path, name)
-    argv = daemon.foreground_argv(str(config_file), pid_file=pid_file)
+    argv = daemon.foreground_argv(str(config_file), pid_file=pid_file, competition=True)
     return (start or daemon.start)(argv, pid_file=pid_file, log_file=log_file, label=f"agent:{name}")
 
 

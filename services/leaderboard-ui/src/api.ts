@@ -78,7 +78,12 @@ export const api = {
   competitionStatus: () => http<CompetitionStatus>("/competition/status"),
   launchCompetition: (
     agents: unknown[],
-    fleet: { network: string; mainnet_ack: boolean; starting_capital_usdc: number },
+    fleet: {
+      network: string;
+      mainnet_ack: boolean;
+      starting_capital_usdc: number;
+      duration_days: number;
+    },
   ) =>
     http<CompetitionStatus>("/competition/launch", {
       method: "POST",

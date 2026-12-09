@@ -157,9 +157,10 @@ can be clicked at any time, and Back / Next move between them. Rarely-changed kn
    decision (what it trades).
 4. **Trading rules** — max trade, max position per market, max buys / sells per evaluation, max
    open markets, minimum edge to trade (edge threshold); slippage under More options.
-5. **Schedule** — cadence (one-shot / continuous), max steps per evaluation, and for continuous
-   agents the re-evaluate timer and price-move trigger. Continuous agents need a finite max
-   steps and max open markets.
+5. **Schedule** — cadence (one-shot / run for X hours / continuous), max steps per evaluation
+   (1-30, default 10), and for continuous agents max evaluations (default 6), stop after hours
+   (default 4, at most 24), the re-evaluate timer and price-move trigger. Continuous agents
+   need a finite max open markets.
 6. **Model & memory** — model, web search, memory and memory comparison; temperature, max
    tokens and web-search result limits under More options.
 7. **Review & launch** — a summary of every step with Edit links; Validate, Save to library,

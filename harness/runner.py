@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from harness import pnl, risk
-from harness.config import HarnessConfig
+from harness.config import DEFAULT_MAX_STEPS, HarnessConfig
 from harness.delphi.client import (
     DelphiClientProtocol,
     DelphiError,
@@ -399,7 +399,7 @@ def run(
             0.0,
         )[1]
 
-        max_steps = int(config.scaffold.params.get("max_steps", 20))
+        max_steps = int(config.scaffold.params.get("max_steps", DEFAULT_MAX_STEPS))
         buys_done = 0
         sells_done = 0
         skipped_closed: set[str] = set()

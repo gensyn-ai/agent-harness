@@ -26,6 +26,7 @@ interface FleetForm {
   network: string;          // testnet | mainnet
   mainnetAck: boolean;
   startingCapital: number;
+  durationDays: number;     // 1-60; the server turns it into each agent's time and cycle limits
 }
 
 const MODELS = [
@@ -123,6 +124,7 @@ export function RosterBuilder({ onLaunched }: { onLaunched: () => void }) {
     network: "testnet",
     mainnetAck: false,
     startingCapital: 10000,
+    durationDays: 3,
   });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -157,6 +159,8 @@ export function RosterBuilder({ onLaunched }: { onLaunched: () => void }) {
     if (new Set(names).size !== names.length) return "Agent names must be unique.";
     if (anyMainnetLive && !fleet.mainnetAck)
       return "Tick “acknowledge real money” to run live agents on mainnet.";
+    if (!Number.isInteger(fleet.durationDays) || fleet.durationDays < 1 || fleet.durationDays > 60)
+      return "Run for must be a whole number of days from 1 to 60.";
     return null;
   }
 
@@ -185,6 +189,7 @@ export function RosterBuilder({ onLaunched }: { onLaunched: () => void }) {
           network: fleet.network,
           mainnet_ack: fleet.network === "mainnet" && fleet.mainnetAck,
           starting_capital_usdc: fleet.startingCapital,
+          duration_days: fleet.durationDays,
         },
       );
       onLaunched();
@@ -233,6 +238,17 @@ export function RosterBuilder({ onLaunched }: { onLaunched: () => void }) {
               type="number"
               value={fleet.startingCapital}
               onChange={(e) => patchFleet({ startingCapital: num(e.target.value, 10000) })}
+            />
+          </div>
+          <div className="field">
+            <label>Run for (days)</label>
+            <input
+              type="number"
+              min={1}
+              max={60}
+              step={1}
+              value={fleet.durationDays}
+              onChange={(e) => patchFleet({ durationDays: num(e.target.value, 3) })}
             />
           </div>
         </div>

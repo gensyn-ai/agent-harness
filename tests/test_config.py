@@ -334,53 +334,82 @@ def test_omitted_watch_and_risk_session_fields_use_sane_defaults(tmp_path):
     assert cfg.risk.max_session_buys == 50
 
 
-def test_allow_indefinite_permits_unbounded_continuous():
+def test_server_opt_out_permits_unbounded_continuous(monkeypatch):
     from harness.config import assert_continuous_session_bounds
 
+    monkeypatch.setenv("HARNESS_ALLOW_INDEFINITE", "1")
     cfg = load_config(EXAMPLE)
     cfg.mode = "live"
     cfg.mainnet_ack = True
-    cfg.watch.allow_indefinite = True
     cfg.watch.max_cycles = None
     cfg.watch.max_runtime_seconds = None
-    cfg.scaffold.params["max_steps"] = -1
     cfg.risk.max_open_markets = -1
     assert_continuous_session_bounds(cfg)
 
 
-def test_live_continuous_without_stop_is_refused():
+def test_config_allow_indefinite_no_longer_opts_out(monkeypatch):
     from harness.config import assert_continuous_session_bounds
 
+    monkeypatch.delenv("HARNESS_ALLOW_INDEFINITE", raising=False)
     cfg = load_config(EXAMPLE)
-    cfg.mode = "live"
-    cfg.mainnet_ack = True
-    cfg.watch.allow_indefinite = False
+    cfg.watch.allow_indefinite = True
     cfg.watch.max_cycles = None
-    cfg.watch.max_runtime_seconds = None
-    with pytest.raises(ConfigError, match="live continuous"):
+    with pytest.raises(ConfigError, match="HARNESS_ALLOW_INDEFINITE"):
         assert_continuous_session_bounds(cfg)
 
 
-def test_live_continuous_with_only_a_time_limit_is_accepted():
+@pytest.mark.parametrize("mode", ["paper", "live"])
+@pytest.mark.parametrize("missing", ["max_cycles", "max_runtime_seconds"])
+def test_continuous_needs_both_limits(monkeypatch, mode, missing):
     from harness.config import assert_continuous_session_bounds
 
+    monkeypatch.delenv("HARNESS_ALLOW_INDEFINITE", raising=False)
     cfg = load_config(EXAMPLE)
-    cfg.network = "mainnet"
-    cfg.mode = "live"
+    cfg.mode = mode
     cfg.mainnet_ack = True
-    cfg.watch.max_cycles = None
-    cfg.watch.max_runtime_seconds = 8 * 3600
+    setattr(cfg.watch, missing, None)
+    with pytest.raises(ConfigError, match=f"{mode} continuous requires watch.{missing}"):
+        assert_continuous_session_bounds(cfg)
+
+
+def test_continuous_runtime_is_at_most_24h(monkeypatch):
+    from harness.config import assert_continuous_session_bounds
+
+    monkeypatch.delenv("HARNESS_ALLOW_INDEFINITE", raising=False)
+    cfg = load_config(EXAMPLE)
+    cfg.watch.max_runtime_seconds = 24 * 3600
     assert_continuous_session_bounds(cfg)
+    cfg.watch.max_runtime_seconds = 24 * 3600 + 1
+    with pytest.raises(ConfigError, match="at most 86400"):
+        assert_continuous_session_bounds(cfg)
 
 
-def test_live_continuous_unlimited_steps_need_the_flag():
+@pytest.mark.parametrize("steps", [-1, 0, 31])
+def test_max_steps_outside_1_to_30_is_refused_even_with_the_server_opt_out(monkeypatch, steps):
     from harness.config import assert_continuous_session_bounds
 
+    monkeypatch.setenv("HARNESS_ALLOW_INDEFINITE", "1")
     cfg = load_config(EXAMPLE)
-    cfg.mode = "live"
-    cfg.scaffold.params["max_steps"] = -1
-    with pytest.raises(ConfigError, match="max_steps"):
+    cfg.scaffold.params["max_steps"] = steps
+    with pytest.raises(ConfigError, match="max_steps must be 1-30"):
         assert_continuous_session_bounds(cfg)
+
+
+def test_max_steps_defaults_to_10():
+    from harness.config import configured_max_steps
+
+    cfg = load_config(EXAMPLE)
+    cfg.scaffold.params.pop("max_steps", None)
+    assert configured_max_steps(cfg) == 10
+
+
+def test_cadence_is_stored_in_the_config():
+    cfg = load_config(EXAMPLE)
+    assert cfg.watch.cadence is None
+    before = cfg.config_hash()
+    cfg.watch.cadence = "continuous"
+    assert cfg.config_hash() != before
+    assert cfg.canonical_dict()["watch"]["cadence"] == "continuous"
 
 
 @pytest.mark.parametrize("provider", ["anthropic", "openai"])
