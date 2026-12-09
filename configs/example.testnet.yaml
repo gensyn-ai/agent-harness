@@ -71,4 +71,4 @@ watch:
   max_cycles: 24                           # stop after N evaluations (null = forever; needs allow_indefinite)
   max_runtime_seconds: 43200               # wall-clock session cap (12h)
   min_wake_interval_seconds: 900           # cooldown between evaluations
-  allow_indefinite: false                  # true required for null/-1 unbounded live continuous
+  allow_indefinite: false                  # true required for null/-1 unbounded continuous

@@ -147,7 +147,7 @@ Mainnet is **fail-closed** — a real-money trade needs *all* of: the mainnet cr
 - the agent still holds a position and **`watch.position_review_seconds`** has passed (default 30 min, `null` turns it off), so it re-checks why it bought and can sell if that no longer holds. The watcher learns this from its own last evaluation, so after a restart with `evaluate_on_start: false` the review stays off until a price move or the timer wakes the first evaluation.
 
 All knobs live in the config's `watch:` block (see `configs/example.testnet.yaml`); a one-shot `run`
-ignores them. A continuous live launch is refused unless at least one session stop is finite
+ignores them. A continuous launch (paper or live) is refused unless at least one session stop is finite
 (or `allow_indefinite` is set). Start the sidecar first, then:
 
 ```bash
