@@ -883,6 +883,12 @@ function AgentConfigSummary({ run }: { run: Trajectory["run"] }) {
           </dd>
           <dt>Prioritize by</dt>
           <dd>{fmtOrderBy(ms.order_by)}</dd>
+          <dt>Max time to close</dt>
+          <dd>
+            {typeof ms.max_hours_to_close === "number"
+              ? `${ms.max_hours_to_close} hours`
+              : "none"}
+          </dd>
           <dt>Markets shown / decision</dt>
           <dd>{limit ?? "—"}</dd>
           <dt>Edge threshold</dt>

@@ -29,6 +29,7 @@ from harness.executor import (
 )
 from harness.llm.base import Decision, LLMAuthError, LLMClient, LLMError, LLMRateLimitError
 from harness.reference_prices import describe, reference_price
+from harness.market_selection import closes_within
 from harness.metrics import (
     mark_to_market,
     open_positions_from_trades,
@@ -765,12 +766,22 @@ def run(
                         fresh, closed_reason = _refresh_open_market(client, market)
                         if fresh is not None:
                             market = fresh
+                    policy_code = "market_not_open"
+                    max_hours = config.market_selection.max_hours_to_close
+                    if not closed_reason and not closes_within(
+                        market, datetime.now(timezone.utc), max_hours
+                    ):
+                        closed_reason = (
+                            f"this market closes after the Max time to close window "
+                            f"({max_hours}h); buy refused"
+                        )
+                        policy_code = "max_time_to_close"
                     if closed_reason:
                         skipped_closed.add(market.id.lower())
                         action_result = {
                             "status": "rejected",
                             "reason": closed_reason,
-                            "policy_code": "market_not_open",
+                            "policy_code": policy_code,
                         }
                         trade_row = {
                             "market_address": market.id,
@@ -1197,6 +1208,17 @@ def _write_snapshot(
         logger.warning("equity snapshot failed for run %s: %s: %s", run_id, type(e).__name__, e)
 
 
+def _closes_in(market: Market, now: datetime) -> Optional[str]:
+    """Time to close as "6h" / "12d", so the agent can compare markets at a glance."""
+    close = market_closes_at(market)  # same anchor the closes_soon ordering ranks by
+    if close is None:
+        return None
+    hours = (close - now).total_seconds() / 3600
+    if hours <= 0:
+        return "past close time"
+    return f"{max(1, round(hours))}h" if hours < 48 else f"{round(hours / 24)}d"
+
+
 def _build_observation(
     config: HarnessConfig,
     markets: list[Market],
@@ -1287,6 +1309,7 @@ def _build_observation(
                 "implied_probabilities": m.implied_probabilities,
                 "spot_prices": m.spot_prices,
                 "resolves_at": m.resolves_at,
+                "closes_in": _closes_in(m, observed_at),
                 "data_sources": m.data_sources,
                 # Rules only matter for a market the agent can trade or holds.
                 "resolution_rules": (
@@ -1313,6 +1336,7 @@ def _build_observation(
         "budget_usdc": round(available_usdc, 6),
         "journal": journal,
         "recent_trades": recent_trades or [],
+        "order_by": config.market_selection.order_by,
         "web_search": config.model.web_search,  # gates the scaffold's web-search prompt block
         "trade_permissions": {
             "buys_done": buys_done,

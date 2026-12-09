@@ -50,6 +50,7 @@ export interface FormState {
   categories: string[];  // empty = all categories
   keywordsText: string;  // comma/space-separated; parsed into keywords[]
   orderBy: OrderBy;
+  maxHoursToClose: number | null; // null = no window
   limit: number;
   maxTradeUsdc: number;
   maxPosUsdc: number;
@@ -86,6 +87,7 @@ export const DEFAULTS: FormState = {
   categories: [],
   keywordsText: "",
   orderBy: "mixed",
+  maxHoursToClose: null,
   limit: 20,
   maxTradeUsdc: 5,
   maxPosUsdc: 20,
@@ -140,6 +142,7 @@ export function buildConfig(f: FormState): Record<string, unknown> {
       categories: f.categories,
       keywords: parseKeywords(f.keywordsText),
       order_by: f.orderBy,
+      max_hours_to_close: f.maxHoursToClose,
       limit: f.limit,
       market_ids: [],
     },
@@ -251,6 +254,7 @@ export function formFromConfig(c: any): FormState {
     categories,
     keywordsText: keywordsArr.join(", "),
     orderBy,
+    maxHoursToClose: typeof ms?.max_hours_to_close === "number" ? ms.max_hours_to_close : null,
     limit: asNum(ms?.limit, DEFAULTS.limit),
     maxTradeUsdc: asNum(r?.max_trade_usdc, DEFAULTS.maxTradeUsdc),
     maxPosUsdc: asNum(r?.max_position_per_market_usdc, DEFAULTS.maxPosUsdc),

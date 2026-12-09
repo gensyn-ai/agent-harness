@@ -437,3 +437,18 @@ def test_explicit_mode_also_drops_markets_about_to_close():
         }
     )
     assert [m.id for m in get_scaffold(cfg).select_markets(client)] == ["0xok"]
+
+
+def test_max_hours_to_close_drops_markets_outside_the_window():
+    client = SpyClient(
+        [
+            _m("0xin", resolves_at=_in(hours=5)),
+            _m("0xout", resolves_at=_in(days=3)),
+            _m("0xnotime"),  # unknown close time cannot be shown to be inside the window
+        ]
+    )
+    for order_by in ("mixed", "liquidity", "created", "closes_soon"):
+        ms = MarketSelectionCfg(order_by=order_by, limit=10, max_hours_to_close=24)
+        assert [m.id for m in select_filter_markets(client, ms)] == ["0xin"], order_by
+    unbounded = select_filter_markets(client, MarketSelectionCfg(limit=10))
+    assert {m.id for m in unbounded} == {"0xin", "0xout", "0xnotime"}

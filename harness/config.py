@@ -129,6 +129,8 @@ class MarketSelectionCfg(_Strict):
     # mixed (default) alternates most-liquid and soonest-closing markets so short-dated
     # markets surface; liquidity / created / closes_soon rank by that one order only.
     order_by: Literal["mixed", "liquidity", "created", "closes_soon"] = "mixed"
+    # Optional window: only markets closing within this many hours. None = no window.
+    max_hours_to_close: int | None = Field(None, ge=1)
     # None = do not filter. True (default) = verifiable settlement only — daily
     # gold/BTC/price markets are verifiable; legacy non-verifiable markets are excluded.
     verifiable: bool | None = True

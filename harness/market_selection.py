@@ -58,6 +58,14 @@ def is_tradeable(market: Market, now: datetime) -> bool:
     return closes_at is None or closes_at > now + MIN_TIME_TO_CLOSE
 
 
+def closes_within(market: Market, now: datetime, max_hours: int | None) -> bool:
+    """Inside the Max time to close window. No window: always. Unknown close time: never."""
+    if max_hours is None:
+        return True
+    closes_at = market_closes_at(market)
+    return closes_at is not None and closes_at <= now + timedelta(hours=max_hours)
+
+
 def _fetch(
     client: DelphiClientProtocol,
     *,
@@ -163,12 +171,13 @@ def select_filter_markets(
       all-category scan still pulls keyword hits from outside the selected categories.
     - `verifiable=None` means no verifiable filter (needed for daily price markets).
     - Closed markets and ones closing within MIN_TIME_TO_CLOSE are dropped.
+    - With `max_hours_to_close` set, markets closing after that window are dropped.
     - Raises the first DelphiError only if every fetch failed and nothing came back.
     """
     now = datetime.now(timezone.utc)
 
     def keep(m: Market) -> bool:
-        if not is_tradeable(m, now):
+        if not is_tradeable(m, now) or not closes_within(m, now, ms.max_hours_to_close):
             return False
         return not ms.keywords or market_matches_keywords(m, ms.keywords)
 
