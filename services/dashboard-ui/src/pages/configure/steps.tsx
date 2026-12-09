@@ -382,36 +382,50 @@ export function ScheduleStep({ f, set }: StepProps) {
             <option value="continuous">continuous (re-run on price move / timer)</option>
           </select>
           <FieldHint>
-            One-shot decides once and exits. Run for X hours re-evaluates like continuous and
-            stops by itself when the time is up. Continuous stays up and re-evaluates until you
-            stop it from Live.
+            One-shot decides once and exits. Run for X hours and continuous both re-evaluate
+            until you stop them from Live, or until they reach the evaluation or hour limit
+            below.
           </FieldHint>
         </div>
         <div className="field">
-          <label>Max steps / evaluation (−1 = unlimited)</label>
+          <label>Max steps / evaluation (1–30)</label>
           <NumberField
-            min="-1"
+            min="1"
             value={f.maxSteps}
             title="How many think-and-act cycles one evaluation may do."
             onChange={(n) => set("maxSteps", n)}
           />
           <FieldHint>
-            Observe → decide → act loops per evaluation. −1 = no cap; it then ends via the buy
-            and sell limits or by holding. Continuous agents need a number here.
+            Observe → decide → act loops per evaluation, from 1 to 30. It can also end earlier
+            via the buy and sell limits or by holding.
           </FieldHint>
         </div>
-        {f.cadence === "timed" ? (
-          <div className="field">
-            <label>Run for (hours)</label>
-            <NumberField
-              step="any"
-              min="0"
-              value={f.runHours}
-              title="Stop the agent by itself after this many hours."
-              onChange={(n) => set("runHours", n)}
-            />
-            <FieldHint>Any number of hours, decimals allowed (1.5 = 90 minutes).</FieldHint>
-          </div>
+        {f.cadence !== "one-shot" ? (
+          <>
+            <div className="field">
+              <label>Max evaluations</label>
+              <NumberField
+                min="1"
+                value={f.maxCycles}
+                title="Stop the agent by itself after this many evaluations."
+                onChange={(n) => set("maxCycles", n)}
+              />
+              <FieldHint>The agent stops after this many evaluations (default 6).</FieldHint>
+            </div>
+            <div className="field">
+              <label>Stop after (hours, at most 24)</label>
+              <NumberField
+                step="any"
+                min="0"
+                value={f.runHours}
+                title="Stop the agent by itself after this many hours."
+                onChange={(n) => set("runHours", n)}
+              />
+              <FieldHint>
+                Up to 24 hours, decimals allowed (1.5 = 90 minutes). Default 4.
+              </FieldHint>
+            </div>
+          </>
         ) : null}
         {f.cadence !== "one-shot" ? (
           <>
@@ -658,14 +672,14 @@ function summaryFor(id: StepId, f: FormState, archetypeSummary?: string): ReactN
       return f.cadence === "continuous" ? (
         <>
           Continuous: wakes every {duration(f.timerSeconds)} or on a{" "}
-          {Math.round(f.priceMovePoints * 100)}-point move · {lim(f.maxSteps)} steps per
-          evaluation
+          {Math.round(f.priceMovePoints * 100)}-point move · stops after {f.maxCycles}{" "}
+          evaluations or {f.runHours} hours · {lim(f.maxSteps)} steps per evaluation
         </>
       ) : f.cadence === "timed" ? (
         <>
           Runs for {f.runHours} {f.runHours === 1 ? "hour" : "hours"}, re-evaluating every{" "}
-          {duration(f.timerSeconds)} or on a {Math.round(f.priceMovePoints * 100)}-point move ·{" "}
-          {lim(f.maxSteps)} steps per evaluation
+          {duration(f.timerSeconds)} or on a {Math.round(f.priceMovePoints * 100)}-point move ·
+          at most {f.maxCycles} evaluations · {lim(f.maxSteps)} steps per evaluation
         </>
       ) : (
         <>One-shot: runs once · {lim(f.maxSteps)} steps</>

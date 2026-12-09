@@ -30,8 +30,8 @@ export interface FormState {
   mode: string;          // "paper" (simulated) | "live" (real on-chain trade)
   mainnetAck: boolean;   // acknowledge REAL-money trading (required for mainnet live)
   cadence: string;       // "one-shot" | "timed" | "continuous"
-  runHours: number;      // timed: stop after this many hours
-  maxCycles?: number;    // cycle limit carried over from a loaded config; unset = unbounded
+  runHours: number;      // timed and continuous: stop after this many hours (at most 24)
+  maxCycles: number;     // timed and continuous: stop after this many evaluations
   memory: boolean;       // learn from settled trades (reflection)
   memoryShadow: boolean; // also ask without the journal each decision (recorded, not executed)
   webSearch: boolean;    // let the model use web search when recent news is relevant
@@ -71,7 +71,8 @@ export const DEFAULTS: FormState = {
   mode: "paper",
   mainnetAck: false,
   cadence: "one-shot",
-  runHours: 8,
+  runHours: 4,
+  maxCycles: 6,
   memory: false,
   memoryShadow: false,
   webSearch: true,
@@ -82,7 +83,7 @@ export const DEFAULTS: FormState = {
   priceMovePoints: 0.05,
   temperature: 0.2,
   maxTokens: 16000,
-  maxSteps: -1,
+  maxSteps: 10,
   edgeThreshold: 0.03,
   categories: [],
   keywordsText: "",
@@ -166,20 +167,20 @@ export function buildConfig(f: FormState): Record<string, unknown> {
             price_move_points: f.priceMovePoints,
             timer_seconds: f.timerSeconds,
             evaluate_on_start: true,
-            max_cycles: f.maxCycles ?? null,
-            ...(f.cadence === "timed"
-              ? { max_runtime_seconds: Math.round(f.runHours * 3600) }
-              : {}),
+            max_cycles: f.maxCycles,
+            max_runtime_seconds: Math.round(f.runHours * 3600),
+            cadence: f.cadence,
           },
         }
       : {}),
   };
 }
 
-/** Was this saved config launched continuous? The server fills in a `watch` block on every
- *  saved config, so its presence says nothing; only `buildConfig`'s continuous path writes
- *  `max_cycles: null` (the server default is 24). */
+/** Was this saved config launched continuous (or timed)? `buildConfig` writes
+ *  `watch.cadence`. Configs saved before that marked continuous with `max_cycles: null`. */
 export function isContinuous(c: any): boolean {
+  const cadence = c?.watch?.cadence;
+  if (cadence) return cadence !== "one-shot";
   return c?.watch?.max_cycles === null;
 }
 
@@ -189,11 +190,19 @@ export function runIsContinuous(run: { session_id?: string | null; config_json?:
   return !!run.session_id || isContinuous(run.config_json);
 }
 
-/** Hours a timed agent runs for, if this saved config is one. Continuous configs carry the
- *  server's default 12h runtime cap too, so only a different value marks a timed run. */
-export function timedHours(c: any): number | undefined {
+/** Hours a timed or continuous agent runs for, if this saved config is one. */
+function runHours(c: any): number | undefined {
   const s = c?.watch?.max_runtime_seconds;
-  return isContinuous(c) && typeof s === "number" && s !== 43200 ? s / 3600 : undefined;
+  return isContinuous(c) && typeof s === "number" ? s / 3600 : undefined;
+}
+
+/** The saved config's cadence. Older configs have no `watch.cadence`: there a runtime other
+ *  than the server's 12h default marked a timed run. */
+function cadenceOf(c: any): string {
+  const cadence = c?.watch?.cadence;
+  if (cadence) return cadence;
+  if (!isContinuous(c)) return "one-shot";
+  return runHours(c) !== 12 ? "timed" : "continuous";
 }
 
 function asNum(v: unknown, d: number): number {
@@ -233,9 +242,9 @@ export function formFromConfig(c: any): FormState {
     network: c?.network ?? "testnet",
     mode: c?.mode ?? "paper",
     mainnetAck: !!c?.mainnet_ack,
-    cadence: timedHours(c) ? "timed" : isContinuous(c) ? "continuous" : "one-shot",
-    runHours: timedHours(c) ?? DEFAULTS.runHours,
-    maxCycles: typeof w?.max_cycles === "number" ? w.max_cycles : undefined,
+    cadence: cadenceOf(c),
+    runHours: runHours(c) ?? DEFAULTS.runHours,
+    maxCycles: typeof w?.max_cycles === "number" ? w.max_cycles : DEFAULTS.maxCycles,
     memory: mem?.enabled === true,
     memoryShadow: mem?.shadow_without_journal === true,
     webSearch: m?.web_search !== false,
@@ -306,12 +315,15 @@ export function stepIssues(
   if (f.maxTradeUsdc <= 0) add("rules", "Max trade must be more than 0 USDC.");
   if (f.maxPosUsdc <= 0) add("rules", "Max position per market must be more than 0 USDC.");
   if (f.slippage < 0 || f.slippage > 100) add("rules", "Slippage must be 0–100%.");
-  // Mirrors the server's continuous-session guard (assert_continuous_session_bounds).
-  if (f.cadence === "timed" && !(Math.round(f.runHours * 3600) >= 1))
-    add("schedule", "Run for must be at least 1 second (more than 0 hours).");
+  // Mirrors the server's guards (assert_max_steps_bounds, assert_continuous_session_bounds).
+  if (!Number.isInteger(f.maxSteps) || f.maxSteps < 1 || f.maxSteps > 30)
+    add("schedule", "Max steps per evaluation must be a whole number from 1 to 30.");
   if (f.cadence !== "one-shot") {
-    if (f.maxSteps < 0)
-      add("schedule", "Continuous agents need a finite max steps per evaluation (not −1).");
+    const s = Math.round(f.runHours * 3600);
+    if (!(s >= 1 && s <= 24 * 3600))
+      add("schedule", "Stop after must be more than 0 and at most 24 hours.");
+    if (!Number.isInteger(f.maxCycles) || f.maxCycles < 1)
+      add("schedule", "Max evaluations must be a whole number of at least 1.");
     if (f.maxOpenMarkets < 0)
       add("rules", "Continuous agents need a finite max open markets (not −1).");
   }

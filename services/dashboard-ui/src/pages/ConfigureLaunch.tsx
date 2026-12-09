@@ -104,7 +104,7 @@ export function ConfigureLaunch() {
           ...form,
           cadence: continuous ? (form.cadence === "timed" ? "timed" : "continuous") : "one-shot",
           // the stored default limit means nothing for a one-shot run; keep it only for continuous
-          maxCycles: continuous ? form.maxCycles : undefined,
+          maxCycles: continuous ? form.maxCycles : DEFAULTS.maxCycles,
         });
         setLoaded(true);
         setMsg(`Loaded the config of run ${loadRun.slice(0, 8)}… — change it and launch.`);
@@ -336,7 +336,7 @@ export function ConfigureLaunch() {
                 disabled={busy}
                 title={
                   f.cadence === "continuous"
-                    ? "Start this agent continuously: it re-evaluates on a price move or the timer and keeps trading until you stop it from the Live page."
+                    ? `Start this agent continuously: it re-evaluates on a price move or the timer until you stop it from the Live page, or after ${f.maxCycles} evaluations or ${f.runHours} hours.`
                     : f.cadence === "timed"
                       ? `Start this agent for ${f.runHours} hours: it re-evaluates on a price move or the timer, then stops by itself.`
                       : "Run this agent once, end-to-end, writing a retrievable trajectory."
