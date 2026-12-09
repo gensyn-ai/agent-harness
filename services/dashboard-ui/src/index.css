@@ -1617,3 +1617,68 @@ tr.clickable {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* Model spend against a cap (Live, Fleet) */
+.spend-meter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.spend-meter-text {
+  font-variant-numeric: tabular-nums;
+}
+.spend-meter-bar {
+  flex: 0 0 64px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+}
+.spend-meter-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.spend-meter-fill.spend-meter-near {
+  background: var(--neg);
+}
+.spend-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 20px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 13px;
+}
+.spend-banner .spend-meter {
+  font-size: 13px;
+}
+
+/* Launch cost estimate (review step and the SPEND confirmation) */
+.cost-estimate {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 13px;
+}
+.cost-estimate-high {
+  border-color: var(--neg);
+}
+.cost-estimate-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  justify-content: space-between;
+}
+.cost-estimate-warning {
+  color: var(--neg);
+  font-size: 13px;
+}

@@ -24,6 +24,7 @@ from harness.scaffolds.base import (
     render_held_review_block,
     render_journal_block,
     render_market_lines,
+    render_market_reference,
     render_trade_permissions_block,
     render_web_search_block,
 )
@@ -129,7 +130,11 @@ def register_prompt_archetype(spec: PromptSpec) -> type[Scaffold]:
                 + render_held_review_block(observation)
                 + closing
             )
-            return Prompt(system=system, user=user)
+            return Prompt(
+            system=system,
+            user=user,
+            cache_prefix=render_market_reference(observation.get("markets", [])),
+        )
 
     _PromptArchetype.__name__ = f"Prompt_{spec.name}"
     register(spec.name)(_PromptArchetype)

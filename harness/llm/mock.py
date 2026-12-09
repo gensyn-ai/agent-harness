@@ -37,7 +37,10 @@ class MockLLMClient:
         web_search: bool = False,
         web_search_max_results: int | None = None,
         web_search_max_total_results: int | None = None,
+        cache_prefix: str = "",
     ) -> CompletionResult:
+        if cache_prefix:
+            user = f"{cache_prefix}\n\n{user}"  # what the model receives, as one text
         self.calls.append((system, user))
         self.web_search_calls.append(web_search)
         if callable(self._responses):

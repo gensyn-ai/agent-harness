@@ -4,10 +4,12 @@ import sys
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any, Optional
 
 import yaml
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import ValidationError
+from sqlmodel import Session, select
 
 from harness import batch, daemon, reflection, runner, watcher
 from harness.api import credentials, jobs, sidecar
@@ -23,6 +25,9 @@ from harness.api.schemas import (
     CredentialsStatus,
     CredentialsTestRequest,
     CredentialsTestResult,
+    CostEstimate,
+    EstimateRequest,
+    SpendSummary,
     DeleteResponse,
     FieldError,
     GenerateWalletResult,
@@ -53,6 +58,8 @@ from harness.config import (
     HarnessConfig,
     assert_continuous_session_bounds,
     assert_max_steps_bounds,
+    bounds,
+    daily_spend_cap_usd,
     is_live_mode,
     load_config,
 )
@@ -60,7 +67,9 @@ from harness.delphi import preflight
 from harness.delphi.client import DelphiError, HttpDelphiClient
 from harness.llm.openrouter_client import list_openrouter_models
 from harness.scaffolds import REGISTRY
-from harness.store.models import iso_utc
+from harness.estimate import estimate_cost
+from harness.spend import day_start
+from harness.store.models import Run, iso_utc
 from harness.store.repository import Repository
 
 """
@@ -193,13 +202,28 @@ def _active_agents(db_path: str) -> set[str]:
         repo.engine.dispose()
 
 
-def _job_view(job: dict, active_agents: set[str]) -> dict:
+def _job_spend(db_path: str, run_ids: list[str]) -> Optional[float]:
+    """Model spend of a job's runs so far, read from the run rows (updated every step)."""
+    if not run_ids or not Path(db_path).exists():
+        return None
+    try:
+        repo = Repository.from_sqlite(db_path)
+        with Session(repo.engine) as s:
+            rows = s.exec(select(Run.spend_usd).where(Run.run_id.in_(run_ids))).all()  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001 — a spend read must never break the jobs list
+        return None
+    return round(sum(float(v or 0.0) for v in rows), 6)
+
+
+def _job_view(job: dict, active_agents: set[str], db_path: Optional[str] = None) -> dict:
     """Display status for a job: an alive watch agent reads 'idle' while sleeping
     between wakes, and 'running' only while it's actually evaluating. The stored
     registry status is left untouched (the <=1-live-trader guard depends on it)."""
     j = dict(job)
     if j.get("kind") == "watch" and j.get("status") == "running":
         j["status"] = "running" if j.get("label") in active_agents else "idle"
+    if db_path is not None:
+        j["spend_usd"] = _job_spend(db_path, j.get("run_ids") or [])
     return j
 
 
@@ -400,6 +424,49 @@ def delete_library_item(
     return DeleteResponse(deleted=p.name)
 
 
+def _estimate_repo(settings: Settings) -> Optional[Repository]:
+    """The dashboard DB for the estimate's cost history; None before the first run."""
+    if not Path(settings.db_path).exists():
+        return None
+    try:
+        return Repository.from_sqlite(settings.db_path)
+    except Exception:  # noqa: BLE001 — the estimate falls back to its default cost
+        return None
+
+
+@router.get("/config/bounds")
+def config_bounds() -> dict[str, Any]:
+    """Limits and defaults of the bounded settings (#109). The launch form reads them
+    here; `harness/config.py` is where they are defined and enforced."""
+    return bounds()
+
+
+@router.post("/runs/estimate", response_model=CostEstimate)
+def estimate_run(req: EstimateRequest, settings: Settings = Depends(get_settings)) -> CostEstimate:
+    """What a launch of this config is likely to spend on model calls, and at most (#108)."""
+    try:
+        config = HarnessConfig.model_validate(req.config)
+        return CostEstimate(
+            **estimate_cost(config, continuous=req.continuous, repo=_estimate_repo(settings))
+        )
+    except ValidationError as e:
+        raise HTTPException(status_code=422, detail=[fe.model_dump() for fe in _field_errors(e)])
+    except ConfigError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
+@router.get("/spend", response_model=SpendSummary)
+def spend_summary(settings: Settings = Depends(get_settings)) -> SpendSummary:
+    """Model spend today and in the last hour across all agents, with the daily cap (#107)."""
+    repo = _estimate_repo(settings)
+    now = datetime.now(timezone.utc)
+    return SpendSummary(
+        today_usd=round(repo.spend_since(day_start(now)), 4) if repo else 0.0,
+        last_hour_usd=round(repo.spend_since(now - timedelta(hours=1)), 4) if repo else 0.0,
+        daily_cap_usd=daily_spend_cap_usd(),
+    )
+
+
 # --------------------------------------------------------------------------- launches
 @router.post("/runs/launch", response_model=JobInfo, dependencies=[Depends(require_auth)])
 def launch_run(req: LaunchRunRequest, settings: Settings = Depends(get_settings)) -> JobInfo:
@@ -415,6 +482,15 @@ def launch_run(req: LaunchRunRequest, settings: Settings = Depends(get_settings)
             assert_max_steps_bounds(config)
     except ConfigError as e:
         raise HTTPException(status_code=422, detail=str(e))
+    estimate = estimate_cost(config, continuous=req.continuous, repo=_estimate_repo(settings))
+    if estimate["needs_confirmation"] and not req.spend_ack:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"this launch can spend up to ${estimate['worst_case_usd']:.2f} on model calls "
+                f"(above ${estimate['confirm_threshold_usd']:.0f}); confirm it with spend_ack"
+            ),
+        )
     _require_sidecar_up(settings)
     config.logging.sqlite_path = settings.db_path  # launched runs land in the dashboard DB
 
@@ -430,6 +506,7 @@ def launch_run(req: LaunchRunRequest, settings: Settings = Depends(get_settings)
                 mode=config.mode,
                 status="running",
                 agent_names=[config.agent.name],
+                spend_cap_usd=config.watch.max_session_spend_usd,
                 ends_at=(
                     (datetime.now(timezone.utc) + timedelta(seconds=runtime)).isoformat()
                     if runtime
@@ -446,7 +523,10 @@ def launch_run(req: LaunchRunRequest, settings: Settings = Depends(get_settings)
                 # agent makes is retrievable (latest -> run_id, history -> run_ids),
                 # even while it sits idle between wakes.
                 def _record(cfg, **kw):
-                    res = runner.run(cfg, **kw)
+                    # Recorded at the start, so the Live page shows spend while it runs.
+                    res = runner.run(
+                        cfg, on_started=lambda rid: jobs.record_run(job_id, rid), **kw
+                    )
                     jobs.record_run(job_id, res.run_id)
                     # Surface a throttled/failed wake on the still-alive agent (cleared by
                     # the next good wake) so a 429 isn't invisible behind the "idle" badge.
@@ -460,6 +540,7 @@ def launch_run(req: LaunchRunRequest, settings: Settings = Depends(get_settings)
                     watcher.watch(
                         config, stop_event=stop, wake_event=wake,
                         max_cycles=req.max_cycles, run_fn=_record,
+                        on_session_stop=lambda note: jobs.update_job(job_id, stop_reason=note),
                     )
                     jobs.update_job(job_id, status="completed", finished_at=jobs._now())
                 except Exception as e:  # noqa: BLE001
@@ -477,6 +558,7 @@ def launch_run(req: LaunchRunRequest, settings: Settings = Depends(get_settings)
             mode=config.mode,
             status="running",
             agent_names=[config.agent.name],
+            spend_cap_usd=config.model.max_spend_usd,
         )
         stop = threading.Event()
         jobs.register_stop(job_id, stop)
@@ -596,7 +678,7 @@ def launch_batch(req: LaunchBatchRequest, settings: Settings = Depends(get_setti
 @router.get("/jobs", response_model=list[JobInfo])
 def list_jobs(settings: Settings = Depends(get_settings)) -> list[JobInfo]:
     active = _active_agents(settings.db_path)
-    return [JobInfo(**_job_view(j, active)) for j in jobs.list_jobs()]
+    return [JobInfo(**_job_view(j, active, settings.db_path)) for j in jobs.list_jobs()]
 
 
 @router.get("/jobs/{job_id}", response_model=JobInfo)
@@ -604,7 +686,7 @@ def get_job(job_id: str, settings: Settings = Depends(get_settings)) -> JobInfo:
     j = jobs.get_job(job_id)
     if j is None:
         raise HTTPException(status_code=404, detail=f"no such job: {job_id}")
-    return JobInfo(**_job_view(j, _active_agents(settings.db_path)))
+    return JobInfo(**_job_view(j, _active_agents(settings.db_path), settings.db_path))
 
 
 @router.post("/jobs/{job_id}/stop", response_model=JobInfo, dependencies=[Depends(require_auth)])

@@ -150,3 +150,24 @@ def test_preflight_falls_back_to_env_network_when_sidecar_down(client, monkeypat
     body = client.get("/api/preflight").json()
     assert seen["net"] == "mainnet"
     assert body["network"] == "mainnet"
+
+
+# SDK version check (#112)
+def test_sdk_status_warns_when_installed_is_behind_npm():
+    from harness.delphi.preflight import sdk_status
+
+    s = sdk_status(installed=lambda: "2.1.0", latest=lambda: "2.6.2", use_cache=False)
+    assert s.behind and "2.1.0 is behind npm latest 2.6.2" in s.detail
+    s = sdk_status(installed=lambda: "2.10.0", latest=lambda: "2.9.3", use_cache=False)
+    assert not s.behind  # compared as numbers, not text
+    s = sdk_status(installed=lambda: "2.6.2", latest=lambda: "2.6.2", use_cache=False)
+    assert not s.behind and "latest" in s.detail
+
+
+def test_sdk_status_never_fails_on_missing_install_or_unreachable_npm():
+    from harness.delphi.preflight import sdk_status
+
+    s = sdk_status(installed=lambda: None, latest=lambda: "2.6.2", use_cache=False)
+    assert not s.behind and "not installed" in s.detail
+    s = sdk_status(installed=lambda: "2.6.2", latest=lambda: None, use_cache=False)
+    assert not s.behind and "could not reach npm" in s.detail

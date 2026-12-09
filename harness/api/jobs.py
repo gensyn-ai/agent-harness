@@ -30,6 +30,7 @@ def create_job(
     status: str = "queued",
     agent_names: Optional[list[str]] = None,
     ends_at: Optional[str] = None,
+    spend_cap_usd: Optional[float] = None,
 ) -> str:
     job_id = uuid.uuid4().hex
     with _LOCK:
@@ -48,6 +49,8 @@ def create_job(
             "started_at": _now(),
             "finished_at": None,
             "ends_at": ends_at,
+            "stop_reason": None,
+            "spend_cap_usd": spend_cap_usd,
         }
     return job_id
 

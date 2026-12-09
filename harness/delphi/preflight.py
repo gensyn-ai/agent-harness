@@ -1,6 +1,9 @@
+import json
 import os
+import time
 from dataclasses import dataclass
-from typing import Callable
+from pathlib import Path
+from typing import Callable, Optional
 
 import httpx
 
@@ -128,3 +131,77 @@ def probe_api_key(
     `curl -H "X-API-Key: …" .../markets`. Lets the dashboard test keys a user just typed,
     before they're saved. `probe` is resolved at call time so tests can monkeypatch `_http_probe`."""
     return (probe or _http_probe)(api_base_for(network), api_key)
+
+
+# --------------------------------------------------------------------------- SDK version
+# The sidecar prices markets through the Delphi SDK, and an SDK that does not know a
+# contract system returns its markets without a price (#112). Dependabot opens a PR for
+# every release; this check says so at startup when the installed copy is behind.
+SDK_PACKAGE = "@gensyn-ai/gensyn-delphi-sdk"
+_SDK_DIR = Path(__file__).resolve().parents[2] / "services" / "delphi-svc"
+_NPM_LATEST_URL = f"https://registry.npmjs.org/{SDK_PACKAGE}/latest"
+_SDK_CACHE_SECONDS = 3600.0
+_sdk_cache: Optional[tuple[float, "SdkStatus"]] = None
+
+
+@dataclass
+class SdkStatus:
+    installed: Optional[str]   # version in the sidecar's node_modules; None = not installed
+    latest: Optional[str]      # npm `latest`; None = the registry could not be reached
+    behind: bool               # installed is older than latest
+    detail: str
+
+
+def installed_sdk_version(sidecar_dir: Path = _SDK_DIR) -> Optional[str]:
+    try:
+        pkg = sidecar_dir / "node_modules" / SDK_PACKAGE / "package.json"
+        return str(json.loads(pkg.read_text())["version"])
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def _npm_latest() -> Optional[str]:
+    try:
+        resp = httpx.get(_NPM_LATEST_URL, timeout=5.0, headers={"Accept": "application/json"})
+        resp.raise_for_status()
+        return str(resp.json()["version"])
+    except (httpx.HTTPError, ValueError, KeyError):
+        return None
+
+
+def _version_key(v: str) -> tuple[int, ...]:
+    out: list[int] = []
+    for part in v.split("-")[0].split("."):
+        digits = "".join(ch for ch in part if ch.isdigit())
+        out.append(int(digits) if digits else 0)
+    return tuple(out)
+
+
+def sdk_status(
+    *,
+    installed: Callable[[], Optional[str]] = installed_sdk_version,
+    latest: Callable[[], Optional[str]] = _npm_latest,
+    use_cache: bool = True,
+) -> SdkStatus:
+    """Installed Delphi SDK against npm `latest`. Never raises: an unreachable registry
+    is reported, not treated as "up to date" or as a failure."""
+    global _sdk_cache
+    if use_cache and _sdk_cache and time.monotonic() - _sdk_cache[0] < _SDK_CACHE_SECONDS:
+        return _sdk_cache[1]
+    have, newest = installed(), latest()
+    if have is None:
+        status = SdkStatus(None, newest, False, "the Delphi SDK is not installed in services/delphi-svc")
+    elif newest is None:
+        status = SdkStatus(have, None, False, f"Delphi SDK {have}; could not reach npm to compare")
+    elif _version_key(have) < _version_key(newest):
+        status = SdkStatus(
+            have, newest, True,
+            f"Delphi SDK {have} is behind npm latest {newest}. Markets from newer contracts "
+            "can come back without a price. Update services/delphi-svc (merge the Dependabot "
+            "PR, then npm ci) and restart the sidecar.",
+        )
+    else:
+        status = SdkStatus(have, newest, False, f"Delphi SDK {have} is the latest on npm")
+    if use_cache:
+        _sdk_cache = (time.monotonic(), status)
+    return status

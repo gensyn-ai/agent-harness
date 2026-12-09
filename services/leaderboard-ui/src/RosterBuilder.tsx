@@ -27,6 +27,7 @@ interface FleetForm {
   mainnetAck: boolean;
   startingCapital: number;
   durationDays: number;     // 1-60; the server turns it into each agent's time and cycle limits
+  agentSpendCap: number;    // USD of model spend each agent may use over the competition
 }
 
 const MODELS = [
@@ -125,6 +126,7 @@ export function RosterBuilder({ onLaunched }: { onLaunched: () => void }) {
     mainnetAck: false,
     startingCapital: 10000,
     durationDays: 3,
+    agentSpendCap: 100,
   });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -161,6 +163,8 @@ export function RosterBuilder({ onLaunched }: { onLaunched: () => void }) {
       return "Tick “acknowledge real money” to run live agents on mainnet.";
     if (!Number.isInteger(fleet.durationDays) || fleet.durationDays < 1 || fleet.durationDays > 60)
       return "Run for must be a whole number of days from 1 to 60.";
+    if (!(fleet.agentSpendCap > 0 && fleet.agentSpendCap <= 5000))
+      return "Model spend cap per agent must be more than 0 and at most $5,000.";
     return null;
   }
 
@@ -190,6 +194,7 @@ export function RosterBuilder({ onLaunched }: { onLaunched: () => void }) {
           mainnet_ack: fleet.network === "mainnet" && fleet.mainnetAck,
           starting_capital_usdc: fleet.startingCapital,
           duration_days: fleet.durationDays,
+          agent_spend_cap_usd: fleet.agentSpendCap,
         },
       );
       onLaunched();
@@ -249,6 +254,17 @@ export function RosterBuilder({ onLaunched }: { onLaunched: () => void }) {
               step={1}
               value={fleet.durationDays}
               onChange={(e) => patchFleet({ durationDays: num(e.target.value, 3) })}
+            />
+          </div>
+          <div className="field">
+            <label>Model spend cap per agent (USD)</label>
+            <input
+              type="number"
+              min={1}
+              max={5000}
+              step={1}
+              value={fleet.agentSpendCap}
+              onChange={(e) => patchFleet({ agentSpendCap: num(e.target.value, 100) })}
             />
           </div>
         </div>

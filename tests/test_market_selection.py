@@ -248,9 +248,15 @@ def test_categories_are_queried_per_category_for_every_api_sort():
     }
 
 
+def _unbounded(**kw):
+    """A selection above the config's market limit (25): these tests are about paging,
+    so the bound is skipped."""
+    return MarketSelectionCfg().model_copy(update=kw)
+
+
 def test_pagination_stops_on_short_page_and_uses_skip():
     client = SpyClient(_book(n_long=60, n_short=0))
-    out = select_filter_markets(client, MarketSelectionCfg(order_by="liquidity", limit=55))
+    out = select_filter_markets(client, _unbounded(order_by="liquidity", limit=55))
     assert len(out) == 55
     assert [(c["skip"], c["limit"]) for c in client.calls] == [(0, PAGE_SIZE), (PAGE_SIZE, PAGE_SIZE)]
 
@@ -318,7 +324,7 @@ def test_failure_mid_pagination_keeps_earlier_pages():
             return DelphiError("rate_limited", "429", 429)
 
     client = SpyClient(_book(n_long=80, n_short=0), fail=fail)
-    out = select_filter_markets(client, MarketSelectionCfg(order_by="liquidity", limit=60))
+    out = select_filter_markets(client, _unbounded(order_by="liquidity", limit=60))
     assert len(out) == PAGE_SIZE
 
 
@@ -387,7 +393,7 @@ def test_http_malformed_row_on_a_full_page_does_not_end_pagination():
         return httpx.Response(200, json={"markets": rows})
 
     out = select_filter_markets(
-        _http_client(handler), MarketSelectionCfg(order_by="closes_soon", limit=60)
+        _http_client(handler), _unbounded(order_by="closes_soon", limit=60)
     )
     assert skips == ["0", "50"]
     assert "0xlast" in [m.id for m in out]

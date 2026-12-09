@@ -8,6 +8,7 @@ import {
   Badge,
   ErrorBox,
   Loading,
+  SpendMeter,
   StatCard,
   modeBadge,
   networkBadge,
@@ -201,6 +202,8 @@ function JobRow({
         <td>
           {statusBadge(job.status)}
           {isAlive && job.ends_at ? <div className="muted">{endsAt(job.ends_at)}</div> : null}
+          <SpendMeter spent={job.spend_usd} cap={job.spend_cap_usd} />
+          {job.stop_reason ? <div className="warn-text">{job.stop_reason}</div> : null}
           {job.error ? (
             <div className={isUserStop(job.error) ? "muted" : "neg"}>
               {stopReason(job.error) ?? job.error}
@@ -515,6 +518,7 @@ function AgentsTable({
               </td>
               <td>
                 {statusBadge(r.status)}
+                {r.job ? <SpendMeter spent={r.job.spend_usd} cap={r.job.spend_cap_usd} /> : null}
                 {r.job?.last_wake_error ? (
                   <div className="warn-text small" title={r.job.last_wake_error}>
                     ⚠ last wake failed

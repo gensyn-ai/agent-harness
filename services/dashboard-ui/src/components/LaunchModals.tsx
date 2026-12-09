@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
+import type { CostEstimate } from "../types";
 
 /** The "Launched …" message the Live page shows after a launch. */
 export function launchFlash(name: string, continuous: boolean, jobId: string): string {
@@ -129,6 +130,44 @@ export function MainnetConfirmModal({
           so trades will be rejected until it is.
         </div>
       ) : null}
+    </TypedConfirmModal>
+  );
+}
+
+/** Typed-SPEND confirmation for a launch whose worst-case model spend is above the
+ *  server's threshold (#108). */
+export function SpendConfirmModal({
+  estimate,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  estimate: CostEstimate;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <TypedConfirmModal
+      title="This launch can spend a lot on model calls"
+      word="SPEND"
+      confirmLabel="Launch anyway"
+      busy={busy}
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+    >
+      <p>
+        With these settings the agent can spend up to{" "}
+        <b>${estimate.worst_case_usd.toFixed(2)}</b> on model calls before its caps stop it
+        (expected: about ${estimate.expected_usd.toFixed(2)}). Launches above $
+        {estimate.confirm_threshold_usd.toFixed(0)} need this confirmation.
+      </p>
+      {estimate.warnings.map((w, i) => (
+        <div key={i} className="cost-estimate-warning">
+          ⚠ {w}
+        </div>
+      ))}
+      <p className="muted">{estimate.advice}</p>
     </TypedConfirmModal>
   );
 }

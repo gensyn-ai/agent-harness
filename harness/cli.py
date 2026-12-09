@@ -11,9 +11,45 @@ from harness.config import (
     ConfigError,
     HarnessConfig,
     assert_continuous_session_bounds,
+    assert_max_steps_bounds,
     is_live_mode,
     load_config,
 )
+
+def _print_notices(config: HarnessConfig) -> None:
+    """Settings `load_config` moved inside the limits (#109): say so, on stderr."""
+    for note in config.notices:
+        print(f"config notice: {note}", file=sys.stderr)
+
+
+def _spend_refused(config: HarnessConfig, *, continuous: bool, yes_spend: bool) -> bool:
+    """Print the cost estimate (#108). True when the worst case is above the threshold
+    and the user has not passed --yes-spend."""
+    from harness.estimate import estimate_cost, format_estimate
+    from harness.store.repository import Repository
+
+    repo = None
+    try:
+        from pathlib import Path
+
+        if Path(config.logging.sqlite_path).exists():
+            repo = Repository.from_sqlite(config.logging.sqlite_path)
+    except Exception:  # noqa: BLE001 — the estimate falls back to its default cost
+        repo = None
+    try:
+        est = estimate_cost(config, continuous=continuous, repo=repo)
+    except ConfigError:
+        return False  # no model configured: the run itself reports that
+    print(format_estimate(est))
+    if est["needs_confirmation"] and not yes_spend:
+        print(
+            f"refusing to start: the worst case is above ${est['confirm_threshold_usd']:.0f}. "
+            "Re-run with --yes-spend to confirm.",
+            file=sys.stderr,
+        )
+        return True
+    return False
+
 
 EXIT_OK = 0
 EXIT_RUNTIME = 1
@@ -27,8 +63,12 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
     try:
         config = load_config(args.config)
+        assert_max_steps_bounds(config)
     except ConfigError as e:
         print(f"config error:\n{e}", file=sys.stderr)
+        return EXIT_CONFIG
+    _print_notices(config)
+    if _spend_refused(config, continuous=False, yes_spend=args.yes_spend):
         return EXIT_CONFIG
 
     try:
@@ -379,9 +419,22 @@ def _cmd_watch(args: argparse.Namespace) -> int:
     try:
         config = load_config(args.config)
         limit = MAX_COMPETITION_RUNTIME_SECONDS if args.competition else MAX_CONTINUOUS_RUNTIME_SECONDS
-        assert_continuous_session_bounds(config, max_runtime_seconds=limit)
+        assert_continuous_session_bounds(
+            config, max_runtime_seconds=limit, competition=args.competition
+        )
     except ConfigError as e:
         print(f"config error:\n{e}", file=sys.stderr)
+        return EXIT_CONFIG
+    _print_notices(config)
+    if args.competition:
+        # A competition's agents share one budget set by its operator; the default
+        # per-day cap for dashboard runs would stop it. An explicit value still applies.
+        import os
+
+        os.environ.setdefault("HARNESS_DAILY_SPEND_USD", "off")
+    # The detached launch is where a person confirms the spend; the daemon body
+    # (--foreground) is started by that launch, or by a fleet that checked already.
+    if not args.foreground and _spend_refused(config, continuous=True, yes_spend=args.yes_spend):
         return EXIT_CONFIG
 
     pid_file = _watch_pid_file(args, config)
@@ -860,6 +913,12 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
 
     api_key_env = config.model.api_key_env if config else "OPENROUTER_API_KEY"
 
+    from harness.delphi.preflight import sdk_status
+
+    sdk = sdk_status(use_cache=False)
+    print("== Delphi SDK ==")
+    print(f"  {'WARNING: ' if sdk.behind else ''}{sdk.detail}")
+    print()
     print("== harness env (Python harness reads only LLM vars) ==")
     print(f"  {api_key_env}: {_present(api_key_env)}")
     print(f"  OPENROUTER_MODEL: {_present('OPENROUTER_MODEL')}")
@@ -984,6 +1043,11 @@ def _cmd_dashboard(args: argparse.Namespace) -> int:
         f"dashboard: http://{args.host}:{args.port}  "
         f"(db={args.db}, configs={args.configs_dir})"
     )
+    from harness.delphi.preflight import sdk_status
+
+    sdk = sdk_status()
+    if sdk.behind:
+        print(f"WARNING: {sdk.detail}", file=sys.stderr)
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return EXIT_OK
 
@@ -1017,6 +1081,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     pr = sub.add_parser("run", help="validate a config and run the agent loop")
     pr.add_argument("--config", required=True, help="path to a YAML config")
+    pr.add_argument(
+        "--yes-spend", action="store_true", dest="yes_spend",
+        help="confirm a worst-case model spend above the confirmation threshold",
+    )
     pr.set_defaults(func=_cmd_run)
 
     pw = sub.add_parser(
@@ -1036,6 +1104,10 @@ def build_parser() -> argparse.ArgumentParser:
     pw.add_argument("--log-file", default=None, dest="log_file", help="override the log-file path")
     # Set only by the competition router's daemons: allows a runtime up to 60 days, not 24h.
     pw.add_argument("--competition", action="store_true", help=argparse.SUPPRESS)
+    pw.add_argument(
+        "--yes-spend", action="store_true", dest="yes_spend",
+        help="confirm a worst-case model spend above the confirmation threshold",
+    )
     pw.set_defaults(func=_cmd_watch)
 
     prf = sub.add_parser(

@@ -74,6 +74,14 @@ class Run(SQLModel, table=True):
     # Usage of model calls made for this run outside the step loop (start-of-run reflection).
     llm_usage_json: Optional[dict[str, Any]] = Field(default=None, sa_column=Column(JSON))
     tags_json: Optional[list[str]] = Field(default=None, sa_column=Column(JSON))
+    # Running totals of this run's model calls, updated after every call (#100, #107), so
+    # session and day totals are one SUM and hold across processes. Null on older rows.
+    spend_usd: Optional[float] = None
+    model_calls: Optional[int] = None
+    web_searches: Optional[int] = None
+    prompt_tokens: Optional[int] = None
+    cached_tokens: Optional[int] = None
+    completion_tokens: Optional[int] = None
     # Continuous-session identity (nullable for one-shot / pre-migration rows).
     session_id: Optional[str] = Field(default=None, index=True)
     wake_reason: Optional[str] = None

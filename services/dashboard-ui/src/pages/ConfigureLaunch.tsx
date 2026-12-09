@@ -2,11 +2,25 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, errCode, errStr, getToken, runningJobFor, setToken } from "../api";
 import { ErrorBox } from "../components/common";
-import { DuplicateLaunchModal, MainnetConfirmModal, launchFlash } from "../components/LaunchModals";
+import {
+  DuplicateLaunchModal,
+  MainnetConfirmModal,
+  SpendConfirmModal,
+  launchFlash,
+} from "../components/LaunchModals";
 import { useArchetypeEditor } from "./ArchetypeForm";
 import { useAsync } from "../hooks";
-import type { ValidateResponse } from "../types";
-import { DEFAULTS, STEPS, buildConfig, formFromConfig, runIsContinuous, stepIssues, type FormState } from "./configure/form";
+import type { CostEstimate, ValidateResponse } from "../types";
+import {
+  DEFAULTS,
+  FALLBACK_BOUNDS,
+  STEPS,
+  buildConfig,
+  formFromConfig,
+  runIsContinuous,
+  stepIssues,
+  type FormState,
+} from "./configure/form";
 import { Stepper } from "./configure/Stepper";
 import {
   AgentStep,
@@ -58,6 +72,14 @@ export function ConfigureLaunch() {
   const mainnetSelectable = mainnetConfigured && (!currentNetwork || currentNetwork === "mainnet");
   const isMainnetLive = f.network === "mainnet" && f.mode === "live";
   const [confirming, setConfirming] = useState(false);
+  // The server owns the limits of the bounded settings; the fallback only covers the
+  // moment before this answers.
+  const boundsReq = useAsync(() => api.configBounds(), [], undefined, "config:bounds");
+  const bounds = boundsReq.data ?? FALLBACK_BOUNDS;
+  // Cost estimate for the review step, and the one a launch above the threshold confirms.
+  const [estimate, setEstimate] = useState<CostEstimate | null>(null);
+  const [confirmingSpend, setConfirmingSpend] = useState<CostEstimate | null>(null);
+  const [spendAcked, setSpendAcked] = useState(false); // carried through the mainnet modal
   const [relaunching, setRelaunching] = useState(false);
   // Edit-from-library: ?load=<name>&dir=<dir> prefills the form. Edit & re-run from a run
   // page: ?run=<runId> prefills it from that run's config. ?step=<n> keeps the section.
@@ -138,7 +160,7 @@ export function ConfigureLaunch() {
     setValidation(null);
   }
 
-  const issues = stepIssues(f, validation);
+  const issues = stepIssues(f, validation, bounds);
   const blocking = Object.entries(issues).filter(([, v]) => v?.length);
 
   function flash(m: string) {
@@ -168,9 +190,9 @@ export function ConfigureLaunch() {
     }
   }
 
-  function doLaunch() {
+  function doLaunch(spendAck = false) {
     run(
-      () => api.launchRun(buildConfig(f), f.cadence !== "one-shot"),
+      () => api.launchRun(buildConfig(f), f.cadence !== "one-shot", spendAck),
       (r) => {
         // Hand over to Live — that's where the agent now reports, and where it's stopped.
         navigate("/live", {
@@ -182,12 +204,29 @@ export function ConfigureLaunch() {
 
   // Mainnet live launches require the persisted acknowledgement AND a typed-MAINNET
   // confirmation. Everything else launches straight away.
-  function launchOrConfirm() {
+  function launchOrConfirm(spendAck = false) {
     if (isMainnetLive) {
+      setSpendAcked(spendAck);
       setConfirming(true);
       return;
     }
-    doLaunch();
+    doLaunch(spendAck);
+  }
+
+  // A launch whose worst-case model spend is above the server's threshold needs a typed
+  // confirmation first (#108). The server enforces the same rule on the launch request.
+  async function checkSpendThenLaunch() {
+    setBusy(true);
+    const est = await api
+      .estimateRun(buildConfig(f), f.cadence !== "one-shot")
+      .catch(() => null);
+    setBusy(false);
+    if (est) setEstimate(est);
+    if (est?.needs_confirmation) {
+      setConfirmingSpend(est);
+      return;
+    }
+    launchOrConfirm(false);
   }
 
   // If an agent with this name is already running (from any tab or user), confirm the
@@ -210,7 +249,7 @@ export function ConfigureLaunch() {
       setRelaunching(true);
       return;
     }
-    launchOrConfirm();
+    checkSpendThenLaunch();
   }
 
   const stepBody = (() => {
@@ -239,13 +278,13 @@ export function ConfigureLaunch() {
           />
         );
       case "markets":
-        return <MarketsStep f={f} set={set} />;
+        return <MarketsStep f={f} set={set} b={bounds} />;
       case "rules":
         return <RulesStep f={f} set={set} />;
       case "schedule":
-        return <ScheduleStep f={f} set={set} />;
+        return <ScheduleStep f={f} set={set} b={bounds} />;
       case "model":
-        return <ModelStep f={f} set={set} />;
+        return <ModelStep f={f} set={set} b={bounds} />;
       case "review":
         return (
           <>
@@ -254,6 +293,7 @@ export function ConfigureLaunch() {
               issues={issues}
               archetypeSummary={archetypes.data?.summaries?.[f.archetype]}
               onEdit={(id) => goTo(STEPS.findIndex((s) => s.id === id))}
+              estimate={estimate}
             />
             <details className="token-details">
               <summary>Server access token (only if the server requires one)</summary>
@@ -273,6 +313,21 @@ export function ConfigureLaunch() {
         );
     }
   })();
+
+  // Refresh the estimate whenever the review step is shown or the form changes under it.
+  const configKey = JSON.stringify(buildConfig(f));
+  useEffect(() => {
+    if (step !== REVIEW) return;
+    let stale = false;
+    api
+      .estimateRun(JSON.parse(configKey), f.cadence !== "one-shot")
+      .then((e) => !stale && setEstimate(e))
+      .catch(() => !stale && setEstimate(null));
+    return () => {
+      stale = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, configKey]);
 
   const stepIssuesHere = issues[STEPS[step].id] ?? [];
 
@@ -399,7 +454,7 @@ export function ConfigureLaunch() {
           onCancel={() => setRelaunching(false)}
           onConfirm={() => {
             setRelaunching(false);
-            launchOrConfirm();
+            checkSpendThenLaunch();
           }}
         />
       ) : null}
@@ -414,7 +469,19 @@ export function ConfigureLaunch() {
           onCancel={() => setConfirming(false)}
           onConfirm={() => {
             setConfirming(false);
-            doLaunch();
+            doLaunch(spendAcked);
+          }}
+        />
+      ) : null}
+
+      {confirmingSpend ? (
+        <SpendConfirmModal
+          estimate={confirmingSpend}
+          busy={busy}
+          onCancel={() => setConfirmingSpend(null)}
+          onConfirm={() => {
+            setConfirmingSpend(null);
+            launchOrConfirm(true);
           }}
         />
       ) : null}

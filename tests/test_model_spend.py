@@ -65,7 +65,7 @@ def test_no_reported_cost_is_none_not_zero():
     assert model_spend([]) == (None, 0)
 
 
-def test_spend_cap_stops_the_run_with_its_reason():
+def test_spend_cap_stops_the_run_before_the_call_that_would_pass_it():
     cfg = _paper_config()
     cfg.scaffold.params["max_steps"] = 10
     cfg.model.max_spend_usd = 0.25
@@ -74,28 +74,107 @@ def test_spend_cap_stops_the_run_with_its_reason():
 
     result = runner.run(cfg, client=MockDelphiClient(), llm=llm, repo=repo)
 
-    # 0.1 + 0.1 < 0.25, the third call reaches 0.30, and the loop stops before a fourth.
-    assert len(llm.calls) == 3
+    # After two calls $0.20 is spent and the next is projected at $0.10: $0.30 would
+    # pass the cap, so the third call is never made (#100: checked before, not after).
+    assert len(llm.calls) == 2
     assert result.status == "completed"
+    assert result.stop_code == "spend_cap_run" and result.spend_usd == pytest.approx(0.2)
     reason = repo.get_trajectory(result.run_id)["run"]["stop_reason"]
-    assert reason.startswith("stopped: spend cap reached")
+    assert reason.startswith("stopped: spend_cap_run")
     assert reason in result.notes
     m = compute_run_metrics(repo, result.run_id)
-    assert m.model_spend_usd == pytest.approx(0.3)
+    assert m.model_spend_usd == pytest.approx(0.2)
     assert m.model_calls_unreported == 0
 
 
-def test_no_cap_runs_as_before():
+def test_run_row_keeps_running_totals(monkeypatch):
+    """#107: spend, calls, searches and tokens are on the run row after every call."""
+    cfg = _paper_config()
+    cfg.scaffold.params["max_steps"] = 3
+    repo = Repository(make_engine(":memory:"))
+    usage = {
+        "prompt_tokens": 1000,
+        "completion_tokens": 50,
+        "prompt_tokens_details": {"cached_tokens": 800},
+        "cost": 0.02,
+        "server_tool_use_details": {"web_search_requests": 1},
+    }
+    seen = []
+    real = repo.add_run_usage
+
+    def spy(run_id, u):
+        real(run_id, u)
+        seen.append(repo.get_trajectory(run_id)["run"]["spend_usd"])
+
+    monkeypatch.setattr(repo, "add_run_usage", spy)
+    result = runner.run(cfg, client=MockDelphiClient(), llm=MockLLMClient(default=HOLD, usage=usage), repo=repo)
+
+    run = repo.get_trajectory(result.run_id)["run"]
+    assert seen == [pytest.approx(0.02), pytest.approx(0.04), pytest.approx(0.06)]
+    assert (run["model_calls"], run["web_searches"]) == (3, 3)
+    assert (run["prompt_tokens"], run["cached_tokens"], run["completion_tokens"]) == (3000, 2400, 150)
+
+
+def test_session_cap_counts_earlier_evaluations_of_the_session():
+    cfg = _paper_config()
+    cfg.scaffold.params["max_steps"] = 5
+    cfg.watch.max_session_spend_usd = 0.5
+    repo = Repository(make_engine(":memory:"))
+    llm = MockLLMClient(default=HOLD, usage={"cost": 0.2})
+
+    first = runner.run(cfg, client=MockDelphiClient(), llm=llm, repo=repo, session_id="s1")
+    assert first.stop_code == "spend_cap_session" and len(llm.calls) == 2  # 0.4 + 0.2 > 0.5
+    # A new evaluation of the same session starts already at the cap: no call at all.
+    second = runner.run(cfg, client=MockDelphiClient(), llm=llm, repo=repo, session_id="s1")
+    assert second.stop_code == "spend_cap_session" and len(llm.calls) == 2
+    # Another session is not affected.
+    other = runner.run(cfg, client=MockDelphiClient(), llm=llm, repo=repo, session_id="s2")
+    assert len(llm.calls) == 4 and other.spend_usd == pytest.approx(0.4)
+
+
+def test_daily_cap_holds_across_processes(tmp_path, monkeypatch):
+    """Two repositories on one database file stand in for two processes."""
+    monkeypatch.setenv("HARNESS_DAILY_SPEND_USD", "0.5")
+    db = str(tmp_path / "h.db")
+    cfg = _paper_config()
+    cfg.logging.export_jsonl = False
+    cfg.scaffold.params["max_steps"] = 5
+    llm = MockLLMClient(default=HOLD, usage={"cost": 0.2})
+
+    one = runner.run(cfg, client=MockDelphiClient(), llm=llm, repo=Repository.from_sqlite(db))
+    assert one.stop_code == "spend_cap_day" and len(llm.calls) == 2
+    cfg.agent.name = "another-agent"
+    two = runner.run(cfg, client=MockDelphiClient(), llm=llm, repo=Repository.from_sqlite(db))
+    assert two.stop_code == "spend_cap_day" and len(llm.calls) == 2  # no call at all
+    reason = Repository.from_sqlite(db).get_trajectory(two.run_id)["run"]["stop_reason"]
+    assert "spend_cap_day" in reason and "HARNESS_DAILY_SPEND_USD" in reason
+
+
+def test_parse_retry_is_not_made_past_the_cap():
+    cfg = _paper_config()
+    cfg.scaffold.params["max_steps"] = 1
+    cfg.model.max_spend_usd = 0.15
+    repo = Repository(make_engine(":memory:"))
+    llm = MockLLMClient(default="not json", usage={"cost": 0.1})
+
+    result = runner.run(cfg, client=MockDelphiClient(), llm=llm, repo=repo)
+
+    assert len(llm.calls) == 1  # the retry would have been a second $0.10 call
+    step = repo.get_trajectory(result.run_id)["steps"][0]
+    assert step["action_type"] == "hold" and "no retry" in step["action_params_json"]["reasoning"]
+
+
+def test_calls_under_the_cap_run_as_before():
     cfg = _paper_config()
     cfg.scaffold.params["max_steps"] = 4
     repo = Repository(make_engine(":memory:"))
-    llm = MockLLMClient(default=HOLD, usage={"total_tokens": 15, "cost": 5.0})
+    llm = MockLLMClient(default=HOLD, usage={"total_tokens": 15, "cost": 0.5})
 
     result = runner.run(cfg, client=MockDelphiClient(), llm=llm, repo=repo)
 
     assert len(llm.calls) == 4
     assert repo.get_trajectory(result.run_id)["run"]["stop_reason"] is None
-    assert compute_run_metrics(repo, result.run_id).model_spend_usd == pytest.approx(20.0)
+    assert compute_run_metrics(repo, result.run_id).model_spend_usd == pytest.approx(2.0)
 
 
 def test_cap_never_triggers_without_reported_cost():
@@ -115,11 +194,12 @@ def test_default_cap_does_not_change_config_hash():
     # Existing configs must keep their hash, or History would split their records.
     cfg = _paper_config()
     before = cfg.config_hash()
-    assert cfg.model.max_spend_usd is None
+    assert cfg.model.max_spend_usd == 5.0  # required now (#100): the default, never null
     cfg.model.max_spend_usd = 2.0
     assert cfg.config_hash() != before
-    cfg.model.max_spend_usd = None
+    cfg.model.max_spend_usd = 5.0
     assert cfg.config_hash() == before
+    assert ModelCfg(max_spend_usd=None).max_spend_usd == 5.0
 
 
 def test_cap_must_be_positive():
@@ -204,11 +284,11 @@ def test_spend_cap_stops_a_byok_run():
 
     result = runner.run(cfg, client=MockDelphiClient(), llm=llm, repo=repo)
 
-    # 0.436 * 2 < 1.0, the third call reaches 1.308, and the loop stops before a fourth.
-    assert len(llm.calls) == 3
+    # Two calls cost $0.87; a third at $0.44 would pass $1.00, so it is not made.
+    assert len(llm.calls) == 2
     assert repo.get_trajectory(result.run_id)["run"]["stop_reason"].startswith(
-        "stopped: spend cap reached"
+        "stopped: spend_cap_run"
     )
     m = compute_run_metrics(repo, result.run_id)
-    assert m.model_spend_usd == pytest.approx(3 * 0.436044)
+    assert m.model_spend_usd == pytest.approx(2 * 0.436044)
     assert m.model_calls_unreported == 0

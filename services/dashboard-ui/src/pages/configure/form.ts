@@ -33,14 +33,21 @@ export interface FormState {
   runHours: number;      // timed and continuous: stop after this many hours (at most 24)
   maxCycles: number;     // timed and continuous: stop after this many evaluations
   memory: boolean;       // learn from settled trades (reflection)
-  memoryShadow: boolean; // also ask without the journal each decision (recorded, not executed)
   webSearch: boolean;    // let the model use web search when recent news is relevant
-  /** Results per OpenRouter web_search call (1–25). */
+  /** Results per OpenRouter web_search call. */
   webSearchMaxResults: number;
-  /** Cumulative results across all searches in one LLM request (1–100). */
+  /** Cumulative results across all searches in one LLM request. */
   webSearchMaxTotalResults: number;
-  /** Per-run model spend cap in USD; null = uncapped. Counts only provider-reported cost. */
-  maxSpendUsd: number | null;
+  /** Searches one model call may make before search is turned off for the evaluation. */
+  webSearchMaxCalls: number;
+  /** Let a position-review wake search the web (off by default). */
+  webSearchOnReview: boolean;
+  /** Model spend cap per evaluation in USD. Required. Counts only provider-reported cost. */
+  maxSpendUsd: number;
+  /** Model spend cap for a whole continuous session in USD. Required. */
+  maxSessionSpendUsd: number;
+  /** Continuous: stop after this many evaluations in a row without a trade. */
+  maxIdleEvaluations: number;
   timerSeconds: number;  // continuous: heartbeat re-evaluation
   priceMovePoints: number; // continuous: re-evaluate when a watched price moves this much
   temperature: number;
@@ -61,6 +68,38 @@ export interface FormState {
   startingCash: number;
 }
 
+/** Limits and defaults of the bounded settings. The server owns them (`GET /config/bounds`,
+ *  defined in harness/config.py); this copy is only used until that request answers. */
+export interface Bounds {
+  max_spend_usd: { default: number; max: number };
+  max_session_spend_usd: { default: number; max: number };
+  daily_spend_usd: { cap: number | null };
+  max_steps: { default: number; min: number; max: number };
+  max_cycles: { default: number; min: number; max: number };
+  max_runtime_seconds: { default: number; min: number; max: number };
+  max_idle_evaluations: { default: number; min: number; max: number };
+  max_tokens: { default: number; min: number; max: number };
+  web_search_max_results: { default: number; min: number; max: number };
+  web_search_max_total_results: { default: number; min: number; max: number };
+  web_search_max_calls_per_step: { default: number; min: number; max: number };
+  market_limit: { default: number; min: number; max: number };
+}
+
+export const FALLBACK_BOUNDS: Bounds = {
+  max_spend_usd: { default: 5, max: 100 },
+  max_session_spend_usd: { default: 25, max: 500 },
+  daily_spend_usd: { cap: 50 },
+  max_steps: { default: 10, min: 1, max: 30 },
+  max_cycles: { default: 6, min: 1, max: 48 },
+  max_runtime_seconds: { default: 14400, min: 1, max: 86400 },
+  max_idle_evaluations: { default: 3, min: 1, max: 10 },
+  max_tokens: { default: 16000, min: 1, max: 16000 },
+  web_search_max_results: { default: 5, min: 1, max: 10 },
+  web_search_max_total_results: { default: 10, min: 1, max: 50 },
+  web_search_max_calls_per_step: { default: 2, min: 1, max: 5 },
+  market_limit: { default: 15, min: 1, max: 25 },
+};
+
 export type SetField = <K extends keyof FormState>(k: K, v: FormState[K]) => void;
 
 export const DEFAULTS: FormState = {
@@ -74,11 +113,14 @@ export const DEFAULTS: FormState = {
   runHours: 4,
   maxCycles: 6,
   memory: false,
-  memoryShadow: false,
   webSearch: true,
   webSearchMaxResults: 5,
   webSearchMaxTotalResults: 10,
-  maxSpendUsd: null,
+  webSearchMaxCalls: 2,
+  webSearchOnReview: false,
+  maxSpendUsd: 5,
+  maxSessionSpendUsd: 25,
+  maxIdleEvaluations: 3,
   timerSeconds: 3600,
   priceMovePoints: 0.05,
   temperature: 0.2,
@@ -89,14 +131,14 @@ export const DEFAULTS: FormState = {
   keywordsText: "",
   orderBy: "mixed",
   maxHoursToClose: null,
-  limit: 20,
+  limit: 15,
   maxTradeUsdc: 5,
   maxPosUsdc: 20,
   maxBuys: 10,
   maxSells: -1,
   maxOpenMarkets: -1,
   slippage: 2,
-  startingCash: 1000,
+  startingCash: 10000,
 };
 
 /** Split "ETH, Ethereum bitcoin" into unique keyword tokens. */
@@ -130,7 +172,9 @@ export function buildConfig(f: FormState): Record<string, unknown> {
       web_search: f.webSearch,
       web_search_max_results: f.webSearchMaxResults,
       web_search_max_total_results: f.webSearchMaxTotalResults,
-      max_spend_usd: f.maxSpendUsd && f.maxSpendUsd > 0 ? f.maxSpendUsd : null,
+      web_search_max_calls_per_step: f.webSearchMaxCalls,
+      web_search_on_position_review: f.webSearchOnReview,
+      max_spend_usd: f.maxSpendUsd,
     },
     scaffold: {
       archetype: f.archetype,
@@ -154,10 +198,12 @@ export function buildConfig(f: FormState): Record<string, unknown> {
       max_sells: f.maxSells,
       max_open_markets: f.maxOpenMarkets,
       slippage_pct: f.slippage,
+      // The paper portfolio's baseline. (`paper.starting_cash_usdc` is not read by the
+      // runner, so the form no longer writes it.)
+      starting_capital_usdc: f.startingCash,
     },
-    paper: { starting_cash_usdc: f.startingCash },
     logging: { backend: "sqlite", sqlite_path: "./data/batch.db", export_jsonl: false, tags: [] },
-    memory: { enabled: f.memory, shadow_without_journal: f.memory && f.memoryShadow },
+    memory: { enabled: f.memory },
     // Watch cadence only matters for continuous and timed launches; omit it otherwise so
     // one-shot configs keep the defaults.
     ...(f.cadence !== "one-shot"
@@ -170,6 +216,8 @@ export function buildConfig(f: FormState): Record<string, unknown> {
             max_cycles: f.maxCycles,
             max_runtime_seconds: Math.round(f.runHours * 3600),
             cadence: f.cadence,
+            max_session_spend_usd: f.maxSessionSpendUsd,
+            max_idle_evaluations: f.maxIdleEvaluations,
           },
         }
       : {}),
@@ -217,7 +265,6 @@ export function formFromConfig(c: any): FormState {
   const p = sc?.params ?? {};
   const ms = c?.market_selection ?? {};
   const r = c?.risk ?? {};
-  const paper = c?.paper ?? {};
   const mem = c?.memory ?? {};
   const w = c?.watch ?? {};
   // Prefer categories[]; fall back to legacy single category.
@@ -246,14 +293,17 @@ export function formFromConfig(c: any): FormState {
     runHours: runHours(c) ?? DEFAULTS.runHours,
     maxCycles: typeof w?.max_cycles === "number" ? w.max_cycles : DEFAULTS.maxCycles,
     memory: mem?.enabled === true,
-    memoryShadow: mem?.shadow_without_journal === true,
     webSearch: m?.web_search !== false,
     webSearchMaxResults: asNum(m?.web_search_max_results, DEFAULTS.webSearchMaxResults),
     webSearchMaxTotalResults: asNum(
       m?.web_search_max_total_results,
       DEFAULTS.webSearchMaxTotalResults,
     ),
-    maxSpendUsd: typeof m?.max_spend_usd === "number" ? m.max_spend_usd : null,
+    webSearchMaxCalls: asNum(m?.web_search_max_calls_per_step, DEFAULTS.webSearchMaxCalls),
+    webSearchOnReview: m?.web_search_on_position_review === true,
+    maxSpendUsd: asNum(m?.max_spend_usd, DEFAULTS.maxSpendUsd),
+    maxSessionSpendUsd: asNum(w?.max_session_spend_usd, DEFAULTS.maxSessionSpendUsd),
+    maxIdleEvaluations: asNum(w?.max_idle_evaluations, DEFAULTS.maxIdleEvaluations),
     timerSeconds: asNum(w?.timer_seconds, DEFAULTS.timerSeconds),
     priceMovePoints: asNum(w?.price_move_points, DEFAULTS.priceMovePoints),
     temperature: asNum(m?.temperature, DEFAULTS.temperature),
@@ -271,7 +321,7 @@ export function formFromConfig(c: any): FormState {
     maxSells: asNum(r?.max_sells, DEFAULTS.maxSells),
     maxOpenMarkets: asNum(r?.max_open_markets, DEFAULTS.maxOpenMarkets),
     slippage: asNum(r?.slippage_pct, DEFAULTS.slippage),
-    startingCash: asNum(paper?.starting_cash_usdc, DEFAULTS.startingCash),
+    startingCash: asNum(r?.starting_capital_usdc, DEFAULTS.startingCash),
   };
 }
 
@@ -302,6 +352,7 @@ export function stepForLoc(loc: string): StepId {
 export function stepIssues(
   f: FormState,
   validation: ValidateResponse | null,
+  b: Bounds = FALLBACK_BOUNDS,
 ): Partial<Record<StepId, string[]>> {
   const out: Partial<Record<StepId, string[]>> = {};
   const add = (s: StepId, m: string) => (out[s] ??= []).push(m);
@@ -311,19 +362,41 @@ export function stepIssues(
     add("network", "Tick the real-money acknowledgement to trade live on mainnet.");
   if (f.mode === "paper" && f.startingCash <= 0)
     add("network", "Paper starting cash must be more than 0.");
-  if (f.limit < 1 || f.limit > 100) add("markets", "Markets shown per decision must be 1–100.");
+  const whole = (n: number, lim: { min: number; max: number }) =>
+    Number.isInteger(n) && n >= lim.min && n <= lim.max;
+  if (!whole(f.limit, b.market_limit))
+    add("markets", `Markets shown per decision must be 1–${b.market_limit.max}.`);
+  if (!(f.maxSpendUsd > 0 && f.maxSpendUsd <= b.max_spend_usd.max))
+    add("model", `Max model spend per evaluation must be more than 0 and at most $${b.max_spend_usd.max}.`);
+  if (!whole(f.maxTokens, b.max_tokens)) add("model", `Max tokens must be 1–${b.max_tokens.max}.`);
+  if (f.webSearch) {
+    if (!whole(f.webSearchMaxResults, b.web_search_max_results))
+      add("model", `Web search results per search must be 1–${b.web_search_max_results.max}.`);
+    if (!whole(f.webSearchMaxTotalResults, b.web_search_max_total_results))
+      add("model", `Web search total results must be 1–${b.web_search_max_total_results.max}.`);
+    else if (f.webSearchMaxTotalResults < f.webSearchMaxResults)
+      add("model", "Web search total results cannot be below results per search.");
+    if (!whole(f.webSearchMaxCalls, b.web_search_max_calls_per_step))
+      add("model", `Searches per model call must be 1–${b.web_search_max_calls_per_step.max}.`);
+  }
   if (f.maxTradeUsdc <= 0) add("rules", "Max trade must be more than 0 USDC.");
   if (f.maxPosUsdc <= 0) add("rules", "Max position per market must be more than 0 USDC.");
   if (f.slippage < 0 || f.slippage > 100) add("rules", "Slippage must be 0–100%.");
   // Mirrors the server's guards (assert_max_steps_bounds, assert_continuous_session_bounds).
-  if (!Number.isInteger(f.maxSteps) || f.maxSteps < 1 || f.maxSteps > 30)
-    add("schedule", "Max steps per evaluation must be a whole number from 1 to 30.");
+  if (!whole(f.maxSteps, b.max_steps))
+    add("schedule", `Max steps per evaluation must be a whole number from 1 to ${b.max_steps.max}.`);
   if (f.cadence !== "one-shot") {
     const s = Math.round(f.runHours * 3600);
-    if (!(s >= 1 && s <= 24 * 3600))
-      add("schedule", "Stop after must be more than 0 and at most 24 hours.");
-    if (!Number.isInteger(f.maxCycles) || f.maxCycles < 1)
-      add("schedule", "Max evaluations must be a whole number of at least 1.");
+    if (!(s >= 1 && s <= b.max_runtime_seconds.max))
+      add("schedule", `Stop after must be more than 0 and at most ${b.max_runtime_seconds.max / 3600} hours.`);
+    if (!whole(f.maxCycles, b.max_cycles))
+      add("schedule", `Max evaluations must be a whole number from 1 to ${b.max_cycles.max}.`);
+    if (!(f.maxSessionSpendUsd > 0 && f.maxSessionSpendUsd <= b.max_session_spend_usd.max))
+      add("schedule", `Session spend cap must be more than 0 and at most $${b.max_session_spend_usd.max}.`);
+    if (f.maxSessionSpendUsd < f.maxSpendUsd)
+      add("schedule", "Session spend cap cannot be below the spend cap per evaluation.");
+    if (!whole(f.maxIdleEvaluations, b.max_idle_evaluations))
+      add("schedule", `Stop when idle must be 1–${b.max_idle_evaluations.max} evaluations.`);
     if (f.maxOpenMarkets < 0)
       add("rules", "Continuous agents need a finite max open markets (not −1).");
   }

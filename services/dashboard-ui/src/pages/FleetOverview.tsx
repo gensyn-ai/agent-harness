@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
-import { ErrorBox, Loading, modeBadge, statusBadge } from "../components/common";
+import { ErrorBox, Loading, SpendMeter, modeBadge, statusBadge } from "../components/common";
 import { pct, pnlClass, shortHash, ts, usd } from "../fmt";
 import { useAsync } from "../hooks";
 
@@ -12,6 +12,9 @@ export function FleetOverview() {
   // finalize (completed/failed), so without this the fleet view never shows that
   // the agent itself is ongoing. A job is ongoing until it sets `finished_at`.
   const jobs = useAsync(() => api.jobs(), [], 8000, "jobs");
+  // Model spend across all agents, against the server's daily cap (#107).
+  const spend = useAsync(() => api.spend(), [], 8000, "spend");
+  const sdk = useAsync(() => api.sdk(), [], undefined, "sdk");
   const ongoing = (jobs.data ?? []).filter((j) => !j.finished_at);
   // DB runs still marked running with no live job (orphaned after dashboard restart).
   const orphanRuns = (runs.data ?? []).filter(
@@ -76,6 +79,20 @@ export function FleetOverview() {
         record. Latest opens only the newest wake.
       </p>
 
+      {sdk.data?.behind ? <div className="errorbox">⚠ {sdk.data.detail}</div> : null}
+      {spend.data ? (
+        <div className="spend-banner">
+          <SpendMeter
+            label="Model spend today, all agents:"
+            spent={spend.data.today_usd}
+            cap={spend.data.daily_cap_usd}
+          />
+          <span className="muted">
+            ${spend.data.last_hour_usd.toFixed(2)} in the last hour
+            {spend.data.daily_cap_usd == null ? " · no daily cap set on the server" : ""}
+          </span>
+        </div>
+      ) : null}
       {configs.error ? <ErrorBox message={configs.error} /> : null}
       {configs.loading && !configs.data ? <Loading what="configs" /> : null}
       {configs.data && configs.data.length === 0 ? (
@@ -160,6 +177,7 @@ export function FleetOverview() {
                             : "· sleeping between wakes"}
                       </span>
                     ) : null}
+                    <SpendMeter spent={j.spend_usd} cap={j.spend_cap_usd} />
                   </td>
                   <td>
                     <div className="row-actions">

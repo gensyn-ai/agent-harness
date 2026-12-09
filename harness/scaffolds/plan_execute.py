@@ -8,6 +8,7 @@ from harness.scaffolds.base import (
     render_held_review_block,
     render_journal_block,
     render_market_lines,
+    render_market_reference,
     render_trade_permissions_block,
     render_web_search_block,
 )
@@ -71,4 +72,8 @@ class PlanExecute(Scaffold):
             + render_held_review_block(observation)
             + "Plan across all markets, then output ONE diversifying action. Output ONLY the JSON object."
         )
-        return Prompt(system=SYSTEM_PROMPT, user=user)
+        return Prompt(
+            system=SYSTEM_PROMPT,
+            user=user,
+            cache_prefix=render_market_reference(observation.get("markets", [])),
+        )

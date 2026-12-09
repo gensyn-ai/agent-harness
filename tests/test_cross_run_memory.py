@@ -217,12 +217,12 @@ def test_cli_shadow_missing_db(tmp_path, capsys):
 
 
 def test_cli_shadow_prints_the_comparison(tmp_path, capsys):
-    from tests.test_shadow import _journal_aware_llm, _shadow_cfg
+    from tests.test_shadow import _run_with_recorded_shadow, _shadow_cfg
 
     cfg = _shadow_cfg(tmp_path)
     db = tmp_path / "harness.db"
     repo = Repository.from_sqlite(str(db))
-    runner.run(cfg, client=MockDelphiClient(), llm=_journal_aware_llm(), repo=repo)
+    _run_with_recorded_shadow(cfg, repo)
     trade = repo.get_agent_trades(cfg.agent.name, status="filled")[0]
     repo.update_trade_settlement(
         trade.trade_id, market_settled=True, winning_outcome_idx=0, won=True, payout_usdc=10.0

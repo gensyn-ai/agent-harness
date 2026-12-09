@@ -1,5 +1,9 @@
+import type { Bounds } from "./pages/configure/form";
 import type {
   ActivityEvent,
+  CostEstimate,
+  SdkInfo,
+  SpendSummary,
   AgentJournal,
   ShadowSummary,
   LearningSummary,
@@ -174,11 +178,22 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ name, config }),
     }),
-  launchRun: (config: unknown, continuous = false) =>
+  launchRun: (config: unknown, continuous = false, spendAck = false) =>
     http<JobInfo>("/runs/launch", {
+      method: "POST",
+      body: JSON.stringify({ config, continuous, spend_ack: spendAck }),
+    }),
+  /** What a launch of this config is likely to spend on model calls, and at most. */
+  estimateRun: (config: unknown, continuous = false) =>
+    http<CostEstimate>("/runs/estimate", {
       method: "POST",
       body: JSON.stringify({ config, continuous }),
     }),
+  /** Limits and defaults of the bounded settings (owned by harness/config.py). */
+  configBounds: () => http<Bounds>("/config/bounds"),
+  /** Model spend today and in the last hour across all agents, with the daily cap. */
+  spend: () => http<SpendSummary>("/spend"),
+  sdk: () => http<SdkInfo>("/sdk"),
   launchBatch: (configs_dir: string | null, names?: string[], live?: string[] | null) =>
     http<JobInfo>("/batch/launch", {
       method: "POST",

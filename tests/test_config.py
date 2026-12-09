@@ -202,30 +202,138 @@ def test_web_search_result_caps_configurable(tmp_path):
         agent: {name: a}
         model:
           provider: openrouter
-          web_search_max_results: 15
+          web_search_max_results: 8
           web_search_max_total_results: 40
         scaffold: {archetype: single_market_analyst}
         risk: {max_trade_usdc: 5, max_position_per_market_usdc: 20}
         """,
     )
     cfg = load_config(p)
-    assert cfg.model.web_search_max_results == 15
+    assert cfg.model.web_search_max_results == 8
     assert cfg.model.web_search_max_total_results == 40
+    assert cfg.notices == []
 
 
-def test_web_search_result_caps_reject_out_of_range(tmp_path):
-    with pytest.raises(ConfigError):
-        load_config(
-            _write(
-                tmp_path,
-                """
-                agent: {name: a}
-                model: {provider: openrouter, web_search_max_results: 99}
-                scaffold: {archetype: single_market_analyst}
-                risk: {max_trade_usdc: 5, max_position_per_market_usdc: 20}
-                """,
-            )
+def test_api_validation_rejects_values_outside_the_bounds():
+    # #109: the validators are the source of truth; nothing is rewritten silently.
+    from pydantic import ValidationError
+
+    from harness.config import MarketSelectionCfg, ModelCfg
+
+    for bad in (
+        {"web_search_max_results": 11},
+        {"web_search_max_results": 10, "web_search_max_total_results": 3},  # total < per-search
+        {"max_tokens": 16001},
+        {"web_search_max_calls_per_step": 6},
+        {"max_spend_usd": 0},
+    ):
+        with pytest.raises(ValidationError):
+            ModelCfg(**bad)
+    with pytest.raises(ValidationError):
+        MarketSelectionCfg(limit=26)
+    assert MarketSelectionCfg().limit == 15
+
+
+def test_saved_config_outside_the_bounds_is_clamped_with_a_notice(tmp_path):
+    # The post-mortem run's settings, as a file already on disk.
+    cfg = load_config(
+        _write(
+            tmp_path,
+            """
+            agent: {name: a}
+            model:
+              provider: openrouter
+              web_search_max_results: 20
+              web_search_max_total_results: 10
+              max_spend_usd: null
+            scaffold: {archetype: single_market_analyst, params: {max_steps: 100}}
+            market_selection: {limit: 50}
+            memory: {enabled: true, shadow_without_journal: true}
+            risk: {max_trade_usdc: 5, max_position_per_market_usdc: 20}
+            """,
         )
+    )
+    assert cfg.model.web_search_max_results == 10
+    assert cfg.model.web_search_max_total_results == 10
+    assert cfg.model.max_spend_usd == 5.0  # null means the default, never "no cap"
+    assert cfg.market_selection.limit == 25
+    assert cfg.scaffold.params["max_steps"] == 30
+    assert cfg.memory.shadow_without_journal is False
+    notices = "\n".join(cfg.notices)
+    for name in ("web_search_max_results", "market_selection.limit", "max_steps", "shadow_without_journal"):
+        assert name in notices
+
+
+def test_post_mortem_config_is_rejected_by_validation():
+    """#109 done-when: `HarnessConfig.model_validate` rejects the bad run's config."""
+    from pydantic import ValidationError
+
+    from harness.config import HarnessConfig
+
+    raw = load_config(EXAMPLE).canonical_dict()
+    raw["model"].update(web_search_max_results=20, web_search_max_total_results=10)
+    raw["memory"].update(enabled=True, shadow_without_journal=True)
+    raw["market_selection"]["limit"] = 50
+    with pytest.raises(ValidationError) as e:
+        HarnessConfig.model_validate(raw)
+    text = str(e.value)
+    assert "web_search_max_results" in text and "shadow_without_journal" in text and "limit" in text
+
+
+def test_spend_caps_are_never_null_and_have_a_server_ceiling(monkeypatch):
+    from harness.config import assert_continuous_session_bounds, assert_max_steps_bounds, bounds
+
+    monkeypatch.delenv("HARNESS_ALLOW_INDEFINITE", raising=False)
+    monkeypatch.delenv("HARNESS_MAX_RUN_SPEND_USD", raising=False)
+    cfg = load_config(EXAMPLE)
+    assert cfg.model.max_spend_usd == 5.0 and cfg.watch.max_session_spend_usd == 25.0
+    cfg.model.max_spend_usd = 101
+    with pytest.raises(ConfigError, match="max_spend_usd must be at most 100"):
+        assert_max_steps_bounds(cfg)
+    monkeypatch.setenv("HARNESS_MAX_RUN_SPEND_USD", "10")
+    cfg.model.max_spend_usd = 11
+    with pytest.raises(ConfigError, match="at most 10"):
+        assert_max_steps_bounds(cfg)
+    assert bounds()["max_spend_usd"]["max"] == 10
+    cfg.model.max_spend_usd = 5
+    cfg.watch.max_session_spend_usd = 501
+    # Not lifted by the server opt-out either.
+    monkeypatch.setenv("HARNESS_ALLOW_INDEFINITE", "1")
+    with pytest.raises(ConfigError, match="max_session_spend_usd must be at most 500"):
+        assert_continuous_session_bounds(cfg)
+    assert_continuous_session_bounds(cfg, competition=True)
+
+
+@pytest.mark.parametrize(
+    "field, value, message",
+    [
+        ("max_cycles", 49, "max_cycles must be at most 48"),
+        ("min_wake_interval_seconds", 299, "min_wake_interval_seconds must be at least 300"),
+        ("max_idle_evaluations", None, "requires watch.max_idle_evaluations"),
+    ],
+)
+def test_continuous_bounded_settings(monkeypatch, field, value, message):
+    from harness.config import assert_continuous_session_bounds
+
+    monkeypatch.delenv("HARNESS_ALLOW_INDEFINITE", raising=False)
+    cfg = load_config(EXAMPLE)
+    assert_continuous_session_bounds(cfg)
+    setattr(cfg.watch, field, value)
+    with pytest.raises(ConfigError, match=message):
+        assert_continuous_session_bounds(cfg)
+
+
+def test_daily_cap_is_a_server_setting(monkeypatch):
+    from harness.config import daily_spend_cap_usd
+
+    monkeypatch.delenv("HARNESS_DAILY_SPEND_USD", raising=False)
+    assert daily_spend_cap_usd() == 50.0
+    monkeypatch.setenv("HARNESS_DAILY_SPEND_USD", "120")
+    assert daily_spend_cap_usd() == 120.0
+    monkeypatch.setenv("HARNESS_DAILY_SPEND_USD", "off")
+    assert daily_spend_cap_usd() is None
+    monkeypatch.setenv("HARNESS_DAILY_SPEND_USD", "garbage")
+    assert daily_spend_cap_usd() == 50.0  # unreadable never means unlimited
 
 
 def test_legacy_category_migrates_to_categories(tmp_path):
