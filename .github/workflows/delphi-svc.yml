@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - services/delphi-svc/**
+      - .github/workflows/delphi-svc.yml
 defaults:
   run:
     working-directory: services/delphi-svc
