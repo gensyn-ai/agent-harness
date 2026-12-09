@@ -284,7 +284,7 @@ class WatchCfg(_Strict):
     max_cycles: int | None = Field(24, ge=1)             # stop after N evaluations (None = forever)
     max_runtime_seconds: int | None = Field(43200, ge=1)  # wall-clock cap for the session
     min_wake_interval_seconds: int = Field(900, ge=0)    # cooldown between evaluations
-    allow_indefinite: bool = False                       # required for null/-1/0 unbounded knobs on live continuous
+    allow_indefinite: bool = False                       # required for null/-1/0 unbounded knobs on continuous
 
 
 class DisplayCfg(_Strict):
@@ -344,9 +344,9 @@ def assert_continuous_session_bounds(config: "HarnessConfig") -> None:
             "watch.min_wake_interval_seconds=0 on a live continuous agent "
             "requires watch.allow_indefinite"
         )
-    if is_live_mode(config.mode) and not has_finite_session_stop(config):
+    if not has_finite_session_stop(config):
         problems.append(
-            "live continuous requires a finite stop: max_cycles or max_runtime_seconds "
+            f"{config.mode} continuous requires a finite stop: max_cycles or max_runtime_seconds "
             "(or set watch.allow_indefinite)"
         )
     if problems:

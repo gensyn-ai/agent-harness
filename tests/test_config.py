@@ -361,6 +361,28 @@ def test_live_continuous_without_stop_is_refused():
         assert_continuous_session_bounds(cfg)
 
 
+def test_paper_continuous_without_stop_is_refused():
+    from harness.config import assert_continuous_session_bounds
+
+    cfg = load_config(EXAMPLE)
+    cfg.mode = "paper"
+    cfg.watch.allow_indefinite = False
+    cfg.watch.max_cycles = None
+    cfg.watch.max_runtime_seconds = None
+    with pytest.raises(ConfigError, match="paper continuous requires a finite stop"):
+        assert_continuous_session_bounds(cfg)
+
+
+def test_paper_continuous_with_only_a_cycle_limit_is_accepted():
+    from harness.config import assert_continuous_session_bounds
+
+    cfg = load_config(EXAMPLE)
+    cfg.mode = "paper"
+    cfg.watch.max_cycles = 6
+    cfg.watch.max_runtime_seconds = None
+    assert_continuous_session_bounds(cfg)
+
+
 def test_live_continuous_with_only_a_time_limit_is_accepted():
     from harness.config import assert_continuous_session_bounds
 
