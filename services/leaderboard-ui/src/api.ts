@@ -83,6 +83,7 @@ export const api = {
       mainnet_ack: boolean;
       starting_capital_usdc: number;
       duration_days: number;
+      agent_spend_cap_usd: number;
     },
   ) =>
     http<CompetitionStatus>("/competition/launch", {

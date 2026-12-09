@@ -913,6 +913,12 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
 
     api_key_env = config.model.api_key_env if config else "OPENROUTER_API_KEY"
 
+    from harness.delphi.preflight import sdk_status
+
+    sdk = sdk_status(use_cache=False)
+    print("== Delphi SDK ==")
+    print(f"  {'WARNING: ' if sdk.behind else ''}{sdk.detail}")
+    print()
     print("== harness env (Python harness reads only LLM vars) ==")
     print(f"  {api_key_env}: {_present(api_key_env)}")
     print(f"  OPENROUTER_MODEL: {_present('OPENROUTER_MODEL')}")
@@ -1037,6 +1043,11 @@ def _cmd_dashboard(args: argparse.Namespace) -> int:
         f"dashboard: http://{args.host}:{args.port}  "
         f"(db={args.db}, configs={args.configs_dir})"
     )
+    from harness.delphi.preflight import sdk_status
+
+    sdk = sdk_status()
+    if sdk.behind:
+        print(f"WARNING: {sdk.detail}", file=sys.stderr)
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return EXIT_OK
 

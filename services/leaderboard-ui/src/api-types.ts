@@ -1111,6 +1111,11 @@ export interface components {
              * @default 3
              */
             duration_days: number;
+            /**
+             * Agent Spend Cap Usd
+             * @default 100
+             */
+            agent_spend_cap_usd: number;
         };
         /** LaunchRunRequest */
         LaunchRunRequest: {

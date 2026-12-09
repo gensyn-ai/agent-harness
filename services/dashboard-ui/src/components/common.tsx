@@ -198,3 +198,37 @@ export function statusBadge(status: string) {
         : "muted";
   return <Badge kind={kind}>{status}</Badge>;
 }
+
+/** Model spend against its cap, with a bar that changes colour near the cap. */
+export function SpendMeter({
+  spent,
+  cap,
+  label,
+}: {
+  spent: number | null | undefined;
+  cap: number | null | undefined;
+  label?: string;
+}) {
+  if (spent == null && cap == null) return null;
+  const s = spent ?? 0;
+  const pct = cap && cap > 0 ? Math.min(100, (s / cap) * 100) : 0;
+  return (
+    <div
+      className="spend-meter"
+      title="Model spend so far against its cap. Updated after every model call."
+    >
+      <span className="spend-meter-text">
+        {label ? `${label} ` : ""}${s.toFixed(2)}
+        {cap != null ? ` / $${cap.toFixed(2)}` : ""}
+      </span>
+      {cap != null ? (
+        <span className="spend-meter-bar">
+          <span
+            className={`spend-meter-fill${pct >= 80 ? " spend-meter-near" : ""}`}
+            style={{ width: `${pct}%` }}
+          />
+        </span>
+      ) : null}
+    </div>
+  );
+}

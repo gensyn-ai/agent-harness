@@ -2698,6 +2698,13 @@
             "minimum": 1,
             "title": "Duration Days",
             "default": 3
+          },
+          "agent_spend_cap_usd": {
+            "type": "number",
+            "maximum": 5000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Agent Spend Cap Usd",
+            "default": 100.0
           }
         },
         "type": "object",

@@ -27,6 +27,15 @@ class PreflightResult(BaseModel):
     detail: str
 
 
+class SdkInfo(BaseModel):
+    """Installed Delphi SDK against npm latest (#112)."""
+
+    installed: Optional[str] = None
+    latest: Optional[str] = None
+    behind: bool = False
+    detail: str
+
+
 class RunSummary(BaseModel):
     run_id: str
     agent_name: str

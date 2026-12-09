@@ -335,6 +335,10 @@ def run(
             from harness import reflection
 
             try:
+                # Reflection is a model call too: not made once a spend cap is reached.
+                limit_now = guard.stop()
+                if limit_now is not None:
+                    raise RuntimeError(f"spend cap reached ({limit_now[0]})")
                 out = reflection.reflect(config, client=client, llm=llm, repo=repo)
                 if out.seed_note:
                     notes.append(out.seed_note)

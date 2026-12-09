@@ -159,12 +159,24 @@ can be clicked at any time, and Back / Next move between them. Rarely-changed kn
    open markets, minimum edge to trade (edge threshold); slippage under More options.
 5. **Schedule** — cadence (one-shot / run for X hours / continuous), max steps per evaluation
    (1-30, default 10), and for continuous agents max evaluations (default 6), stop after hours
-   (default 4, at most 24), the re-evaluate timer and price-move trigger. Continuous agents
-   need a finite max open markets.
-6. **Model & memory** — model, web search, memory and memory comparison; temperature, max
-   tokens and web-search result limits under More options.
-7. **Review & launch** — a summary of every step with Edit links; Validate, Save to library,
-   Launch. Steps with a problem are marked ⚠ in the bar and the summary.
+   (default 4, at most 24), the re-evaluate timer and price-move trigger, the session spend
+   cap (default $25, at most $500) and stop when idle (default 3 evaluations in a row without
+   a trade). Continuous agents need a finite max open markets.
+6. **Model & memory** — model, web search, memory, and the required max model spend per
+   evaluation (default $5, at most $100); temperature, max tokens (at most 16,000) and the
+   web-search limits (results per search 1-10, total results, searches per model call,
+   search on position reviews) under More options. The memory comparison is disabled.
+7. **Review & launch** — a cost estimate (about how much the launch will spend on model
+   calls, the most it can spend, and warnings for costly settings), then a summary of every
+   step with Edit links; Validate, Save to library, Launch. Steps with a problem are marked ⚠
+   in the bar and the summary. A launch that can spend more than $25 asks you to type SPEND.
+
+Model spend is capped per evaluation, per continuous session, and per day across all agents
+(the daily cap is set on the server with `HARNESS_DAILY_SPEND_USD`, default $50, and cannot
+be changed from the dashboard). Each cap is checked before every model call. The Live and
+Fleet pages show spend against the caps, and a run that reached one shows `spend_cap_run`,
+`spend_cap_session` or `spend_cap_day` as its stop reason. A run also stops before its first
+model call with `markets_unpriced` when the SDK cannot price most of the listed markets.
 
 - **Max steps** (on screen: "**Max steps / evaluation (−1 = unlimited)**") — how many times the agent repeats
   its think-and-act loop **in a single run** (default 20). Each step is one full cycle: look at the

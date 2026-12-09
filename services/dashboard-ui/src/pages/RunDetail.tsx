@@ -290,7 +290,9 @@ export function RunDetail({ runId: embeddedId }: { runId?: string } = {}) {
                 ? "no cost reported for this run"
                 : shown.model_calls_unreported
                   ? `${shown.model_calls_unreported} call(s) with no reported cost not counted`
-                  : "as reported by OpenRouter"
+                  : shown.trades > 0
+                    ? `${usdCost(shown.model_spend_usd / shown.trades)} per filled trade`
+                    : "no filled trade yet · as reported by OpenRouter"
             }
           />
           <StatCard

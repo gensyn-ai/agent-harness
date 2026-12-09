@@ -10,12 +10,13 @@ from harness.api.schemas import (
     PositionBooks,
     PreflightResult,
     RunSummary,
+    SdkInfo,
     WalletInfo,
     WalletPosition,
     position_action_flags,
 )
 from harness.delphi.client import DelphiError, HttpDelphiClient, Market
-from harness.delphi.preflight import check_credentials, resolve_active_network
+from harness.delphi.preflight import check_credentials, resolve_active_network, sdk_status
 from harness.store.repository import Repository
 
 """
@@ -74,6 +75,14 @@ def preflight(settings: Settings = Depends(get_settings)) -> PreflightResult:
     return PreflightResult(
         ok=outcome.status == "ok", network=network, status=outcome.status, detail=outcome.detail
     )
+
+
+@router.get("/sdk", response_model=SdkInfo)
+def sdk_info() -> SdkInfo:
+    """Is the sidecar's Delphi SDK the latest release? Shown as a warning when it is not."""
+    from dataclasses import asdict
+
+    return SdkInfo(**asdict(sdk_status()))
 
 
 @router.get("/live/wallet", response_model=WalletInfo)

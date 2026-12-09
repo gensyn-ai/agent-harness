@@ -13,8 +13,10 @@ model:
   max_tokens: 16000
   api_key_env: "OPENROUTER_API_KEY"
   web_search: true            # search the web when an outcome hinges on recent news; false to disable
-  # web_search_max_results: 5           # hits per search call (1–25); raise for deeper research
-  # web_search_max_total_results: 10    # cumulative hits per LLM request (1–100)
+  # web_search_max_results: 5           # hits per search call (1–10)
+  # web_search_max_total_results: 10    # cumulative hits per LLM request (at least the per-search value, at most 50)
+  # web_search_max_calls_per_step: 2    # a call that searches more turns search off for the evaluation (1–5)
+  max_spend_usd: 5.0          # model spend cap for one evaluation, USD (required; at most 100)
 
 scaffold:
   archetype: "single_market_analyst"

@@ -252,6 +252,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sdk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sdk Info
+         * @description Is the sidecar's Delphi SDK the latest release? Shown as a warning when it is not.
+         */
+        get: operations["sdk_info_api_sdk_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/live/wallet": {
         parameters: {
             query?: never;
@@ -436,6 +456,67 @@ export interface paths {
         post?: never;
         /** Delete Library Item */
         delete: operations["delete_library_item_api_configs_library_item_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/config/bounds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Config Bounds
+         * @description Limits and defaults of the bounded settings (#109). The launch form reads them
+         *     here; `harness/config.py` is where they are defined and enforced.
+         */
+        get: operations["config_bounds_api_config_bounds_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/estimate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Estimate Run
+         * @description What a launch of this config is likely to spend on model calls, and at most (#108).
+         */
+        post: operations["estimate_run_api_runs_estimate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/spend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Spend Summary
+         * @description Model spend today and in the last hour across all agents, with the daily cap (#107).
+         */
+        get: operations["spend_summary_api_spend_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1181,6 +1262,42 @@ export interface components {
             /** Run Ids */
             run_ids: string[];
         };
+        /** CostEstimate */
+        CostEstimate: {
+            /** Model */
+            model: string;
+            /** Basis */
+            basis: string;
+            /** Per Step Usd */
+            per_step_usd: number;
+            /** Per Step High Usd */
+            per_step_high_usd: number;
+            /** Per Evaluation Usd */
+            per_evaluation_usd: number;
+            /** Evaluations */
+            evaluations: number;
+            /** Expected Usd */
+            expected_usd: number;
+            /** Worst Case Usd */
+            worst_case_usd: number;
+            /** Uncapped Usd */
+            uncapped_usd: number;
+            /** Run Cap Usd */
+            run_cap_usd: number;
+            /** Session Cap Usd */
+            session_cap_usd?: number | null;
+            /** Needs Confirmation */
+            needs_confirmation: boolean;
+            /** Confirm Threshold Usd */
+            confirm_threshold_usd: number;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
+            /** Advice */
+            advice: string;
+        };
         /**
          * CredentialSetting
          * @description One row of the Credentials page. For secrets `value` is masked (last 4 chars at most);
@@ -1316,6 +1433,18 @@ export interface components {
             /** Cumulative Pnl */
             cumulative_pnl: number;
         };
+        /** EstimateRequest */
+        EstimateRequest: {
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            };
+            /**
+             * Continuous
+             * @default false
+             */
+            continuous: boolean;
+        };
         /** FieldError */
         FieldError: {
             /** Loc */
@@ -1412,6 +1541,12 @@ export interface components {
             finished_at?: string | null;
             /** Ends At */
             ends_at?: string | null;
+            /** Stop Reason */
+            stop_reason?: string | null;
+            /** Spend Usd */
+            spend_usd?: number | null;
+            /** Spend Cap Usd */
+            spend_cap_usd?: number | null;
         };
         /** LaunchBatchRequest */
         LaunchBatchRequest: {
@@ -1445,6 +1580,11 @@ export interface components {
             continuous: boolean;
             /** Max Cycles */
             max_cycles?: number | null;
+            /**
+             * Spend Ack
+             * @default false
+             */
+            spend_ack: boolean;
         };
         /** LearningSummary */
         LearningSummary: {
@@ -1727,6 +1867,20 @@ export interface components {
             error: string | null;
             /** Tags */
             tags: string[];
+            /** Spend Usd */
+            spend_usd?: number | null;
+            /** Model Calls */
+            model_calls?: number | null;
+            /** Web Searches */
+            web_searches?: number | null;
+            /** Prompt Tokens */
+            prompt_tokens?: number | null;
+            /** Cached Tokens */
+            cached_tokens?: number | null;
+            /** Stop Reason */
+            stop_reason?: string | null;
+            /** Session Id */
+            session_id?: string | null;
         };
         /** SaveConfigRequest */
         SaveConfigRequest: {
@@ -1745,6 +1899,23 @@ export interface components {
             path: string;
             /** Config Hash */
             config_hash: string;
+        };
+        /**
+         * SdkInfo
+         * @description Installed Delphi SDK against npm latest (#112).
+         */
+        SdkInfo: {
+            /** Installed */
+            installed?: string | null;
+            /** Latest */
+            latest?: string | null;
+            /**
+             * Behind
+             * @default false
+             */
+            behind: boolean;
+            /** Detail */
+            detail: string;
         };
         /**
          * SettleResponse
@@ -1868,6 +2039,18 @@ export interface components {
             base_url?: string | null;
             /** Message */
             message?: string | null;
+        };
+        /**
+         * SpendSummary
+         * @description Model spend across all agents on this database (#107).
+         */
+        SpendSummary: {
+            /** Today Usd */
+            today_usd: number;
+            /** Last Hour Usd */
+            last_hour_usd: number;
+            /** Daily Cap Usd */
+            daily_cap_usd?: number | null;
         };
         /** StopAllResponse */
         StopAllResponse: {
@@ -2401,6 +2584,26 @@ export interface operations {
             };
         };
     };
+    sdk_info_api_sdk_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SdkInfo"];
+                };
+            };
+        };
+    };
     wallet_api_live_wallet_get: {
         parameters: {
             query?: never;
@@ -2739,6 +2942,81 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    config_bounds_api_config_bounds_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    estimate_run_api_runs_estimate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EstimateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CostEstimate"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    spend_summary_api_spend_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpendSummary"];
                 };
             };
         };

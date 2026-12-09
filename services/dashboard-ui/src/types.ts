@@ -63,6 +63,9 @@ export interface PositionBooks {
 }
 
 export type JobInfo = S["JobInfo"];
+export type CostEstimate = S["CostEstimate"];
+export type SpendSummary = S["SpendSummary"];
+export type SdkInfo = S["SdkInfo"];
 export type ValidateResponse = S["ValidateResponse"];
 export type ArchetypesResponse = S["ArchetypesResponse"];
 

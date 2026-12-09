@@ -95,12 +95,62 @@ is rejected with `position_full` and the agent keeps trading other markets — s
 there frees room again. Three consecutive rejected actions end the evaluation, so an
 agent that keeps re-proposing a blocked trade cannot spin through `max_steps`.
 
-Model inference costs are not estimated or gated by the harness; configure model spending
-limits with your model provider. `starting_capital_usdc` is a P&L baseline, not a spend cap.
+### Model spend limits
+
+Model spend is capped at three levels. Each is checked **before every model call**, against
+what is already spent plus the likely cost of the next call, so a cap is never passed by a
+whole step:
+
+| Cap | Setting | Default | Limit |
+|---|---|---|---|
+| One evaluation | `model.max_spend_usd` | $5 | $100 (`HARNESS_MAX_RUN_SPEND_USD` on the server) |
+| One continuous session | `watch.max_session_spend_usd` | $25 | $500 |
+| One UTC day, all agents on the database | `HARNESS_DAILY_SPEND_USD` on the server | $50 | set by the operator; `off` removes it |
+
+The first two are required: `null` and a missing value both mean the default. A cap that is
+reached ends the evaluation and the session, and the run page shows `spend_cap_run`,
+`spend_cap_session` or `spend_cap_day`. Spend, model calls, web searches and prompt tokens
+(cached and uncached) are kept on each run row and updated after every call; the Live and
+Fleet pages show them against the caps, and every step logs
+`run: step N action=hold cost=$0.89 run=$3.10/$5.00 session=$9.40/$25.00 searches=2`.
+
+Before a launch the dashboard and the CLI show a cost estimate, based on the recorded cost
+per call of that model. When the most a launch can spend is above $25, the dashboard asks
+you to type `SPEND` and the CLI needs `--yes-spend`.
+
+The caps count the cost OpenRouter reports. Also set a credit limit on the API key in the
+OpenRouter dashboard: that limit holds even if this app fails. `starting_capital_usdc` is a
+P&L baseline, not a spend cap.
+
+Other bounded settings (`harness/config.py` is the source of truth; the dashboard reads them
+from `GET /api/config/bounds`): `max_tokens` up to 16,000, `market_selection.limit` up to 25
+(default 15), `web_search_max_results` 1-10, `web_search_max_total_results` at least the
+per-search value, `web_search_max_calls_per_step` 1-5 (default 2), `watch.max_cycles` up to
+48, `watch.min_wake_interval_seconds` at least 300. The API rejects a value outside these
+with a 422. A config file already on disk is moved inside them when it is loaded, and each
+change is printed as a `config notice`.
+
+Web search (#105): a model call that makes more searches than
+`web_search_max_calls_per_step` turns search off for the rest of the evaluation. A
+position-review wake does not search unless `model.web_search_on_position_review` is true.
+Evidence the agent recorded in the last 6 hours is shown to it again, and no search is
+offered while every market it could act on still has the price it had when it was researched.
+
+A continuous session also ends after `watch.max_idle_evaluations` evaluations in a row
+without a trade (default 3). After an evaluation that had nothing it could do, timer and
+position-review wakes are skipped until a price moves, the list of priced markets changes,
+or you wake it by hand. The session's time limit applies inside an evaluation too: no model
+call starts after it.
+
+Markets the SDK returns without a price are never shown to the model. If more than half of
+the listed markets have no price, the run stops before its first model call
+(`markets_unpriced`), because that means the installed Delphi SDK does not know those
+contracts. `HARNESS_ALLOW_UNPRICED=1` on the server lets runs go on with the priced ones.
+`harness doctor` and the Fleet page warn when the installed SDK is behind npm.
 
 Use `max_open_markets` for a rotating N-market portfolio and `max_buys` to bound model-driven
 turnover, API calls, and live transaction/gas activity. Continuous agents also stop after
-`watch.max_cycles` (default 24; the launch form uses 6), `watch.max_runtime_seconds` (default
+`watch.max_cycles` (default 24; the launch form uses 6; at most 48), `watch.max_runtime_seconds` (default
 12h; the launch form uses 4h; at most 24h), and `watch.min_wake_interval_seconds` (default 15
 minutes between evaluations). `scaffold.params.max_steps` must be 1-30 (default 10). Only
 the server can lift the session limits, by setting `HARNESS_ALLOW_INDEFINITE=1`; the config's
@@ -111,6 +161,7 @@ the server can lift the session limits, by setting `HARNESS_ALLOW_INDEFINITE=1`;
 |---|---|---|
 | **Sidecar** (`services/delphi-svc`) | `TESTNET_API_KEY`/`MAINNET_API_KEY`, `TESTNET_WALLET_PRIVATE_KEY`/`MAINNET_WALLET_PRIVATE_KEY`, `DELPHI_NETWORK`, `DELPHI_SIGNER_TYPE`, `SERVICE_PORT` (default 8787), `ALLOW_TRADES`, `ALLOW_MAINNET` | the only chain-touching process |
 | **Harness** (`harness/`) | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | LLM access only |
+| **Harness**, server limits | `HARNESS_DAILY_SPEND_USD`, `HARNESS_MAX_RUN_SPEND_USD`, `HARNESS_ALLOW_INDEFINITE`, `HARNESS_ALLOW_UNPRICED` | Operator-only limits; not editable from the dashboard or a config |
 
 ## Testnet vs mainnet (real money)
 
@@ -181,16 +232,14 @@ Memory follows the agent **name**. Every run of the same name reads and updates 
 
 To start a **new** agent (same archetype and settings, new name) from what another agent learned, set `memory.seed_from: <other agent name>`. On its first run, the harness copies that agent's journal (from the default `journal/` folder next to the DB) into the new agent's own journal. After that, the new agent curates its own copy, and the source journal is never changed. If the new agent already has a journal, or the source has none, nothing happens.
 
-### Experiment: does memory improve decisions? (#51)
+### The with/without-journal comparison is disabled (#111)
 
-The fair test asks the **same moment** twice: once with the journal (executed) and once without it (`memory.shadow_without_journal: true`, recorded, never executed). Some steps also get a second no-journal answer (`shadow_noise_rate`), which measures how often answers differ by chance. Comparing a fresh agent's later markets with the old agent's earlier ones would mix the journal's effect with the markets changing.
-
-1. Run agent A (`memory.enabled: true`) across about 10 markets that close soon. Wait for them to resolve.
-2. `harness reflect --config a.yaml --max-passes 50` to settle them and fold every resolved market into A's journal.
-3. Launch agent B with the same config but a new `agent.name`, and set `memory.enabled: true`, `memory.seed_from: <A's name>`, and `memory.shadow_without_journal: true`. Let it trade until its markets resolve.
-4. `harness shadow --agent <B's name> --db <db>` (or the run page's comparison panel) shows the results. **Journal effect** is the disagreement rate minus the noise floor. **P&L** prices both choices at the quote both sides saw. **Brier** compares paired probability estimates (lower is better). With about 10 markets this is a smoke test, not proof; run more markets before you read anything into the P&L.
-
-Shadow calls double decision spend while the journal is non-empty.
+Earlier versions could ask every decision a second time without the journal
+(`memory.shadow_without_journal`), plus a third "noise" answer on some steps. That made up
+to three model calls per step and its results were not usable, so the runner no longer makes
+those calls and a config that turns the setting on is refused (a saved file is loaded with
+it turned off and a notice). Runs that recorded a comparison can still be read with
+`harness shadow --agent <name> --db <db>` and on the run page.
 
 ## Parallel agents
 

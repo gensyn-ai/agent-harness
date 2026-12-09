@@ -530,6 +530,28 @@
         }
       }
     },
+    "/api/sdk": {
+      "get": {
+        "tags": [
+          "live"
+        ],
+        "summary": "Sdk Info",
+        "description": "Is the sidecar's Delphi SDK the latest release? Shown as a warning when it is not.",
+        "operationId": "sdk_info_api_sdk_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SdkInfo"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/live/wallet": {
       "get": {
         "tags": [
@@ -1046,6 +1068,94 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/config/bounds": {
+      "get": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Config Bounds",
+        "description": "Limits and defaults of the bounded settings (#109). The launch form reads them\nhere; `harness/config.py` is where they are defined and enforced.",
+        "operationId": "config_bounds_api_config_bounds_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Config Bounds Api Config Bounds Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/estimate": {
+      "post": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Estimate Run",
+        "description": "What a launch of this config is likely to spend on model calls, and at most (#108).",
+        "operationId": "estimate_run_api_runs_estimate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EstimateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CostEstimate"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/spend": {
+      "get": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Spend Summary",
+        "description": "Model spend today and in the last hour across all agents, with the daily cap (#107).",
+        "operationId": "spend_summary_api_spend_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpendSummary"
                 }
               }
             }
@@ -2985,6 +3095,98 @@
         "title": "ConfigSummary",
         "description": "One row per distinct config (`config_hash`), aggregated across its runs."
       },
+      "CostEstimate": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "basis": {
+            "type": "string",
+            "title": "Basis"
+          },
+          "per_step_usd": {
+            "type": "number",
+            "title": "Per Step Usd"
+          },
+          "per_step_high_usd": {
+            "type": "number",
+            "title": "Per Step High Usd"
+          },
+          "per_evaluation_usd": {
+            "type": "number",
+            "title": "Per Evaluation Usd"
+          },
+          "evaluations": {
+            "type": "integer",
+            "title": "Evaluations"
+          },
+          "expected_usd": {
+            "type": "number",
+            "title": "Expected Usd"
+          },
+          "worst_case_usd": {
+            "type": "number",
+            "title": "Worst Case Usd"
+          },
+          "uncapped_usd": {
+            "type": "number",
+            "title": "Uncapped Usd"
+          },
+          "run_cap_usd": {
+            "type": "number",
+            "title": "Run Cap Usd"
+          },
+          "session_cap_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Cap Usd"
+          },
+          "needs_confirmation": {
+            "type": "boolean",
+            "title": "Needs Confirmation"
+          },
+          "confirm_threshold_usd": {
+            "type": "number",
+            "title": "Confirm Threshold Usd"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "default": []
+          },
+          "advice": {
+            "type": "string",
+            "title": "Advice"
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "basis",
+          "per_step_usd",
+          "per_step_high_usd",
+          "per_evaluation_usd",
+          "evaluations",
+          "expected_usd",
+          "worst_case_usd",
+          "uncapped_usd",
+          "run_cap_usd",
+          "needs_confirmation",
+          "confirm_threshold_usd",
+          "advice"
+        ],
+        "title": "CostEstimate"
+      },
       "CredentialSetting": {
         "properties": {
           "name": {
@@ -3364,6 +3566,25 @@
         ],
         "title": "EquityPoint"
       },
+      "EstimateRequest": {
+        "properties": {
+          "config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Config"
+          },
+          "continuous": {
+            "type": "boolean",
+            "title": "Continuous",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "config"
+        ],
+        "title": "EstimateRequest"
+      },
       "FieldError": {
         "properties": {
           "loc": {
@@ -3622,6 +3843,39 @@
               }
             ],
             "title": "Ends At"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Reason"
+          },
+          "spend_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spend Usd"
+          },
+          "spend_cap_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spend Cap Usd"
           }
         },
         "type": "object",
@@ -3713,6 +3967,11 @@
               }
             ],
             "title": "Max Cycles"
+          },
+          "spend_ack": {
+            "type": "boolean",
+            "title": "Spend Ack",
+            "default": false
           }
         },
         "type": "object",
@@ -4519,6 +4778,83 @@
             },
             "type": "array",
             "title": "Tags"
+          },
+          "spend_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spend Usd"
+          },
+          "model_calls": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Calls"
+          },
+          "web_searches": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Web Searches"
+          },
+          "prompt_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Tokens"
+          },
+          "cached_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached Tokens"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Reason"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
           }
         },
         "type": "object",
@@ -4580,6 +4916,47 @@
           "config_hash"
         ],
         "title": "SaveConfigResponse"
+      },
+      "SdkInfo": {
+        "properties": {
+          "installed": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installed"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest"
+          },
+          "behind": {
+            "type": "boolean",
+            "title": "Behind",
+            "default": false
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "SdkInfo",
+        "description": "Installed Delphi SDK against npm latest (#112)."
       },
       "SettleResponse": {
         "properties": {
@@ -4938,6 +5315,36 @@
           "healthy"
         ],
         "title": "SidecarStatus"
+      },
+      "SpendSummary": {
+        "properties": {
+          "today_usd": {
+            "type": "number",
+            "title": "Today Usd"
+          },
+          "last_hour_usd": {
+            "type": "number",
+            "title": "Last Hour Usd"
+          },
+          "daily_cap_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Cap Usd"
+          }
+        },
+        "type": "object",
+        "required": [
+          "today_usd",
+          "last_hour_usd"
+        ],
+        "title": "SpendSummary",
+        "description": "Model spend across all agents on this database (#107)."
       },
       "StopAllResponse": {
         "properties": {

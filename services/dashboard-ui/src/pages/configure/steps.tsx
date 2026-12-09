@@ -11,13 +11,18 @@ import {
   parseKeywords,
   type FormState,
   type OrderBy,
+  FALLBACK_BOUNDS,
+  type Bounds,
   type SetField,
   type StepId,
 } from "./form";
+import type { CostEstimate } from "../../types";
 
 interface StepProps {
   f: FormState;
   set: SetField;
+  /** Limits of the bounded settings, read from the API (harness/config.py owns them). */
+  b?: Bounds;
 }
 
 function StepIntro({ children }: { children: ReactNode }) {
@@ -165,7 +170,7 @@ export function NetworkStep({ f, set, net }: StepProps & { net: NetworkInfo }) {
 }
 
 // 3. Markets
-export function MarketsStep({ f, set }: StepProps) {
+export function MarketsStep({ f, set, b = FALLBACK_BOUNDS }: StepProps) {
   return (
     <>
       <StepIntro>
@@ -244,7 +249,7 @@ export function MarketsStep({ f, set }: StepProps) {
           <FieldHint>Optional. Saved with the run; market filtering by this window is not active yet.</FieldHint>
         </div>
         <div className="field">
-          <label>Markets shown per decision</label>
+          <label>Markets shown per decision (1–{b.market_limit.max})</label>
           <NumberField
             min="1"
             value={f.limit}
@@ -366,7 +371,7 @@ export function RulesStep({ f, set }: StepProps) {
 }
 
 // 5. Schedule
-export function ScheduleStep({ f, set }: StepProps) {
+export function ScheduleStep({ f, set, b = FALLBACK_BOUNDS }: StepProps) {
   return (
     <>
       <StepIntro>
@@ -450,6 +455,35 @@ export function ScheduleStep({ f, set }: StepProps) {
                 Wakes early when a watched market moves at least this much (0.05 = 5 points).
               </FieldHint>
             </div>
+            <div className="field">
+              <label>Session spend cap (USD, at most {b.max_session_spend_usd.max})</label>
+              <NumberField
+                step="any"
+                min="0"
+                value={f.maxSessionSpendUsd}
+                title="Model spend allowed across every evaluation of this agent's session."
+                onChange={(n) => set("maxSessionSpendUsd", n)}
+              />
+              <FieldHint>
+                The agent stops for good once its evaluations together have spent this much on
+                model calls (default ${b.max_session_spend_usd.default}). Checked before every
+                call.
+              </FieldHint>
+            </div>
+            <div className="field">
+              <label>Stop when idle (evaluations, 1–{b.max_idle_evaluations.max})</label>
+              <NumberField
+                min="1"
+                value={f.maxIdleEvaluations}
+                title="Stop the agent after this many evaluations in a row without a trade."
+                onChange={(n) => set("maxIdleEvaluations", n)}
+              />
+              <FieldHint>
+                Stops the agent after this many evaluations in a row without a trade (default{" "}
+                {b.max_idle_evaluations.default}). After an evaluation with nothing to do, timer
+                wakes are also skipped until a price moves or the market list changes.
+              </FieldHint>
+            </div>
           </>
         ) : null}
       </div>
@@ -463,7 +497,7 @@ const SPEND_CAP_TIP =
   "Hard spending limits can also be set per API key in the OpenRouter dashboard: that limit holds " +
   "even if this app fails, and one key per agent or per fleet gives a hard ceiling.";
 
-export function ModelStep({ f, set }: StepProps) {
+export function ModelStep({ f, set, b = FALLBACK_BOUNDS }: StepProps) {
   // Suggestions only: the input stays free text, so a failed fetch or an id missing from the
   // list (e.g. a saved config's model) still works.
   const models = useAsync(() => api.models(), [], undefined, "models");
@@ -523,44 +557,26 @@ export function ModelStep({ f, set }: StepProps) {
             have resolved, and longer decision prompts. Not yet proven to improve results.
           </FieldHint>
         </div>
-        {f.memory ? (
-          <div className="field">
-            <label>
-              Memory comparison <span className="badge badge-muted">experimental</span>
-            </label>
-            <select
-              value={f.memoryShadow ? "on" : "off"}
-              onChange={(e) => set("memoryShadow", e.target.value === "on")}
-            >
-              <option value="off">off (default)</option>
-              <option value="on">on — also ask without the journal, same moment</option>
-            </select>
-            <FieldHint>
-              Each decision is also asked without the journal on the same snapshot (recorded,
-              never traded), so the run page can show where they differ and how each would have
-              scored. <b>Roughly doubles decision cost</b> once a journal exists.
-            </FieldHint>
-          </div>
-        ) : null}
         <div className="field">
           <label htmlFor="max-spend-usd" title={SPEND_CAP_TIP}>
-            Max model spend per run (USD)
+            Max model spend per evaluation (USD, at most {b.max_spend_usd.max})
           </label>
-          <input
-            id="max-spend-usd"
-            type="number"
+          <NumberField
+            step="any"
             min="0"
-            step="0.5"
-            placeholder="uncapped"
+            value={f.maxSpendUsd}
             title={SPEND_CAP_TIP}
-            value={f.maxSpendUsd ?? ""}
-            onChange={(e) => set("maxSpendUsd", e.target.value === "" ? null : Number(e.target.value))}
+            onChange={(n) => set("maxSpendUsd", n)}
           />
           <FieldHint>
-            Optional, uncapped by default. The run stops cleanly once its model cost reaches this.
-            Counts the cost OpenRouter reports (with your own provider key on OpenRouter, the
-            provider's charge is counted too). For a hard limit that holds even if this app
-            fails, set a credit limit on the API key in the OpenRouter dashboard.
+            Required (default ${b.max_spend_usd.default}). Checked before every model call: the
+            evaluation stops when the next call would pass it. Counts the cost OpenRouter
+            reports (with your own provider key, the provider's charge is counted too).
+            {b.daily_spend_usd.cap != null
+              ? ` The server also stops all agents at $${b.daily_spend_usd.cap} per day.`
+              : ""}{" "}
+            For a limit that holds even if this app fails, set a credit limit on the API key
+            in the OpenRouter dashboard.
           </FieldHint>
         </div>
       </div>
@@ -578,33 +594,58 @@ export function ModelStep({ f, set }: StepProps) {
           <label>Max tokens</label>
           <NumberField value={f.maxTokens} onChange={(n) => set("maxTokens", n)} />
           <FieldHint>
-            Cap on each model reply (reasoning + decision). Too low can cut off the decision;
-            16000 is roomy.
+            Cap on each model reply (reasoning + decision), at most{" "}
+            {b.max_tokens.max.toLocaleString()}. Too low can cut off the decision.
           </FieldHint>
         </div>
         {f.webSearch ? (
           <>
             <div className="field">
-              <label>Web search: results per search (1–25)</label>
+              <label>Web search: results per search (1–{b.web_search_max_results.max})</label>
               <NumberField
                 value={f.webSearchMaxResults}
-                onChange={(n) =>
-                  set("webSearchMaxResults", Math.max(1, Math.min(25, Math.round(n))))
-                }
+                onChange={(n) => set("webSearchMaxResults", n)}
               />
               <FieldHint>Hits one search call may return (default 5).</FieldHint>
             </div>
             <div className="field">
-              <label>Web search: total results / request (1–100)</label>
+              <label>
+                Web search: total results / request (1–{b.web_search_max_total_results.max})
+              </label>
               <NumberField
                 value={f.webSearchMaxTotalResults}
-                onChange={(n) =>
-                  set("webSearchMaxTotalResults", Math.max(1, Math.min(100, Math.round(n))))
-                }
+                onChange={(n) => set("webSearchMaxTotalResults", n)}
               />
               <FieldHint>
-                Hits across all searches in one model request (default 10). Raise for deeper
-                research; costs more.
+                Hits across all searches in one model request (default 10). Cannot be below
+                results per search. Every result is billed as input tokens.
+              </FieldHint>
+            </div>
+            <div className="field">
+              <label>
+                Web search: searches per model call (1–{b.web_search_max_calls_per_step.max})
+              </label>
+              <NumberField
+                value={f.webSearchMaxCalls}
+                onChange={(n) => set("webSearchMaxCalls", n)}
+              />
+              <FieldHint>
+                A call that searches more than this turns web search off for the rest of the
+                evaluation (default 2).
+              </FieldHint>
+            </div>
+            <div className="field">
+              <label>Web search on position reviews</label>
+              <select
+                value={f.webSearchOnReview ? "on" : "off"}
+                onChange={(e) => set("webSearchOnReview", e.target.value === "on")}
+              >
+                <option value="off">off (default): reviews reuse earlier research</option>
+                <option value="on">on: a review may search again</option>
+              </select>
+              <FieldHint>
+                A position review re-checks holdings the agent already researched. Earlier
+                findings are shown to it again either way.
               </FieldHint>
             </div>
           </>
@@ -689,9 +730,9 @@ function summaryFor(id: StepId, f: FormState, archetypeSummary?: string): ReactN
         <>
           {f.model.trim() || "server default model"} · web search{" "}
           {f.webSearch ? `on (${f.webSearchMaxResults}/${f.webSearchMaxTotalResults})` : "off"} ·
-          memory {f.memory ? (f.memoryShadow ? "on, with comparison" : "on") : "off"} · temperature{" "}
-          {f.temperature}, {f.maxTokens.toLocaleString()} tokens · spend cap{" "}
-          {f.maxSpendUsd && f.maxSpendUsd > 0 ? `$${f.maxSpendUsd} per run` : "none"}
+          memory {f.memory ? "on" : "off"} · temperature {f.temperature},{" "}
+          {f.maxTokens.toLocaleString()} tokens · spend cap ${f.maxSpendUsd} per evaluation
+          {f.cadence !== "one-shot" ? `, $${f.maxSessionSpendUsd} per session` : ""}
         </>
       );
     default:
@@ -699,20 +740,53 @@ function summaryFor(id: StepId, f: FormState, archetypeSummary?: string): ReactN
   }
 }
 
+const money = (n: number) =>
+  `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** What this launch is likely to spend on model calls, and at most (#108). */
+export function CostEstimatePanel({ estimate: e }: { estimate: CostEstimate }) {
+  return (
+    <div className={`cost-estimate${e.needs_confirmation ? " cost-estimate-high" : ""}`}>
+      <div className="cost-estimate-head">
+        <span>
+          Model cost: about <b>{money(e.expected_usd)}</b>, at most{" "}
+          <b>{money(e.worst_case_usd)}</b>
+        </span>
+        <span className="muted">
+          {money(e.per_step_usd)} per step · {money(e.per_evaluation_usd)} per evaluation ·{" "}
+          {e.evaluations} evaluation{e.evaluations === 1 ? "" : "s"}
+        </span>
+      </div>
+      <div className="muted">
+        Based on {e.basis}. The spend caps stop the agent at the higher figure.
+      </div>
+      {e.warnings.map((w, i) => (
+        <div key={i} className="cost-estimate-warning">
+          ⚠ {w}
+        </div>
+      ))}
+      <div className="muted">{e.advice}</div>
+    </div>
+  );
+}
+
 export function ReviewStep({
   f,
   issues,
   archetypeSummary,
   onEdit,
+  estimate,
 }: {
   f: FormState;
   issues: Partial<Record<StepId, string[]>>;
   archetypeSummary?: string;
   onEdit: (id: StepId) => void;
+  estimate?: CostEstimate | null;
 }) {
   return (
     <>
       <StepIntro>Check everything in one place, then validate, save or launch.</StepIntro>
+      {estimate ? <CostEstimatePanel estimate={estimate} /> : null}
       <dl className="review-list">
         {STEPS.filter((s) => s.id !== "review").map((s, i) => (
           <div key={s.id} className={`review-row${issues[s.id]?.length ? " has-issue" : ""}`}>
