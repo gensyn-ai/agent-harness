@@ -2,17 +2,19 @@
 files with diagnoses, the noise-controlled comparison, and the learning metrics. Offline."""
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
 from harness import learning, reflection, runner, shadow
 from harness.case_files import build_case_files, render_case, uses_official_source
 from harness.config import load_config
+from harness.delphi.client import Market
 from harness.delphi.mock import MockDelphiClient
 from harness.llm.base import MAX_EVIDENCE_ITEMS, parse_decision
 from harness.llm.mock import MockLLMClient
 from harness.llm.openrouter_client import _extract_citations, _raw_annotations
-from harness.scaffolds.base import render_market_lines, sanitize_rules
+from harness.scaffolds.base import CLOSES_SOON_GUIDANCE, render_market_lines, sanitize_rules
 from harness.scaffolds.single_market_analyst import SingleMarketAnalyst
 from harness.store.db import make_engine
 from harness.store.repository import Repository
@@ -70,6 +72,30 @@ def test_market_lines_show_sources_and_rules_with_guidance():
 def test_market_lines_without_terms_have_no_guidance():
     text = render_market_lines([{"id": "0xA", "outcomes": ["Yes", "No"]}])
     assert "settles" not in text and "data_sources" not in text
+
+
+def test_closes_soon_guidance_only_for_closes_soon_order():
+    markets = [{"id": "0xA", "outcomes": ["Yes", "No"], "closes_in": "6h"}]
+    assert "  closes_in: 6h" in render_market_lines(markets)
+    assert CLOSES_SOON_GUIDANCE in render_market_lines(markets, order_by="closes_soon")
+    for order_by in ("liquidity", None):
+        assert CLOSES_SOON_GUIDANCE not in render_market_lines(markets, order_by=order_by)
+
+
+def test_closes_in_formats_and_falls_back_to_settles_at():
+    now = datetime(2026, 10, 1, tzinfo=timezone.utc)
+
+    def closes_in(**kw):
+        return runner._closes_in(Market(id="0xA", **kw), now)
+
+    assert closes_in(resolves_at="2026-10-01T06:00:00Z") == "6h"
+    assert closes_in(resolves_at="2026-10-02T23:00:00Z") == "47h"
+    assert closes_in(resolves_at="2026-10-03T00:00:00+00:00") == "2d"
+    assert closes_in(resolves_at="2026-10-01T00:20:00") == "1h"  # naive = UTC, floor of 1h
+    assert closes_in(resolves_at="2026-09-30T00:00:00Z") == "past close time"
+    assert closes_in(settles_at="2026-10-01T06:00:00Z") == "6h"  # no resolves_at
+    assert closes_in(resolves_at="not a date") is None
+    assert closes_in() is None
 
 
 def test_runner_puts_settlement_terms_in_the_decision_prompt(tmp_path):

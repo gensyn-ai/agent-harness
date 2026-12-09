@@ -268,6 +268,20 @@ def test_market_selection_keywords_and_order_by(tmp_path):
     assert ms.limit == 25
 
 
+def test_max_hours_to_close_optional_and_validated(tmp_path):
+    assert load_config(EXAMPLE).market_selection.max_hours_to_close is None
+    body = """
+        agent: {name: a}
+        model: {provider: openrouter}
+        scaffold: {archetype: single_market_analyst}
+        market_selection: {max_hours_to_close: %s}
+        risk: {max_trade_usdc: 5, max_position_per_market_usdc: 20}
+        """
+    assert load_config(_write(tmp_path, body % 24)).market_selection.max_hours_to_close == 24
+    with pytest.raises(ConfigError):
+        load_config(_write(tmp_path, body % 0))
+
+
 def test_bad_category_rejected(tmp_path):
     p = _write(
         tmp_path,

@@ -1197,16 +1197,11 @@ def _write_snapshot(
         logger.warning("equity snapshot failed for run %s: %s: %s", run_id, type(e).__name__, e)
 
 
-def _closes_in(resolves_at: Optional[str], now: datetime) -> Optional[str]:
+def _closes_in(market: Market, now: datetime) -> Optional[str]:
     """Time to close as "6h" / "12d", so the agent can compare markets at a glance."""
-    if not resolves_at:
+    close = market_closes_at(market)  # same anchor the closes_soon ordering ranks by
+    if close is None:
         return None
-    try:
-        close = datetime.fromisoformat(resolves_at.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if close.tzinfo is None:
-        close = close.replace(tzinfo=timezone.utc)
     hours = (close - now).total_seconds() / 3600
     if hours <= 0:
         return "past close time"
@@ -1303,7 +1298,7 @@ def _build_observation(
                 "implied_probabilities": m.implied_probabilities,
                 "spot_prices": m.spot_prices,
                 "resolves_at": m.resolves_at,
-                "closes_in": _closes_in(m.resolves_at, observed_at),
+                "closes_in": _closes_in(m, observed_at),
                 "data_sources": m.data_sources,
                 # Rules only matter for a market the agent can trade or holds.
                 "resolution_rules": (
