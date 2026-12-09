@@ -87,3 +87,31 @@ def test_open_position_from_older_run_is_marked(tmp_path):
     assert pos.mark_price == 0.6                       # from the older run's observed spot
     assert abs(pos.value_usdc - 6.0) < 1e-6            # 10 shares * 0.6
     assert abs(pos.unrealized_pnl_usdc - 1.0) < 1e-6   # 6.0 value - 5.0 cost
+
+
+def test_partial_sale_reduces_holding_in_both_views(tmp_path):
+    # The harness settles a sell when it fills, while the market is still open. Both
+    # views must still net it against the buy: 12.5 shares - 2.5 sold = 10, cost 5 -> 4.
+    from harness.leaderboard.aggregation import agent_open_positions
+
+    repo = Repository(make_engine(":memory:"))
+    run = repo.start_run(_cfg(tmp_path, "alpha"), "test/model", starting_capital_usdc=100.0)
+    MKT = "0x" + "c" * 40
+    obs = {"markets": [{"id": MKT, "spot_prices": [0.4, 0.6]}]}
+    for i, (side, shares, fill) in enumerate([("buy", 12.5, 5.0), ("sell", 2.5, 1.0)]):
+        repo.write_step(
+            run, step_idx=i, action_type=side, observation=obs,
+            trade={
+                "market_address": MKT, "outcome_idx": 0, "side": side, "shares": shares,
+                "fill_usdc": fill, "mode": "paper", "status": "filled",
+            },
+        )
+    sell = next(t for t in repo.get_agent_trades("alpha") if t.side == "sell")
+    repo.update_trade_settlement(
+        sell.trade_id, market_settled=True, winning_outcome_idx=None, won=None, payout_usdc=1.0
+    )
+
+    row = next(r for r in summarize_leaderboard(repo) if r.agent_name == "alpha")
+    for pos in (row.open_positions[0], agent_open_positions(repo, "alpha")[0]):
+        assert abs(pos.shares - 10.0) < 1e-9
+        assert abs(pos.cost_usdc - 4.0) < 1e-9

@@ -198,9 +198,8 @@ def open_positions_from_trades(
     money-model-agnostic source of truth (paper portfolios are in-memory; chain
     positions carry no cost basis).
 
-    Filled buys add shares/cost; filled sells reduce them (pro-rata cost). Settled
-    buys that were fully exited via sells (or market-resolved) are skipped when
-    market_settled and no residual open size remains after netting.
+    Filled buys add shares/cost; filled sells reduce them (pro-rata cost). Market-resolved
+    buys are skipped. Buys fully exited via sells stay in, so their sells net against them.
     """
     positions: dict[tuple[str, int], dict[str, float]] = {}
     for t in trades:
@@ -218,9 +217,15 @@ def open_positions_from_trades(
         shares = float(t.get("shares") or 0.0)
         fill = float(t.get("fill_usdc") or 0.0)
         if side == "buy":
-            if t.get("market_settled"):
-                # Market-resolved or closed-via-exit buys no longer contribute open size.
-                # Partial exits are handled by subsequent sell rows reducing the buy.
+            # A buy fully closed by sells is booked settled at its own cost with no winner.
+            # It stays in the replay so the sells that closed it consume its shares once.
+            closed_by_sale = (
+                t.get("winning_outcome_idx") is None
+                and t.get("won") is None
+                and t.get("payout_usdc") is not None
+                and float(t.get("payout_usdc")) == fill
+            )
+            if t.get("market_settled") and not closed_by_sale:
                 continue
             pos["shares"] += shares
             pos["cost_usdc"] += fill

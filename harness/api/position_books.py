@@ -155,7 +155,7 @@ def _filled_trades_for_network_mode(
     agents = sorted({r.agent_name for r in runs.values() if r.agent_name})
     seen_ids: set[int] = set()
     for agent in agents:
-        for t in repo.get_agent_trades(agent, status="filled", settled=False):
+        for t in repo.get_agent_trades(agent, status="filled", settled=None):
             if t.trade_id in seen_ids:
                 continue
             run = runs.get(t.run_id)
