@@ -87,10 +87,19 @@ def _reference_line(ref: Optional[dict[str, Any]]) -> str:
     )
 
 
-def render_market_lines(markets: list[dict[str, Any]]) -> str:
+CLOSES_SOON_GUIDANCE = (
+    "The user chose to prioritize markets that close soonest. Prefer the markets with the "
+    "shortest closes_in. If you trade a market that closes much later than others on the list, "
+    "say why in your reasoning."
+)
+
+
+def render_market_lines(markets: list[dict[str, Any]], order_by: Optional[str] = None) -> str:
     """Human-readable market list: settlement terms, per-outcome implied/spot prices,
     the settlement instrument's current reference price, positions, and buy permissions."""
     lines: list[str] = []
+    if order_by == "closes_soon":
+        lines.append(CLOSES_SOON_GUIDANCE)
     if any(m.get("resolution_rules") or m.get("data_sources") for m in markets):
         lines.append(SETTLEMENT_GUIDANCE.rstrip())
     as_of = next((m["prices_as_of"] for m in markets if m.get("prices_as_of")), None)
@@ -102,6 +111,8 @@ def render_market_lines(markets: list[dict[str, Any]]) -> str:
             lines.append(f"  question: {m['question']}")
         if m.get("resolves_at"):
             lines.append(f"  resolves_at: {m['resolves_at']}")
+        if m.get("closes_in"):
+            lines.append(f"  closes_in: {m['closes_in']}")
         sources = [str(s)[:200] for s in (m.get("data_sources") or [])][:_MAX_DATA_SOURCES]
         if sources:
             lines.append("  data_sources (what the settlement judge reads):")

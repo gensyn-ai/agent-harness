@@ -66,7 +66,7 @@ class PlanExecute(Scaffold):
             + render_journal_block(observation)
             + render_web_search_block(observation)
             + "Open markets:\n"
-            + render_market_lines(observation.get("markets", []))
+            + render_market_lines(observation.get("markets", []), observation.get("order_by"))
             + "\n\n"
             + render_held_review_block(observation)
             + "Plan across all markets, then output ONE diversifying action. Output ONLY the JSON object."

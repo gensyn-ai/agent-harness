@@ -71,7 +71,7 @@ class SingleMarketAnalyst(Scaffold):
                 else ""
             )
             + render_web_search_block(observation)
-            + "Open markets:\n" + render_market_lines(observation.get("markets", [])) + "\n\n"
+            + "Open markets:\n" + render_market_lines(observation.get("markets", []), observation.get("order_by")) + "\n\n"
             + render_held_review_block(observation)
             + "Decide a single action now. Output ONLY the JSON object."
         )

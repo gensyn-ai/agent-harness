@@ -1197,6 +1197,22 @@ def _write_snapshot(
         logger.warning("equity snapshot failed for run %s: %s: %s", run_id, type(e).__name__, e)
 
 
+def _closes_in(resolves_at: Optional[str], now: datetime) -> Optional[str]:
+    """Time to close as "6h" / "12d", so the agent can compare markets at a glance."""
+    if not resolves_at:
+        return None
+    try:
+        close = datetime.fromisoformat(resolves_at.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if close.tzinfo is None:
+        close = close.replace(tzinfo=timezone.utc)
+    hours = (close - now).total_seconds() / 3600
+    if hours <= 0:
+        return "past close time"
+    return f"{max(1, round(hours))}h" if hours < 48 else f"{round(hours / 24)}d"
+
+
 def _build_observation(
     config: HarnessConfig,
     markets: list[Market],
@@ -1287,6 +1303,7 @@ def _build_observation(
                 "implied_probabilities": m.implied_probabilities,
                 "spot_prices": m.spot_prices,
                 "resolves_at": m.resolves_at,
+                "closes_in": _closes_in(m.resolves_at, observed_at),
                 "data_sources": m.data_sources,
                 # Rules only matter for a market the agent can trade or holds.
                 "resolution_rules": (
@@ -1313,6 +1330,7 @@ def _build_observation(
         "budget_usdc": round(available_usdc, 6),
         "journal": journal,
         "recent_trades": recent_trades or [],
+        "order_by": config.market_selection.order_by,
         "web_search": config.model.web_search,  # gates the scaffold's web-search prompt block
         "trade_permissions": {
             "buys_done": buys_done,

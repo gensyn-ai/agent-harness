@@ -228,6 +228,19 @@ export function MarketsStep({ f, set }: StepProps) {
           </FieldHint>
         </div>
         <div className="field">
+          <label>Max time to close</label>
+          <select
+            value={f.maxHoursToClose ?? ""}
+            onChange={(e) => set("maxHoursToClose", e.target.value ? Number(e.target.value) : null)}
+          >
+            <option value="">None</option>
+            <option value="24">24 hours</option>
+            <option value="168">7 days</option>
+            <option value="720">30 days</option>
+          </select>
+          <FieldHint>Optional. Only markets that close inside this window are eligible.</FieldHint>
+        </div>
+        <div className="field">
           <label>Markets shown per decision</label>
           <NumberField
             min="1"
