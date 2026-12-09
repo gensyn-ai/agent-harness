@@ -1,4 +1,5 @@
 import itertools
+import json
 import logging
 import random
 import threading
@@ -66,6 +67,10 @@ MAINNET_WARN_USDC = 5.0
 # proposing blocked trades (e.g. re-buying a market already at its position cap) must
 # not spin for a whole evaluation. A fill clears the counter.
 MAX_CONSECUTIVE_REJECTIONS = 3
+
+# Holds in a row before the evaluation ends (`scaffold.params.max_consecutive_holds`,
+# clamped to 1-5). Without it a cautious model re-asked the same question to max_steps.
+DEFAULT_MAX_CONSECUTIVE_HOLDS = 2
 
 # A buy decided on market data older than this is rejected, not placed: the next step
 # re-observes fresh prices. Long web-search reasoning is the usual way to get here (#27).
@@ -398,9 +403,14 @@ def run(
         sells_done = 0
         skipped_closed: set[str] = set()
         consecutive_rejections = 0
+        max_holds = min(5, max(1, int(config.scaffold.params.get(
+            "max_consecutive_holds", DEFAULT_MAX_CONSECUTIVE_HOLDS
+        ))))
+        consecutive_holds = 0
+        last_hold_fingerprint: Optional[str] = None
         status = "completed"
         interrupted: Optional[str] = None  # transient provider failure after partial progress
-        spend_stop: Optional[str] = None
+        recorded_stop: Optional[str] = None
 
         # max_steps = -1 means "no step cap": iterate until another stop condition fires
         # (buy/sell caps, an error, or — in continuous mode — the process is stopped).
@@ -430,8 +440,8 @@ def run(
                     break
                 cap = config.model.max_spend_usd
                 if cap is not None and spent_usd >= cap:
-                    spend_stop = f"stopped: spend cap reached (${spent_usd:.4f} of ${cap:.2f})"
-                    notes.append(spend_stop)
+                    recorded_stop = f"stopped: spend cap reached (${spent_usd:.4f} of ${cap:.2f})"
+                    notes.append(recorded_stop)
                     break
 
                 # OBSERVE. Once this evaluation's buy budget is exhausted, only show held
@@ -492,6 +502,13 @@ def run(
                 # Skip the model call when it has nothing it could do.
                 if not _has_actionable_market(observation):
                     notes.append("stopped: no_actionable_markets (no buyable market and no sellable position)")
+                    break
+
+                # The model already held on this exact observation; asking again buys nothing.
+                fingerprint = _observation_fingerprint(observation)
+                if fingerprint == last_hold_fingerprint:
+                    recorded_stop = "stopped: no_new_information (observation unchanged since last hold)"
+                    notes.append(recorded_stop)
                     break
 
                 # THINK
@@ -577,9 +594,8 @@ def run(
                 stop_after_policy_rejection = False
 
                 if decision.action == "hold":
-                    # Hold = no trade this step. Keep looping until fill caps / max_steps /
-                    # stop — ending the whole wake on the first hold made continuous agents
-                    # look dead after one cautious LLM reply.
+                    # Hold = no trade this step. Keep looping until max_consecutive_holds,
+                    # an unchanged observation, fill caps, max_steps or stop.
                     action_result = {"status": "hold"}
                     repo.write_step(
                         run_id,
@@ -599,8 +615,16 @@ def run(
                             f"step {step_idx}: hold with buy budget exhausted — evaluation complete"
                         )
                         break
+                    consecutive_holds += 1
+                    last_hold_fingerprint = fingerprint
+                    if consecutive_holds >= max_holds:
+                        recorded_stop = f"stopped: holds_exhausted ({consecutive_holds} holds in a row)"
+                        notes.append(recorded_stop)
+                        break
                     notes.append(f"step {step_idx}: hold — continuing")
                     continue
+                consecutive_holds = 0
+                last_hold_fingerprint = None
 
                 if decision.action not in ("buy", "sell"):
                     action_result = {
@@ -960,7 +984,7 @@ def run(
             notes.append(
                 f"run interrupted — {interrupted} (transient; {fills_done} filled trade(s) retained)"
             )
-        repo.finalize_run(run_id, status, pnl=final_pnl, stop_reason=spend_stop)
+        repo.finalize_run(run_id, status, pnl=final_pnl, stop_reason=recorded_stop)
 
         export_path: Optional[str] = None
         if config.logging.export_jsonl:
@@ -1313,6 +1337,25 @@ def _build_observation(
             "edge_threshold": float(config.scaffold.params.get("edge_threshold", 0.08)),
         },
     }
+
+
+def _observation_fingerprint(observation: dict[str, Any]) -> str:
+    """Market set, prices, positions and trade permissions — what a new decision could
+    depend on. Timestamps and live reference prices are left out: they always move."""
+    return json.dumps(
+        {
+            "markets": sorted(
+                (
+                    {"id": m["id"].lower(), "spot_prices": m["spot_prices"], "position": m["position"]}
+                    for m in observation["markets"]
+                ),
+                key=lambda m: m["id"],
+            ),
+            "trade_permissions": observation["trade_permissions"],
+        },
+        sort_keys=True,
+        default=str,
+    )
 
 
 def _has_actionable_market(observation: dict[str, Any]) -> bool:

@@ -771,3 +771,42 @@ def test_priced_held_position_is_actionable_only_while_sells_remain():
 
     obs = runner._build_observation(cfg, markets, portfolio, 95.0, None, sells_done=1)
     assert not runner._has_actionable_market(obs)
+
+
+HOLD = '{"action":"hold","reasoning":"nothing new"}'
+
+
+def test_unchanged_observation_after_hold_ends_evaluation_without_model_call():
+    cfg = _paper_config()
+    cfg.scaffold.params["max_steps"] = 10
+    repo = Repository(make_engine(":memory:"))
+    llm = MockLLMClient(responses=[HOLD] * 10)
+    result = runner.run(cfg, client=MockDelphiClient(), llm=llm, repo=repo)
+    traj = repo.get_trajectory(result.run_id)
+    assert [s["action_type"] for s in traj["steps"]] == ["hold"]
+    assert traj["run"]["stop_reason"].startswith("stopped: no_new_information")
+
+
+def test_consecutive_holds_on_changing_observations_end_evaluation(monkeypatch):
+    cfg = _paper_config()
+    cfg.scaffold.params["max_steps"] = 10
+    cfg.scaffold.params["max_consecutive_holds"] = 3
+    steps = iter(range(100))
+    monkeypatch.setattr(runner, "_observation_fingerprint", lambda obs: str(next(steps)))
+    repo = Repository(make_engine(":memory:"))
+    llm = MockLLMClient(responses=[HOLD] * 10)
+    result = runner.run(cfg, client=MockDelphiClient(), llm=llm, repo=repo)
+    traj = repo.get_trajectory(result.run_id)
+    assert [s["action_type"] for s in traj["steps"]] == ["hold"] * 3
+    assert traj["run"]["stop_reason"].startswith("stopped: holds_exhausted")
+
+
+def test_max_consecutive_holds_is_clamped(monkeypatch):
+    cfg = _paper_config()
+    cfg.scaffold.params["max_steps"] = 10
+    cfg.scaffold.params["max_consecutive_holds"] = 0
+    steps = iter(range(100))
+    monkeypatch.setattr(runner, "_observation_fingerprint", lambda obs: str(next(steps)))
+    repo = Repository(make_engine(":memory:"))
+    result = runner.run(cfg, client=MockDelphiClient(), llm=MockLLMClient(responses=[HOLD] * 10), repo=repo)
+    assert len(repo.get_trajectory(result.run_id)["steps"]) == 1

@@ -16,6 +16,14 @@ from tests.test_runner_paper import _paper_config
 HOLD = '{"action": "hold", "reasoning": "no edge"}'
 
 
+@pytest.fixture(autouse=True)
+def _let_holds_repeat(monkeypatch):
+    """These tests count model calls across a run of holds, so lift the hold stops (#101)."""
+    calls = iter(range(10**6))
+    monkeypatch.setattr(runner, "_observation_fingerprint", lambda obs: str(next(calls)))
+    monkeypatch.setattr(runner, "DEFAULT_MAX_CONSECUTIVE_HOLDS", 5)
+
+
 def test_cost_survives_model_dump_into_step_usage(monkeypatch):
     # OpenRouter puts `cost` in the usage block; the typed SDK model must keep it.
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
