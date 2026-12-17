@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, errStr } from "../api";
 import { benchmarkBadge, benchmarkStatus, closesLabel, probLabel, TIPS } from "../benchmarkText";
@@ -139,6 +139,29 @@ function CellView({ cell, row }: { cell: BenchmarkCell | null | undefined; row: 
   );
 }
 
+/** A model's reasoning: the first lines, whole, with a link to open the rest in place. */
+function Reasoning({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const [cut, setCut] = useState(false);
+  const ref = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el && !open) setCut(el.scrollHeight > el.clientHeight + 1);
+  }, [text, open]);
+  return (
+    <>
+      <p ref={ref} className={`answer-why${open ? "" : " clamped"}`}>
+        {text}
+      </p>
+      {cut ? (
+        <button className="journal-toggle" onClick={() => setOpen((v) => !v)}>
+          {open ? "▴ Show less" : "▾ Show full reasoning"}
+        </button>
+      ) : null}
+    </>
+  );
+}
+
 /** Everything said about one market: each contestant's answers with reasoning, in order. */
 function MarketDetail({
   benchmarkId,
@@ -190,7 +213,7 @@ function MarketDetail({
                     Forecast: {a.probabilities ? probLabel(m.outcomes, a.probabilities) : "none"}
                   </div>
                   <AnswerLine a={a} outcomes={m.outcomes} />
-                  {a.reasoning ? <p className="answer-why">{a.reasoning}</p> : null}
+                  {a.reasoning ? <Reasoning text={a.reasoning} /> : null}
                   {a.run_id ? (
                     <Link to={`/runs/${a.run_id}`} className="muted">
                       Full record of this contestant →
